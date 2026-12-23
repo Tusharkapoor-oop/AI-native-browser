@@ -86,7 +86,7 @@ def _unpack_vector(blob: bytes) -> array:
 
 def _try_numpy():
     try:
-        import numpy as np
+        import numpy as np  # type: ignore[import-not-found]
     except ImportError:  # pragma: no cover - only needs the optional extra
         return None
     return np

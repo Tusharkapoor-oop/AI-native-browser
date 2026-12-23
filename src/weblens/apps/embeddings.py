@@ -103,9 +103,9 @@ class OnnxEmbedder:
             return
 
         try:
-            import numpy as np
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
+            import numpy as np  # type: ignore[import-not-found]
+            import onnxruntime as ort  # type: ignore[import-not-found]
+            from tokenizers import Tokenizer  # type: ignore[import-not-found]
         except ImportError as exc:  # pragma: no cover - depends on optional extras
             raise EmbeddingUnavailable("hybrid search requires numpy, onnxruntime, and tokenizers") from exc
 
