@@ -52,6 +52,8 @@ BROWSER_TOOLS = {
     "browser_observe",
     "browser_action_prepare",
     "browser_action_execute",
+    "browser_handoff_begin",
+    "browser_handoff_end",
     "browser_goal_run",
     "browser_goal_status",
     "browser_goal_list",
@@ -815,7 +817,7 @@ def test_dashboard_mounts_only_with_both_flags_and_a_registry(
     registry = ApiKeyRegistry(settings.api_key_map) if with_registry else ApiKeyRegistry({})
     app = Starlette()
     assert _mount_browser_dashboard(app, settings, registry, WebLens(settings)) is expect_mount
-    assert len(app.routes) == (7 if expect_mount else 0)
+    assert len(app.routes) == (9 if expect_mount else 0)
 
 
 async def test_dashboard_tenant_comes_from_the_key_not_the_body(tmp_path) -> None:

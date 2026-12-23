@@ -57,4 +57,7 @@ jobs:
       - name: Live browser security tests
         env:
           WEBLENS_LIVE_BROWSER: "1"
-        run: pytest tests/test_browser_live_security.py -q --timeout=180
+        run: >
+          pytest tests/test_browser_optional.py
+          tests/test_browser_live_security.py
+          tests/test_browser_hostile_live.py -q --timeout=180

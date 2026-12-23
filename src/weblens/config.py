@@ -170,11 +170,30 @@ class Settings(BaseSettings):
     # reporting `unverified`. Delayed effects (a fetch that fills a status box)
     # need a bounded observation window; 0 disables polling.
     browser_verify_timeout_s: float = Field(default=1.0, ge=0.0, le=30.0)
+    # Crash/restart recovery metadata. The journal never stores leases,
+    # approvals, typed values or page content; it records which actions were
+    # in flight so a restart marks them uncertain instead of replaying them.
+    # Off by default so a process that never browses writes nothing.
+    browser_journal_enabled: bool = False
+    # Empty means ``<cache_dir>/browser_journal.jsonl`` when the journal is on.
+    browser_journal_path: str = ""
+    browser_journal_max_entries: int = Field(default=500, ge=20, le=10000)
     # Directory Chromium uses for its throwaway profile. Empty means the system
     # temp. Some sandboxes deny ``mkdtemp`` under the system temp; pointing this
     # at a writable path is what lets the browser start there without giving up
     # the per-session context isolation the default launch provides.
     browser_temp_dir: str = ""
+    # Background by default. The agent's browser is a separate Chromium process
+    # with its own throwaway profile and never opens a window on the operator's
+    # desktop, so it cannot disturb normal browsing. Set True only to launch it
+    # with a visible window for an explicit manual takeover on this machine.
+    browser_visible: bool = False
+    # Manual takeover (handoff): an operator holding the session lease can pause
+    # the agent, take the page over for login / CAPTCHA / sensitive confirmation,
+    # then resume it. The takeover auto-expires so a forgotten one cannot freeze
+    # a session forever.
+    browser_handoff_enabled: bool = True
+    browser_handoff_ttl_s: float = Field(default=300.0, ge=10.0, le=3600.0)
 
     # --- cache ------------------------------------------------------------
     cache_dir: Path = Field(default_factory=lambda: Path.home() / ".weblens")

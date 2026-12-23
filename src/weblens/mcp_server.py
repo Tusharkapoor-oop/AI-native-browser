@@ -527,7 +527,8 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         name="browser_session_create",
         description=(
             "Open a background headless browser session pinned to a domain allowlist. "
-            "Watch it at /browser. Returns a lease; keep it, it is not recoverable."
+            "Watch it at /browser or request a manual takeover with browser_handoff_begin. "
+            "Returns a lease; keep it, it is not recoverable."
         ),
         annotations=MUTATING,
         structured_output=False,
@@ -646,6 +647,43 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         return await _browser_json(
             runtime.execute_action(current_tenant.get(), session_id, lease, approval_id, action_hash)
         )
+
+    @server.tool(
+        name="browser_handoff_begin",
+        description=(
+            "Pause the agent and hand the session to a human operator for manual takeover "
+            "(login, CAPTCHA, sensitive confirmation). Agent navigation and actions are refused "
+            "until browser_handoff_end. Returns a handoff_id and whether a visible window was shown."
+        ),
+        annotations=MUTATING,
+        structured_output=False,
+    )
+    async def browser_handoff_begin(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        reason: Annotated[
+            str, Field(max_length=200, description="Why a person is needed, e.g. login or captcha")
+        ] = "",
+    ) -> str:
+        return await _browser_json(runtime.begin_handoff(current_tenant.get(), session_id, lease, reason))
+
+    @server.tool(
+        name="browser_handoff_end",
+        description=(
+            "Resume the agent after a manual takeover and return a fresh observation. "
+            "The page must be back inside the session allowlist or the resume is refused."
+        ),
+        annotations=MUTATING,
+        structured_output=False,
+    )
+    async def browser_handoff_end(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        handoff_id: Annotated[
+            str | None, Field(description="handoff_id from browser_handoff_begin")
+        ] = None,
+    ) -> str:
+        return await _browser_json(runtime.end_handoff(current_tenant.get(), session_id, lease, handoff_id))
 
     @server.tool(
         name="browser_goal_run",

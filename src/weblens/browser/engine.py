@@ -336,6 +336,14 @@ class BrowserAdapter(Protocol):
 
     async def close(self) -> None: ...
 
+    async def reveal(self, page: Any) -> bool: ...
+
+
+# ``reveal`` surfaces the session's window for an explicit manual takeover and
+# returns True only when a window was actually shown. Headless engines return
+# False; the runtime treats a missing ``reveal`` the same way, so a minimal
+# adapter keeps working and the takeover still pauses the agent.
+
 
 # --- fake engine ----------------------------------------------------------------
 
@@ -364,7 +372,12 @@ class FakeBrowserEngine:
         self.s = settings
         self.pages: list[FakePage] = []
         self.dispatched: list[tuple[str, str, str]] = []
+        self.revealed: list[FakePage] = []
         self._seq = 0
+
+    async def reveal(self, page: FakePage) -> bool:
+        self.revealed.append(page)
+        return True
 
     async def new_page(self, *, allowed_domains: list[str] | None = None) -> FakePage:
         self._seq += 1
@@ -423,6 +436,7 @@ class BrowserEngine:
         self.s = settings
         self.policy = DestinationPolicy(settings)
         self.headers = HeaderRotator(accept_language=settings.accept_language)
+        self._visible = bool(getattr(settings, "browser_visible", False))
         self._pw: Any = None
         self._browser: Any = None
         self._proxy: BrowserEgressProxy | None = None
@@ -472,7 +486,11 @@ class BrowserEngine:
             try:
                 self._pw = await async_playwright().start()
                 self._browser = await self._pw.chromium.launch(
-                    headless=True,
+                    # Background by default: no window, no desktop focus. Only
+                    # an explicit WEBLENS_BROWSER_VISIBLE=true launches headed,
+                    # and even then it is a separate process and profile from
+                    # whatever browser the user is running.
+                    headless=not self._visible,
                     proxy={"server": proxy_url},
                     args=args,
                 )
@@ -480,6 +498,22 @@ class BrowserEngine:
                 await self._stop_process()
                 raise
             return self._browser
+
+    async def reveal(self, page: Any) -> bool:
+        """Surface the session window for a manual takeover, if one exists.
+
+        A headless browser has no window to show: saying otherwise would tell
+        the operator to look at a desktop that has nothing on it. Only a browser
+        launched with ``browser_visible`` is brought to the front, and only on
+        an explicit handoff request - never on ordinary work.
+        """
+        if self._browser is None or not self._visible:
+            return False
+        try:
+            await page.bring_to_front()
+            return True
+        except Exception:
+            return False
 
     async def new_page(self, *, allowed_domains: list[str] | None = None) -> Any:
         await self._ensure()
@@ -496,7 +530,12 @@ class BrowserEngine:
         page.set_default_timeout(self.s.browser_timeout_s * 1000)
         with contextlib.suppress(Exception):
             await context.add_init_script(_STEALTH_INIT)
-        page._weblens_state = {"generation": 0, "document_id": "doc-1", "allowed": list(allowed_domains or [])}
+        page._weblens_state = {
+            "generation": 0,
+            "document_id": "doc-1",
+            "allowed": list(allowed_domains or []),
+            "url": str(getattr(page, "url", "") or ""),
+        }
 
         async def route_handler(route: Any) -> None:
             try:
@@ -529,6 +568,7 @@ class BrowserEngine:
         if isinstance(state, dict):
             state["generation"] = int(state.get("generation", 0)) + 1
             state["document_id"] = f"doc-{state['generation']}"
+            state["url"] = str(getattr(page, "url", "") or "")
             # A redirect is a second request to a host the caller never named.
             # Check where we actually landed, not just where we asked to go.
             allowed = list(state.get("allowed") or [])
@@ -547,6 +587,16 @@ class BrowserEngine:
             html = await page.content()
         snap = build_snapshot(html, page.url, max_tokens=max(200, max_chars // 4), rendered=True)
         state = getattr(page, "_weblens_state", {}) or {}
+        current_url = str(getattr(page, "url", "") or "")
+        if isinstance(state, dict) and state.get("url") != current_url:
+            # A click or submit can navigate without going through ``navigate``
+            # (a form post, a link, a script redirect). The URL moving is a new
+            # document: advance the generation so every action prepared against
+            # the previous page is rejected as stale instead of being dispatched
+            # against whatever now occupies the same node label.
+            state["generation"] = int(state.get("generation", 0)) + 1
+            state["document_id"] = f"doc-{state['generation']}"
+            state["url"] = current_url
         text = (snap.text or "")[:max_chars]
         return PageObservation(
             url=page.url,
@@ -555,7 +605,7 @@ class BrowserEngine:
             elements=[e.model_dump() for e in snap.elements],
             document_id=str(state.get("document_id", "doc-1")),
             generation=int(state.get("generation", 0)),
-            dom_hash=_digest(html[:4096]),
+            dom_hash=_digest(html[:200_000]),
             challenge=detect_challenge(text, page.url),
             warnings=list(snap.warnings),
         )

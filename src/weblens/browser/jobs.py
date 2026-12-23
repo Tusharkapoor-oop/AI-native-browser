@@ -13,6 +13,9 @@ this executes the plan deterministically and reports exactly what happened:
 * ``partial``  - every step dispatched, at least one post-condition unobserved
 * ``blocked``  - a step hit a bot wall or challenge; the job stopped there
 * ``awaiting_approval`` - a step changes remote state and needs a human decision
+* ``awaiting_human`` - the operator took the page over manually; the job paused
+  without closing the session, so the human's work survives and the goal can be
+  re-run after ``browser_handoff_end``
 * ``failed``   - a step raised; the job stopped there
 * ``cancelled``- the caller cancelled or the session died mid-run
 
@@ -38,7 +41,7 @@ from .runtime import BrowserRuntime
 
 __all__ = ["GoalJob", "GoalRunner", "StepSpec"]
 
-TERMINAL = frozenset({"ok", "partial", "blocked", "failed", "cancelled", "awaiting_approval"})
+TERMINAL = frozenset({"ok", "partial", "blocked", "failed", "cancelled", "awaiting_approval", "awaiting_human"})
 
 
 @dataclass(slots=True)
@@ -178,6 +181,17 @@ class GoalRunner:
         )
         self._jobs[job.job_id] = job
         self._prune()
+        journal = getattr(self.runtime, "journal", None)
+        if journal is not None:
+            try:
+                journal.job_start(
+                    job.job_id,
+                    tenant=tenant,
+                    session_id=session_id,
+                    total_steps=len(steps),
+                )
+            except Exception:
+                pass
         job.task = asyncio.create_task(
             self._run(job, steps, allow_mutation=allow_mutation, close_on_finish=close_on_finish),
             name=f"weblens-goal-{job.job_id}",
@@ -194,15 +208,31 @@ class GoalRunner:
     ) -> None:
         job.status = "running"
         job.started_at = time.time()
+        self._journal_update(job)
         try:
             for index, step in enumerate(steps):
                 if job.status == "cancelled":
                     return
+                if await self.runtime.handoff_state(job.tenant, job.session_id, job.lease) is not None:
+                    # A human is driving the page. Stop before dispatching
+                    # anything and leave the session open: closing it would
+                    # throw away the login or confirmation they just did.
+                    job.status = "awaiting_human"
+                    job.error = (
+                        "manual takeover is in progress; finish the interaction, call "
+                        "browser_handoff_end, then re-run the goal"
+                    )
+                    return
                 outcome = await self._step(job, index, step, allow_mutation)
                 job.steps.append(outcome)
+                self._journal_update(job)
                 if outcome["semantic_status"] == "blocked":
                     job.status = "blocked"
                     job.error = "a bot wall or challenge was detected; stopping"
+                    return
+                if outcome["semantic_status"] == "awaiting_human":
+                    job.status = "awaiting_human"
+                    job.error = outcome.get("error") or "manual takeover is in progress"
                     return
                 if outcome["semantic_status"] == "awaiting_approval":
                     # The plan needs a human decision. Stop here: continuing
@@ -235,6 +265,24 @@ class GoalRunner:
         finally:
             job.finished_at = time.time()
             await self._finalize(job, close_on_finish)
+            self._journal_update(job)
+
+    def _journal_update(self, job: GoalJob) -> None:
+        """Best-effort metadata update; the journal is an aid, not a gate for
+        job execution. Dispatch still fails closed if the journal is required
+        and unavailable (see ``BrowserRuntime.execute_action``)."""
+        journal = getattr(self.runtime, "journal", None)
+        if journal is None:
+            return
+        try:
+            journal.job_update(
+                job.job_id,
+                status=job.status,
+                completed_steps=sum(1 for step in job.steps if step.get("dispatched")),
+                error=job.error,
+            )
+        except Exception:
+            pass
 
     async def _step(
         self,
@@ -326,6 +374,20 @@ class GoalRunner:
             job.injection.extend(getattr(result, "injection", []) or [])
             return base
         except BrowserError as exc:
+            try:
+                handoff = await self.runtime.handoff_state(job.tenant, job.session_id, job.lease)
+            except Exception:
+                handoff = None
+            if handoff is not None:
+                base.update(
+                    error=(
+                        "manual takeover is in progress; finish the interaction, call "
+                        "browser_handoff_end, then re-run the goal"
+                    ),
+                    dispatched=False,
+                    semantic_status="awaiting_human",
+                )
+                return base
             base.update(error=f"{type(exc).__name__}: {exc}", dispatched=False, semantic_status="failed")
             return base
 
@@ -339,6 +401,10 @@ class GoalRunner:
             pass
         if close_on_finish:
             try:
+                # Never close a session a human is currently driving: that
+                # would discard the state their manual takeover is building.
+                if await self.runtime.handoff_state(job.tenant, job.session_id, job.lease) is not None:
+                    return
                 await self.runtime.close(job.tenant, job.session_id, job.lease)
             except Exception:
                 pass
@@ -374,6 +440,7 @@ class GoalRunner:
             await self.runtime.close(job.tenant, job.session_id, job.lease)
         except Exception:
             pass
+        self._journal_update(job)
         return job.to_dict(include_steps=False)
 
     async def shutdown(self) -> None:

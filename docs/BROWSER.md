@@ -118,6 +118,24 @@ exactly its four read-only `core` tools.
 | `browser_goal_list` | This tenant's jobs, newest first. |
 | `browser_goal_cancel` | Cancel a job and close its session. |
 
+`browser_goal_run` never self-approves. A step that needs approval pauses the
+job with status `awaiting_approval`, `dispatched: false`, and returns the
+approval ticket (`action_hash`, `approval_id`, `expiry`) for a human to decide.
+
+### Manual takeover (handoff)
+
+| Tool | Purpose |
+|---|---|
+| `browser_handoff_begin` | Pause the agent and hand the page to a human operator holding the same lease. |
+| `browser_handoff_end` | Resume the agent and invalidate prepared actions from before the takeover. |
+
+A handoff auto-expires after `WEBLENS_BROWSER_HANDOFF_TTL_S` (default 300s) so a
+forgotten takeover cannot freeze a session forever. While active, agent
+navigation, preparation and dispatch are refused. The browser stays headless
+unless `WEBLENS_BROWSER_VISIBLE=true`; `reveal` reports whether a window was
+actually surfaced. A challenge or sensitive confirmation is done by the human
+directly — the runtime never solves it.
+
 ## The prepare → execute pattern
 
 This is the core loop. Prepare never touches the page.
@@ -176,21 +194,74 @@ verification miss.
 
 With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
 
-- `GET /browser` — a live view: session list, current URL, page text, challenge
-  badge. Polls every few seconds.
+- `GET /browser` — a live view: session list, approvals panel, current URL, page
+  text, challenge badge.
 - `GET /browser/api/sessions`
 - `POST /browser/api/observe`
-- `POST /browser/api/execute`
-- `GET /browser/api/screenshot/{session_id}?lease=…` — PNG, when the adapter
-  renders one.
+- `GET /browser/api/approvals`
+- `POST /browser/api/execute` — execute an already prepared action.
+- `POST /browser/api/screenshot` — PNG (JSON body), when the adapter renders one.
+  Refused while secret fields exist or a sensitive action is pending.
 
 Every mutating dashboard call needs three things: a valid API key, a
 `X-WebLens-CSRF` header, and a same-origin `Origin`. The `Host` header is
 checked against `WEBLENS_ALLOWED_HOSTS`, which closes the DNS-rebinding path into
 a loopback listener.
 
-The dashboard is watch-only. It cannot prepare an action; approval still has to
-come through the MCP surface.
+The dashboard can watch and approve. It cannot prepare an arbitrary action or run
+free-form page JavaScript.
+
+## Crash recovery journal
+
+Set `WEBLENS_BROWSER_JOURNAL_ENABLED=true` to persist metadata about in-flight
+effects and background jobs (default off; empty `WEBLENS_BROWSER_JOURNAL_PATH`
+means `<cache_dir>/browser_journal.jsonl`). The journal is secret-free: it never
+stores leases, approval ids, typed values, verification predicates, cookies or
+page text, and URLs are redacted before they are written. A sensitive action's
+hash is omitted because it is derived from the secret value.
+
+- An effect is journaled as `intent` before dispatch, then `dispatched` and a
+  terminal outcome (`ok`, `unverified`, `blocked`, `failed`, `uncertain`).
+- If the journal is enabled but cannot be written before dispatch, the action is
+  refused rather than executed untracked.
+- On the next start, any effect or job left in flight is marked `uncertain` and
+  reported by `BrowserRuntime.recovery_report(tenant)`. There is **no automatic
+  replay**: a new semantic decision is required.
+- Every restart fences all prior sessions/leases and invalidates all approvals,
+  because neither is persisted.
+- Retention is bounded (`WEBLENS_BROWSER_JOURNAL_MAX_ENTRIES`, default 500) with
+  atomic compaction; a torn final JSONL line is tolerated.
+
+## Provider-neutral decision loop
+
+`weblens.browser.decision.run_decision_loop(runtime, tenant, session_id, lease,
+goal, provider)` is a bounded Python API (no MCP tool) that lets a provider
+propose steps while the runtime remains the only authority:
+
+```python
+from weblens.browser.decision import CallableProvider, Decision, run_decision_loop
+
+async def propose(ctx):
+    # inspect ctx.observation (already redacted and injection-labelled)
+    return Decision(url="https://example.com/login", text_contains="Sign in")
+
+result = await run_decision_loop(runtime, tenant, sid, lease, "log in", CallableProvider(propose))
+```
+
+`DecisionProvider` is a one-method protocol (`async decide(context)`), so an HTTP
+LLM, a local model or a deterministic script can implement it. Provider
+credentials belong to the provider and are never passed to the browser, its
+observations, evidence or logs. The loop:
+
+- stops with `awaiting_approval` and a ticket when a click, submit or sensitive
+  type needs approval — it never approves its own proposal and does not dispatch;
+- stops with `blocked` on a challenge and `partial` on an unobserved predicate
+  (unless the decision description begins with `optional:`);
+- refuses to start with `needs_review` when the task journal reports an
+  uncertain effect or interrupted job for the tenant, until the caller reviews
+  it and passes `review_acknowledged=True`;
+- is capped by `max_decisions` (`budget_exhausted`) and respects
+  `browser_max_steps`.
 
 ## Configuration
 
@@ -205,6 +276,14 @@ come through the MCP surface.
 | `WEBLENS_BROWSER_MAX_TYPED_BYTES` | `4096` | Total typed bytes per session. |
 | `WEBLENS_BROWSER_MAX_TEXT_CHARS` | `8000` | Page text returned per observation. |
 | `WEBLENS_BROWSER_TIMEOUT_S` | `20` | Per-action browser timeout. |
+| `WEBLENS_BROWSER_VERIFY_TIMEOUT_S` | `1.0` | Bounded poll for a post-condition after dispatch. |
+| `WEBLENS_BROWSER_BACKGROUND_JOBS` | `true` | Expose `browser_goal_*` with the browser surface. |
+| `WEBLENS_BROWSER_VISIBLE` | `false` | Launch a visible window for manual takeover; the default is headless. |
+| `WEBLENS_BROWSER_HANDOFF_ENABLED` | `true` | Allow explicit manual takeover by the lease holder. |
+| `WEBLENS_BROWSER_HANDOFF_TTL_S` | `300` | Takeover auto-expiry. |
+| `WEBLENS_BROWSER_JOURNAL_ENABLED` | `false` | Write secret-free crash/restart recovery metadata. |
+| `WEBLENS_BROWSER_JOURNAL_PATH` | `<cache_dir>/browser_journal.jsonl` | Journal location when enabled. |
+| `WEBLENS_BROWSER_JOURNAL_MAX_ENTRIES` | `500` | Retention cap for resolved entries. |
 
 ## What it will not do
 
@@ -216,23 +295,42 @@ is reported as `blocked`; it is never worked around.
 
 | File | Role |
 |---|---|
-| `browser/engine.py` | `BrowserAdapter` protocol, real Chromium engine, deterministic fake. |
-| `browser/runtime.py` | Sessions, leases, policy, budgets, approvals, verification. |
-| `browser/jobs.py` | Background goal runner. |
-| `browser/dashboard.py` | Starlette watch surface. |
+| `browser/engine.py` | `BrowserAdapter` protocol, hardened Chromium engine, pinned egress proxy, deterministic fake. |
+| `browser/runtime.py` | Sessions, leases, policy, budgets, approvals, verification, handoff, recovery hooks. |
+| `browser/jobs.py` | Background goal runner; stops on `awaiting_approval`/blocked/unverified. |
+| `browser/journal.py` | Secret-free JSONL task journal and uncertain-effect recovery report. |
+| `browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
+| `browser/dashboard.py` | Authenticated Starlette watch/approve surface. |
+| `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `mcp_server.py` | `_install_browser_tools` — opt-in registration. |
 
 ## Tests
 
 ```bash
-pytest weblens/tests/test_browser_engine.py \
-       weblens/tests/test_browser_runtime.py \
-       weblens/tests/test_browser_jobs.py \
-       weblens/tests/test_browser_dashboard.py \
-       weblens/tests/test_browser_mcp.py
+pytest tests/test_browser_engine.py \
+       tests/test_browser_runtime.py \
+       tests/test_browser_jobs.py \
+       tests/test_browser_handoff.py \
+       tests/test_browser_recovery.py \
+       tests/test_browser_decision.py \
+       tests/test_browser_dashboard.py \
+       tests/test_browser_mcp.py
+
+# live Chromium suites (real browser binary required)
+WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
+       tests/test_browser_live_security.py \
+       tests/test_browser_hostile_live.py
 ```
 
 `test_browser_engine.py` runs the real engine against a stub Playwright, so the
 proxy wiring, context hardening, route handler and action dispatch are all
-covered without a browser binary. `test_browser_optional.py` is the live
-Chromium test and skips when the extra is absent.
+covered without a browser binary. `test_browser_optional.py` and
+`test_browser_hostile_live.py` are the live Chromium tests and skip when the
+extra or browser binary is absent. The hostile suite drives a local fixture
+server and covers delayed verification, navigation invalidation, DOM drift,
+challenge `blocked`, injection labelling, secret-field redaction with screenshot
+refusal, download rejection, blocked subresources and expired approvals.
+
+The Logfare adversarial suite is in `tests/test_browser_logfare.py`; crash and
+restart tests are in `tests/test_browser_recovery.py`; provider-loop contracts
+are in `tests/test_browser_decision.py`.

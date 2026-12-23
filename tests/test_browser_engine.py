@@ -214,6 +214,9 @@ class StubPage:
     async def close(self) -> None:
         self.calls.append(("close",))
 
+    async def bring_to_front(self) -> None:
+        self.calls.append(("bring_to_front",))
+
 
 class StubContext:
     def __init__(self, recorder: list) -> None:
@@ -344,6 +347,36 @@ async def test_ensure_launches_headless_behind_proxy(settings, stub_playwright) 
     assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in launch["args"]
     # Second call reuses the same browser.
     assert await engine._ensure() is browser
+
+
+async def test_reveal_is_refused_when_headless(settings, stub_playwright) -> None:
+    """Headless is the default: a takeover must not claim it showed a window."""
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = StubPage()
+    assert await engine.reveal(page) is False
+    assert ("bring_to_front",) not in page.calls
+    await engine._ensure()
+    assert await engine.reveal(page) is False
+    assert ("bring_to_front",) not in page.calls
+
+
+async def test_reveal_surfaces_window_when_visible_is_configured(tmp_path, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    visible = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_visible=True,
+        browser_timeout_s=5.0,
+        allow_private_networks=True,
+    )
+    engine = BrowserEngine(visible)
+    page = StubPage()
+    await engine._ensure()
+    launch = [entry for entry in recorder if entry[0] == "launch"][0][1]
+    assert launch["headless"] is False
+    assert await engine.reveal(page) is True
+    assert ("bring_to_front",) in page.calls
 
 
 async def test_ensure_stops_process_on_launch_failure(settings, stub_playwright) -> None:

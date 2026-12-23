@@ -26,6 +26,8 @@ BROWSER_TOOLS = {
     "browser_observe",
     "browser_action_prepare",
     "browser_action_execute",
+    "browser_handoff_begin",
+    "browser_handoff_end",
     "browser_goal_run",
     "browser_goal_status",
     "browser_goal_list",

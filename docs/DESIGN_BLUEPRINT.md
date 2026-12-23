@@ -1,6 +1,6 @@
 # WebLens interactive browser construction blueprint
 
-Status: design reviewed; foundation implementation in progress. This plan does not claim a shipped browser or comparative leadership.
+Status: design reviewed; Stages 1-5 implemented and verified (offline suite plus live Chromium hostile tests). Stage 6 documentation is updated; the 30-run comparative benchmark and BrowserGym/WebArena evaluation are not yet run. This plan does not claim comparative leadership.
 
 ## Objective and boundaries
 
@@ -10,7 +10,7 @@ Do not bypass CAPTCHA/challenges, execute downloads, use an existing Chrome prof
 
 ## Architecture and trust boundaries
 
-Canonical source is `weblens/src/weblens`; `src/weblens` is synchronized only with `tools/sync_mirror.py --write`. Preserve all unrelated working-tree changes.
+Source lives in `src/weblens`; this standalone export has no mirror copy. Preserve unrelated files when porting changes back.
 
 1. `browser/engine.py` owns a hardened headless Chromium process and a `BrowserEgressProxy`. Every browser context is new and isolated; service workers and downloads are blocked. All HTTP(S) requests pass hostname/port checks at interception and DNS-pinned checks at proxy connection time. Redirects receive the same treatment. Do not route browser traffic through an external proxy that bypasses the pinned egress proxy.
 2. `browser/runtime.py` owns per-tenant sessions and a single asyncio lock per live session. Session ids are unguessable; an opaque lease and monotonically increasing epoch fence ownership. One owner may act in a session; parallel research may use different sessions. Idle expiry, explicit close and recovery invalidate pending actions.
@@ -34,42 +34,44 @@ Canonical source is `weblens/src/weblens`; `src/weblens` is synchronized only wi
 
 ## Delivery stages and acceptance
 
-### 1. Opt-in configuration and foundation (current)
+### 1. Opt-in configuration and foundation (implemented)
 
 Add `browser_agent_enabled=False`, bounded sessions/steps/typed bytes/idle/action TTL, and `browser_dashboard_enabled=False`. Compose the runtime lazily in `WebLens`, preserve default startup and close it during service shutdown. Implement session ownership, navigation, observation, prepare and approve/execute with injectable browser adapter for deterministic tests.
 
 Exit: disabled browser has no effect; fake-adapter tests cover tenant isolation, ownership, navigation invalidation, exact hashes, replay/rebinding/expiry, dispatch failure, blocked and verified/unverified outcomes.
 
-### 2. Six-operation MCP surface
+### 2. Six-operation MCP surface (implemented; plus opt-in handoff and goal tools)
 
 When browser agent and stateful tools are enabled expose `browser_session_create`, `browser_session_list`, `browser_navigate`, `browser_observe`, `browser_action_prepare`, `browser_action_execute`. Existing core profile without opt-in remains exactly four read-only tools. Mutating annotations are accurate; tenant comes only from authenticated context. Return `waiting_approval`, `unverified`, `blocked` or `ok` explicitly.
 
 Exit: schema/call tests, authentication tests and all pre-existing MCP tests pass.
 
-### 3. Authenticated dashboard
+### 3. Authenticated dashboard (implemented)
 
 Register `/browser` and `/browser/api/*` only when both browser flags are on and a registry exists. UI displays sessions and approvals and can observe or execute an already prepared action. No direct free-form page JavaScript or automatic replay.
 
 Exit: hostile Host/Origin/auth/CSRF/content-type tests and disabled-route tests pass.
 
-### 4. Real Chromium integration and hostile fixtures
+### 4. Real Chromium integration and hostile fixtures (implemented)
+
+Playwright 1.65.3 and Chromium were installed in the isolated project environment. `tests/test_browser_hostile_live.py` drives a local fixture server in real Chromium and covers delayed verification, navigation invalidation, DOM drift, challenge `blocked`, injection labelling, secret field redaction with screenshot refusal, download rejection, blocked subresources and expired approvals; all live tests pass with `WEBLENS_LIVE_BROWSER=1`.
 
 Install only the existing `browser` optional dependency into the isolated project `.venv`, with explicit user confirmation before installation. Test a local fixture server with forms, delayed effects, navigation, DOM drift, challenge page, injection text, secret fields, blocked downloads and forbidden subresources. Do not mark missing Chromium as proof of behavior.
 
 Exit: observed real-browser tests prove proxy use, node invalidation and semantic verification. Record logs and hashes before calling it verified.
 
-### 5. Persistence, recovery and provider loop
+### 5. Persistence, recovery and provider loop (implemented)
 
-Persist only non-secret resumable task metadata with bounded retention; never cookies, sensitive values or usable approvals. A restart/recovery fences prior leases and marks in-flight effects uncertain. Add provider adapter and bounded task loop after primitive operations pass. No autonomous submission replay.
+`browser/journal.py` writes a bounded, secret-free JSONL metadata journal when `browser_journal_enabled` is set: effects are recorded as intent before dispatch and given a terminal outcome after; jobs are recorded without goal text. Restart marks unfinished effects/jobs `uncertain`, fences all prior leases and approvals, and never replays. `browser/decision.py` provides the provider-neutral `DecisionProvider` protocol and bounded `run_decision_loop`; it stops with `awaiting_approval` without self-approval, returns `needs_review` while uncertain recovery exists unless explicitly acknowledged, and pauses for handoff. Contracts are covered by `tests/test_browser_recovery.py` and `tests/test_browser_decision.py`.
 
 Exit: crash/restart tests show approvals unusable and uncertain effects paused for a new semantic decision.
 
-### 6. Evaluation and documentation
+### 6. Evaluation and documentation (partial: docs updated; benchmark deferred)
 
 Benchmark deterministic local tasks first: fixture forms/search/read tasks, at least 30 seeded runs per arm before comparative claims; report verified completion, false-success rate, recovery correctness, p50/p95 latency, steps and tokens. Then run BrowserGym/WebArena-style evaluation with explicit versions, seeds and environment. OSWorld requires a separate VM-sandbox milestone. Update API/security/known-limit documentation only to the implemented level. Rollback by disabling both browser flags; no existing extraction migration is required.
 
 ## Cold-start execution contract
 
-A fresh agent must read this plan, `docs/ARCHITECTURE.md`, `docs/FEATURE_ACCEPTANCE_CRITERIA.md`, existing renderer/egress/tenancy code and relevant tests. Work only in canonical source, preserve unrelated modifications, assign exclusive new test files to a Logfare tester, run focused and full tests, synchronize the mirror and verify it with `--check`. Clean only artifacts created by this browser work. Do not commit, push or deploy without explicit authorization.
+A fresh agent must read this plan, `docs/BROWSER.md`, `docs/BROWSER_SECURITY_AUDIT.md`, existing renderer/egress/tenancy code and relevant tests. Work only in `src/weblens` and the assigned new test files; preserve unrelated modifications, assign exclusive new test files to a Logfare tester, run focused and full tests, and clean only artifacts created by this browser work. Do not commit, push or deploy without explicit authorization.
 
-Current blocker: `weblens/.venv` does not contain Playwright. Pure policy tests use a fake adapter; real-Chromium verification remains explicitly pending. The active system Python has Playwright but is not a substitute for the project's isolated environment.
+Status: the isolated project environment contains Playwright 1.65.3 and Chromium; offline and live Chromium suites pass with `WEBLENS_LIVE_BROWSER=1`. Remaining: the seeded comparative benchmark (`benchmarks/browser_smoke.py` is a smoke harness only) and BrowserGym/WebArena-style evaluation; no comparative performance or success-rate claims are made.

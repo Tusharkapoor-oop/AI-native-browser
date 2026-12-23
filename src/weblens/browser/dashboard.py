@@ -14,8 +14,11 @@ Three defences apply to every state-changing request:
 * **Origin + CSRF** - a cross-site form post cannot set a custom header, so
   requiring ``X-WebLens-CSRF`` plus a same-origin ``Origin`` closes the CSRF gap
 
-Nothing here mutates a page by itself. ``/browser/api/execute`` only dispatches
-an action that was already prepared and approved through the MCP surface.
+Nothing here lets the browser act on its own. ``/browser/api/execute`` only
+dispatches an action that was already prepared and approved through the MCP
+surface. ``/browser/api/handoff/begin`` and ``/handoff/end`` pause and resume
+agent control for an explicit manual takeover (login, CAPTCHA, a sensitive
+confirmation); both require the session lease, like every other session call.
 """
 
 from __future__ import annotations
@@ -158,6 +161,8 @@ button:hover{background:#30363d}
 .badge{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid #30363d}
 .blocked{color:#f85149;border-color:#f85149}
 .ok{color:#3fb950;border-color:#3fb950}
+.hand{color:#d29922}
+.sess button{margin-top:5px;font-size:11px}
 #empty{color:#6e7681;padding:24px}
 </style></head><body>
 <header>
@@ -201,6 +206,18 @@ async function loadSessions() {
       d.append(el('div', 'u', s.url || 'about:blank'));
       d.append(el('div', 'm', s.label || s.session_id.slice(0, 12)));
       d.append(el('div', 'm', 'steps ' + s.steps + ' · actions ' + s.actions + ' · bytes ' + s.typed_bytes));
+      if (s.handoff) {
+        const left = Math.max(0, Math.round(s.handoff.expires_at - Date.now() / 1000));
+        d.append(el('div', 'm hand', 'MANUAL TAKEOVER · ' + (s.handoff.reason || 'operator')
+          + ' · ' + left + 's left · ' + (s.handoff.visible ? 'window shown' : 'headless')));
+        const rb = el('button', '', 'resume agent');
+        rb.onclick = (ev) => { ev.stopPropagation(); endHandoff(s); };
+        d.append(rb);
+      } else {
+        const tb = el('button', '', 'take over');
+        tb.onclick = (ev) => { ev.stopPropagation(); beginHandoff(s); };
+        d.append(tb);
+      }
       // The listing never carries the lease, so watching needs one the operator
       // supplies for that session. It is held in memory only, never persisted.
       d.onclick = () => {
@@ -249,6 +266,47 @@ async function loadApprovals() {
       box.append(row);
     }
   } catch (e) { /* surfaced via #status by the session poll */ }
+}
+async function leaseFor(sessionId) {
+  let lease = sessionStorage.getItem('wl_lease_' + sessionId) || '';
+  if (!lease) {
+    lease = prompt('Lease for ' + sessionId.slice(0, 12)) || '';
+    if (lease) sessionStorage.setItem('wl_lease_' + sessionId, lease);
+  }
+  return lease;
+}
+async function beginHandoff(s) {
+  const status = document.getElementById('status');
+  const lease = await leaseFor(s.session_id);
+  if (!lease) return;
+  const reason = prompt('Reason for manual takeover (login / captcha / confirmation)', 'login') || '';
+  try {
+    const r = await api('/browser/api/handoff/begin', {
+      method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, H),
+      body: JSON.stringify({session_id: s.session_id, lease: lease, reason: reason})
+    });
+    status.textContent = 'manual takeover active: ' + (r.visible
+      ? 'window revealed — operate the browser, then resume the agent'
+      : 'browser is headless — set WEBLENS_BROWSER_VISIBLE=true to show a window');
+    current = {session_id: s.session_id, lease: lease};
+    loadSessions(); watch();
+  } catch (e) { status.textContent = e.message; }
+}
+async function endHandoff(s) {
+  const status = document.getElementById('status');
+  const lease = await leaseFor(s.session_id);
+  if (!lease) return;
+  try {
+    const r = await api('/browser/api/handoff/end', {
+      method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, H),
+      body: JSON.stringify({
+        session_id: s.session_id, lease: lease,
+        handoff_id: s.handoff ? s.handoff.handoff_id : undefined
+      })
+    });
+    status.textContent = 'agent resumed (epoch ' + r.epoch + ')';
+    loadSessions(); watch();
+  } catch (e) { status.textContent = e.message; }
 }
 async function executeApproval(a) {
   const status = document.getElementById('status');
@@ -377,6 +435,41 @@ def create_dashboard(
             return _detail("this adapter does not render screenshots", 501)
         return Response(shot, media_type="image/png")
 
+    async def handoff_begin(request: Request) -> Response:
+        blocked = guard.gate(request, mutating=True)
+        if blocked is not None:
+            return blocked
+        tenant = guard.tenant(request) or ""
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            return _detail("body must be JSON", 400)
+        session_id = str(body.get("session_id") or "")
+        lease = str(body.get("lease") or "")
+        if not session_id or not lease:
+            return _detail("session_id and lease are required", 400)
+        result = await runtime.begin_handoff(tenant, session_id, lease, str(body.get("reason") or ""))
+        return JSONResponse(_as_dict(result))
+
+    async def handoff_end(request: Request) -> Response:
+        blocked = guard.gate(request, mutating=True)
+        if blocked is not None:
+            return blocked
+        tenant = guard.tenant(request) or ""
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            return _detail("body must be JSON", 400)
+        session_id = str(body.get("session_id") or "")
+        lease = str(body.get("lease") or "")
+        if not session_id or not lease:
+            return _detail("session_id and lease are required", 400)
+        handoff_id = body.get("handoff_id")
+        result = await runtime.end_handoff(
+            tenant, session_id, lease, str(handoff_id) if handoff_id else None
+        )
+        return JSONResponse(_as_dict(result))
+
     routes = [
         Route("/browser", index, methods=["GET"]),
         Route("/browser/", index, methods=["GET"]),
@@ -385,6 +478,8 @@ def create_dashboard(
         Route("/browser/api/observe", observe, methods=["POST"]),
         Route("/browser/api/execute", execute, methods=["POST"]),
         Route("/browser/api/screenshot", screenshot, methods=["POST"]),
+        Route("/browser/api/handoff/begin", handoff_begin, methods=["POST"]),
+        Route("/browser/api/handoff/end", handoff_end, methods=["POST"]),
     ]
     return Starlette(routes=routes)
 

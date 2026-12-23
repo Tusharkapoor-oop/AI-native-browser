@@ -17,6 +17,10 @@ policy surface in one place:
   prepared against; navigating away invalidates it as a stale element
 * **verification** - an action is only ``ok`` when a post-condition was observed.
   Unobserved success is ``unverified``; a bot wall is ``blocked``.
+* **handoff** - an operator holding the lease can pause the agent and take the
+  page over manually (login, CAPTCHA, a sensitive confirmation), then resume.
+  Pending actions and approvals are cleared on both transitions, the epoch
+  advances, and resuming refuses a page that left the session allowlist.
 
 The runtime never imports Playwright. It talks to a :class:`BrowserAdapter`, so
 the entire lifecycle above is exercised deterministically by
@@ -32,6 +36,7 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -59,6 +64,7 @@ from .engine import (
     VerificationPredicate,
     is_mutating,
 )
+from .journal import TaskJournal
 from .redaction import is_secret_element, redact_url
 
 __all__ = [
@@ -190,6 +196,9 @@ class _Session:
     typed_bytes: int = 0
     pending: dict[str, _Prepared] = field(default_factory=dict)
     pending_approval: dict[str, Any] | None = None
+    # Active manual takeover: {handoff_id, reason, started_at, expires_at,
+    # visible}. Present only while the agent is paused for a human operator.
+    handoff: dict[str, Any] | None = None
     closed: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -294,6 +303,27 @@ class BrowserRuntime:
         self._sessions: dict[tuple[str, str], _Session] = {}
         self._lock = asyncio.Lock()
         self._closed = False
+        self._journal_required = bool(getattr(settings, "browser_journal_enabled", False))
+        self._journal_error = ""
+        self.journal: TaskJournal | None = None
+        if self._journal_required:
+            journal_path = str(getattr(settings, "browser_journal_path", "") or "").strip()
+            if not journal_path:
+                cache_dir = getattr(settings, "cache_dir", None)
+                if cache_dir is not None:
+                    journal_path = str(Path(cache_dir) / "browser_journal.jsonl")
+            if journal_path:
+                try:
+                    self.journal = TaskJournal(
+                        journal_path,
+                        max_entries=int(getattr(settings, "browser_journal_max_entries", 500)),
+                        clock=self._clock,
+                    )
+                except Exception as exc:
+                    # Dispatch fails closed below if the operator enabled the
+                    # journal but it could not be opened. Startup itself stays
+                    # alive so the failure is visible in the recovery report.
+                    self._journal_error = type(exc).__name__
 
     # -- internals ---------------------------------------------------------
 
@@ -333,6 +363,36 @@ class BrowserRuntime:
     def _verify_timeout(self) -> float:
         return max(0.0, float(getattr(self.s, "browser_verify_timeout_s", 1.0)))
 
+    def _handoff_enabled(self) -> bool:
+        return bool(getattr(self.s, "browser_handoff_enabled", True))
+
+    def _handoff_ttl(self) -> float:
+        return float(getattr(self.s, "browser_handoff_ttl_s", 300.0))
+
+    @staticmethod
+    def _public_handoff(session: _Session) -> dict[str, Any] | None:
+        handoff = session.handoff
+        if not handoff:
+            return None
+        return {
+            "handoff_id": handoff["handoff_id"],
+            "reason": handoff["reason"],
+            "started_at": handoff["started_at"],
+            "expires_at": handoff["expires_at"],
+            "visible": bool(handoff.get("visible")),
+        }
+
+    @staticmethod
+    def _check_not_handed_off(session: _Session, what: str) -> None:
+        handoff = session.handoff
+        if not handoff:
+            return
+        reason = handoff.get("reason") or "manual takeover"
+        raise BrowserActionRejected(
+            f"manual takeover is in progress ({reason}); {what} is paused until browser_handoff_end",
+            code=None,
+        )
+
     async def _resolve(self, tenant: str, session_id: str, lease: str) -> _Session:
         """Fetch a live session, enforcing lease, closure and idle expiry.
 
@@ -360,6 +420,16 @@ class BrowserRuntime:
                 f"browser session {session_id!r} expired after {self._idle_s():.0f}s idle",
                 code=None,
             )
+        handoff = session.handoff
+        if handoff and now > float(handoff.get("expires_at") or 0):
+            # A forgotten takeover must not freeze the session forever. Timeout
+            # is equivalent to an operator resuming: staged actions and tickets
+            # are dead, and the epoch moves so nothing prepared before the human
+            # touched the page can be replayed after it.
+            session.handoff = None
+            session.pending.clear()
+            session.pending_approval = None
+            session.epoch += 1
         session.last_used = now
         return session
 
@@ -367,6 +437,7 @@ class BrowserRuntime:
         session.closed = True
         session.pending.clear()
         session.pending_approval = None
+        session.handoff = None
         async with self._lock:
             self._sessions.pop((session.tenant, session.session_id), None)
         try:
@@ -583,6 +654,7 @@ class BrowserRuntime:
                     "actions": session.actions,
                     "typed_bytes": session.typed_bytes,
                     "pending_approval": (session.pending_approval or {}).get("approval_id"),
+                    "handoff": self._public_handoff(session),
                 }
             )
         return out
@@ -627,9 +699,154 @@ class BrowserRuntime:
             )
         return rows
 
+    def recovery_report(self, tenant: str | None = None) -> dict[str, Any]:
+        """Uncertain effects and interrupted jobs from the task journal.
+
+        A restart fences every live lease and invalidates every approval
+        because neither is persisted. What remains is a list of effects that
+        may or may not have reached a remote system. They are reported, never
+        replayed automatically. Scope the report with ``tenant`` before showing
+        it to a caller; an unscoped report is an operator view.
+        """
+        if self.journal is None:
+            return {
+                "journal_enabled": False,
+                "journal_error": self._journal_error,
+                "uncertain_effects": [],
+                "interrupted_jobs": [],
+                "counts": {"uncertain_effects": 0, "interrupted_jobs": 0},
+            }
+        report = self.journal.recovery_report(tenant=tenant)
+        report["journal_error"] = self._journal_error
+        return report
+
+    async def handoff_state(self, tenant: str, session_id: str, lease: str) -> dict[str, Any] | None:
+        """Return the active manual takeover for this session, or ``None``."""
+        session = await self._resolve(tenant, session_id, lease)
+        return self._public_handoff(session)
+
+    async def begin_handoff(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        reason: str = "",
+    ) -> dict[str, Any]:
+        """Pause the agent and hand the page to a human operator.
+
+        The operator presents the same session lease as the agent: a takeover
+        is not a way for an unrelated caller to seize a session. While active,
+        agent navigation, preparation and dispatch are refused; observation
+        stays available so the agent can see the page when it resumes.
+        """
+        if not self._handoff_enabled():
+            raise BrowserActionRejected(
+                "manual takeover is disabled; set WEBLENS_BROWSER_HANDOFF_ENABLED=true",
+                code=None,
+            )
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            if session.handoff:
+                raise BrowserActionRejected(
+                    "manual takeover is already in progress for this session",
+                    code=None,
+                )
+            now = self._clock()
+            expires_at = now + self._handoff_ttl()
+            visible = False
+            reveal = getattr(self.adapter, "reveal", None)
+            if callable(reveal):
+                try:
+                    visible = bool(await reveal(session.page))
+                except Exception:
+                    visible = False
+            # A prepared action, or an approval ticket issued for one, was
+            # consented against a page the human is about to change. Granting
+            # the takeover clears both and advances the epoch, so nothing from
+            # the agent's turn can be replayed after it.
+            session.pending.clear()
+            session.pending_approval = None
+            session.epoch += 1
+            session.handoff = {
+                "handoff_id": "bh_" + secrets.token_hex(10),
+                "reason": str(reason or "")[:200],
+                "started_at": now,
+                "expires_at": expires_at,
+                "visible": visible,
+            }
+            session.last_used = now
+            observation = self._annotate(
+                await self.adapter.observe(session.page, max_chars=self._max_text())
+            )
+            return {
+                "status": "handoff_active",
+                "session_id": session.session_id,
+                "handoff_id": session.handoff["handoff_id"],
+                "reason": session.handoff["reason"],
+                "started_at": session.handoff["started_at"],
+                "expires_at": session.handoff["expires_at"],
+                "visible": visible,
+                "note": (
+                    "browser window revealed for manual takeover"
+                    if visible
+                    else "no window was revealed (headless browser); set WEBLENS_BROWSER_VISIBLE=true "
+                    "to show the session window, or watch through the dashboard"
+                ),
+                "observation": observation.to_dict(),
+            }
+
+    async def end_handoff(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        handoff_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Resume the agent after a manual takeover with a fresh observation."""
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            handoff = session.handoff
+            if not handoff:
+                raise BrowserActionRejected(
+                    "no manual takeover is active for this session",
+                    code=None,
+                )
+            if handoff_id and not _token_matches(str(handoff.get("handoff_id", "")), handoff_id):
+                raise BrowserActionRejected(
+                    "handoff_id does not match the active manual takeover",
+                    code=None,
+                )
+            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            final_url = str(getattr(observation, "url", "") or "")
+            if final_url and final_url != "about:blank":
+                try:
+                    self._check_domain(session, final_url)
+                except BrowserDomainBlocked:
+                    # Keep the takeover active so the operator can navigate the
+                    # window back inside the allowlist and resume cleanly.
+                    raise BrowserDomainBlocked(
+                        "the manual takeover left this session's allowed domains; navigate the "
+                        "browser back inside the allowlist before resuming the agent",
+                        code=None,
+                    ) from None
+            session.handoff = None
+            session.pending.clear()
+            session.pending_approval = None
+            session.epoch += 1
+            session.last_used = self._clock()
+            observation = self._annotate(observation)
+            return {
+                "status": "resumed",
+                "session_id": session.session_id,
+                "handoff_id": handoff.get("handoff_id"),
+                "epoch": session.epoch,
+                "observation": observation.to_dict(),
+            }
+
     async def navigate(self, tenant: str, session_id: str, lease: str, url: str) -> PageObservation:
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
+            self._check_not_handed_off(session, "agent navigation")
             self._check_domain(session, url)
             if session.steps >= self._max_steps():
                 raise BrowserBudgetExceeded(
@@ -725,6 +942,7 @@ class BrowserRuntime:
             ) from exc
 
         async with session.lock:
+            self._check_not_handed_off(session, "staging actions")
             if action is ActionKind.NAVIGATE:
                 raise BrowserActionRejected(
                     "use browser_navigate for navigation; it carries the step budget",
@@ -770,8 +988,16 @@ class BrowserRuntime:
                     code=None,
                 )
 
-            document_id = str(getattr(session.page, "document_id", "") or "")
-            generation = int(getattr(session.page, "generation", 0) or 0)
+            # Prefer the observation's document identity: a real Playwright page
+            # carries it in the engine's state, not as page attributes, so
+            # reading ``page`` alone left both values empty and made the
+            # generation check a no-op in the real browser.
+            document_id = str(
+                getattr(snap, "document_id", "") or getattr(session.page, "document_id", "") or ""
+            )
+            generation = int(
+                getattr(snap, "generation", 0) or getattr(session.page, "generation", 0) or 0
+            )
             origin = _origin_of(str(getattr(session.page, "url", "") or ""))
             verification_hash = _verification_hash(verification)
             snap_hash = getattr(snap, "dom_hash", "") if snap is not None else ""
@@ -827,7 +1053,7 @@ class BrowserRuntime:
                 "value_length": len(value),
                 "sensitive": sensitive,
                 "mutating": mutating,
-                "url": getattr(session.page, "url", ""),
+                "url": redact_url(str(getattr(session.page, "url", "") or "")),
             }
             if not sensitive and value:
                 preview["value"] = value
@@ -864,6 +1090,7 @@ class BrowserRuntime:
         """
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
+            self._check_not_handed_off(session, "dispatching actions")
             if not action_hash:
                 raise BrowserActionRejected(
                     "action_hash is required; call browser_action_prepare first",
@@ -876,10 +1103,16 @@ class BrowserRuntime:
                     code=None,
                 )
 
-            generation = int(getattr(session.page, "generation", 0) or 0)
-            document_id = str(getattr(session.page, "document_id", "") or "")
+            live = await self._snapshot(session)
+            if live is not None:
+                generation = int(getattr(live, "generation", 0) or 0)
+                document_id = str(getattr(live, "document_id", "") or "")
+            else:
+                generation = int(getattr(session.page, "generation", 0) or 0)
+                document_id = str(getattr(session.page, "document_id", "") or "")
             if prepared.generation != generation or prepared.document_id != document_id:
                 session.pending.pop(action_hash, None)
+                session.pending_approval = None
                 raise BrowserStaleElement(
                     "the page changed after this action was prepared; observe and prepare it again",
                     code=None,
@@ -915,7 +1148,6 @@ class BrowserRuntime:
                 # Same document, same generation, different DOM: the node the
                 # approver consented to is not guaranteed to be the one that
                 # would receive the click any more.
-                live = await self._snapshot(session)
                 live_hash = str(getattr(live, "dom_hash", "") or "") if live is not None else ""
                 if live is not None and live_hash and live_hash != prepared.dom_hash:
                     session.pending.pop(action_hash, None)
@@ -964,6 +1196,41 @@ class BrowserRuntime:
                     code=None,
                 )
 
+            # Recovery journal: record the intent before any remote effect can
+            # happen. If the journal is enabled but cannot be written, refusing
+            # the dispatch is safer than creating an untracked effect. Nothing
+            # sensitive enters the journal; see ``browser/journal.py``.
+            journal = self.journal
+            if self._journal_required and journal is None:
+                raise BrowserActionRejected(
+                    "the browser journal is enabled but unavailable; refusing to dispatch an untracked action",
+                    code=None,
+                )
+            effect_id: str | None = None
+            if journal is not None:
+                try:
+                    effect_id = journal.effect_intent(
+                        tenant=tenant,
+                        session_id=session_id,
+                        action_hash=str(action_hash),
+                        kind=prepared.kind.value,
+                        node=prepared.node,
+                        origin=current_origin,
+                        url=str(getattr(session.page, "url", "") or ""),
+                        sensitive=prepared.sensitive,
+                        requires_approval=prepared.requires_approval,
+                        has_predicate=(
+                            prepared.verification is not None
+                            and not prepared.verification.is_empty()
+                        ),
+                    )
+                except Exception as exc:
+                    raise BrowserActionRejected(
+                        "could not journal the action before dispatch "
+                        f"({type(exc).__name__}); refusing to dispatch it",
+                        code=None,
+                    ) from exc
+
             session.actions += 1
             if prepared.kind is ActionKind.TYPE:
                 session.typed_bytes += _byte_len(prepared.value)
@@ -971,74 +1238,125 @@ class BrowserRuntime:
             if prepared.requires_approval:
                 session.pending_approval = None
 
-            await self.adapter.act(session.page, prepared.kind, node=prepared.node, value=prepared.value)
-            session.last_used = self._clock()
-            observation = self._annotate(
-                await self.adapter.observe(session.page, max_chars=self._max_text())
-            )
-
-            # A click can start a fetch that swaps the page a few hundred
-            # milliseconds later. Polling a bounded window for the predicate is
-            # the difference between observing a delayed effect and calling a
-            # completed action unverified because it was read too early.
-            if (
-                observation.challenge
-                or prepared.verification is None
-                or prepared.verification.is_empty()
-                or self._verify(prepared.verification, observation)[0]
-            ):
-                pass
-            else:
-                deadline = time.monotonic() + self._verify_timeout()
-                while time.monotonic() < deadline:
-                    await asyncio.sleep(0.1)
-                    observation = self._annotate(
-                        await self.adapter.observe(session.page, max_chars=self._max_text())
-                    )
-                    if observation.challenge or self._verify(prepared.verification, observation)[0]:
-                        break
-
-            evidence = [
-                f"action={prepared.kind.value}",
-                f"node={prepared.node or '(none)'}",
-                f"url={observation.url}",
-                f"document={observation.document_id}",
-                f"generation={observation.generation}",
-            ]
-            if observation.challenge:
-                return ActionResult(
-                    dispatched=True,
-                    verified=False,
-                    semantic_status="blocked",
-                    kind=prepared.kind.value,
-                    node=prepared.node,
-                    url=observation.url,
-                    title=observation.title,
-                    evidence=evidence + ["challenge=detected"],
-                    warnings=["a bot wall or challenge was detected; the action did not prove success"]
-                    + list(observation.warnings),
-                    injection=list(observation.injection),
+            try:
+                await self.adapter.act(
+                    session.page, prepared.kind, node=prepared.node, value=prepared.value
+                )
+                session.last_used = self._clock()
+                if effect_id is not None and self.journal is not None:
+                    try:
+                        self.journal.effect_dispatched(effect_id)
+                    except Exception:
+                        # The intent is already on disk; a missing "dispatched"
+                        # marker still recovers as uncertain if the process dies.
+                        pass
+                observation = self._annotate(
+                    await self.adapter.observe(session.page, max_chars=self._max_text())
                 )
 
-            verified, reason = self._verify(prepared.verification, observation)
-            if prepared.verification is None:
-                warnings = ["no verification predicate supplied; dispatch is unverified"]
-            elif verified:
-                warnings = []
-            else:
-                warnings = [f"post-condition not observed: {reason}"]
-            return ActionResult(
-                dispatched=True,
-                verified=verified,
-                semantic_status="ok" if verified else "unverified",
-                kind=prepared.kind.value,
-                node=prepared.node,
-                url=observation.url,
-                title=observation.title,
-                evidence=evidence + ([f"verified={reason}"] if verified else []),
-                warnings=warnings + list(observation.warnings),
-                injection=list(observation.injection),
+                # A click can start a fetch that swaps the page a few hundred
+                # milliseconds later. Polling a bounded window for the predicate
+                # is the difference between observing a delayed effect and
+                # calling a completed action unverified because it was read too
+                # early.
+                if (
+                    observation.challenge
+                    or prepared.verification is None
+                    or prepared.verification.is_empty()
+                    or self._verify(prepared.verification, observation)[0]
+                ):
+                    pass
+                else:
+                    deadline = time.monotonic() + self._verify_timeout()
+                    while time.monotonic() < deadline:
+                        await asyncio.sleep(0.1)
+                        observation = self._annotate(
+                            await self.adapter.observe(session.page, max_chars=self._max_text())
+                        )
+                        if observation.challenge or self._verify(prepared.verification, observation)[0]:
+                            break
+
+                evidence = [
+                    f"action={prepared.kind.value}",
+                    f"node={prepared.node or '(none)'}",
+                    f"url={observation.url}",
+                    f"document={observation.document_id}",
+                    f"generation={observation.generation}",
+                ]
+                if observation.challenge:
+                    result = ActionResult(
+                        dispatched=True,
+                        verified=False,
+                        semantic_status="blocked",
+                        kind=prepared.kind.value,
+                        node=prepared.node,
+                        url=observation.url,
+                        title=observation.title,
+                        evidence=evidence + ["challenge=detected"],
+                        warnings=[
+                            "a bot wall or challenge was detected; the action did not prove success"
+                        ]
+                        + list(observation.warnings),
+                        injection=list(observation.injection),
+                    )
+                else:
+                    verified, reason = self._verify(prepared.verification, observation)
+                    if prepared.verification is None:
+                        warnings = ["no verification predicate supplied; dispatch is unverified"]
+                    elif verified:
+                        warnings = []
+                    else:
+                        warnings = [f"post-condition not observed: {reason}"]
+                    result = ActionResult(
+                        dispatched=True,
+                        verified=verified,
+                        semantic_status="ok" if verified else "unverified",
+                        kind=prepared.kind.value,
+                        node=prepared.node,
+                        url=observation.url,
+                        title=observation.title,
+                        evidence=evidence + ([f"verified={reason}"] if verified else []),
+                        warnings=warnings + list(observation.warnings),
+                        injection=list(observation.injection),
+                    )
+            except asyncio.CancelledError:
+                # Cancellation between dispatch and observation is exactly the
+                # ambiguous case: the remote system may already have applied the
+                # effect. Mark it uncertain; never replay on restart.
+                self._journal_effect_outcome(effect_id, "uncertain", False, True)
+                raise
+            except Exception:
+                self._journal_effect_outcome(effect_id, "uncertain", False, True)
+                raise
+
+            self._journal_effect_outcome(
+                effect_id,
+                result.semantic_status,
+                result.verified,
+                result.dispatched,
             )
+            return result
+
+    def _journal_effect_outcome(
+        self,
+        effect_id: str | None,
+        status: str,
+        verified: bool,
+        dispatched: bool,
+    ) -> None:
+        """Best-effort terminal update. The intent record still recovers the
+        effect as uncertain if this write is lost."""
+        if effect_id is None or self.journal is None:
+            return
+        try:
+            self.journal.effect_outcome(
+                effect_id,
+                status=status,
+                verified=verified,
+                dispatched=dispatched,
+            )
+        except Exception:
+            pass
 
     @staticmethod
     def _verify(
