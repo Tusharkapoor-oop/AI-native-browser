@@ -25,7 +25,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from ..config import Settings
-from ..errors import BrowserDomainBlocked
+from ..errors import BrowserDomainBlocked, BrowserStaleElement
 from ..net.browser_proxy import BrowserEgressProxy
 from ..net.headers import HeaderRotator
 from ..net.ssrf import DestinationPolicy
@@ -646,7 +646,7 @@ class BrowserEngine:
         elif kind is ActionKind.HOVER:
             await locator.hover()
         else:
-            raise ValueError(f"unsupported action: {kind}")
+            raise ValueError(f"unsupported action: {kind}")  # pragma: no cover - ActionKind is exhaustive
         with contextlib.suppress(Exception):
             await page.wait_for_load_state("domcontentloaded", timeout=self.s.browser_timeout_s * 1000)
 
@@ -667,8 +667,9 @@ class BrowserEngine:
             return node
         resolved = resolve_node(node, observation.elements)
         if resolved == node:
-            raise ValueError(
-                f"element ref {node!r} is not present in the current document; observe again before acting"
+            raise BrowserStaleElement(
+                f"element ref {node!r} is not present in the current document; observe again before acting",
+                code=None,
             )
         return resolved
 

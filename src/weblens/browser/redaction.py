@@ -29,7 +29,13 @@ from typing import Any
 
 from ..net.client import redact_url
 
-__all__ = ["REDACTED", "is_secret_autocomplete", "is_secret_element", "redact_url"]
+__all__ = [
+    "REDACTED",
+    "is_secret_autocomplete",
+    "is_secret_element",
+    "redact_url",
+    "redact_values",
+]
 
 REDACTED = "REDACTED"
 
@@ -133,3 +139,18 @@ def is_secret_autocomplete(value: str) -> bool:
     DOM element, before it has an ``ElementRef`` dict to pass along.
     """
     return str(value or "").strip().lower() in _SECRET_AUTOCOMPLETE
+
+
+def redact_values(text: str, values: list[str] | tuple[str, ...]) -> str:
+    """Replace any known typed value appearing in ``text`` with ``REDACTED``.
+
+    Drivers sometimes echo the value they were asked to type inside an error
+    message. Error text is persisted in the task journal, which promises never
+    to store typed values, so it is scrubbed before it crosses that boundary.
+    Longest values are replaced first so a short value cannot split a longer
+    secret into something that no longer matches.
+    """
+    out = str(text or "")
+    for value in sorted({str(v) for v in values if v}, key=len, reverse=True):
+        out = out.replace(value, REDACTED)
+    return out

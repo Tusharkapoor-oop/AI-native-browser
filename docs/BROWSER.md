@@ -291,6 +291,44 @@ It does not solve CAPTCHAs, does not reuse an existing Chrome profile, does not
 execute downloads, and does not give unrestricted desktop control. A challenge
 is reported as `blocked`; it is never worked around.
 
+## Seeded local benchmark
+
+`benchmarks/browser_benchmark.py` runs 30 seeded deterministic local-fixture
+tasks per scenario per arm against one `127.0.0.1` origin: the governed runtime
+versus a direct Playwright script. Both controllers are scripted (tokens = 0),
+the browser is warm, one warm-up round is discarded, and the arms run in
+alternating order by seed. Environment: Python 3.14.0,
+Windows-11-10.0.26300-SP0, Playwright 1.65.3. Results:
+`benchmarks/results/browser_benchmark.{json,md}`.
+
+| scenario | metric | governed | naive Playwright |
+| --- | --- | --- | --- |
+| read | verified completion / false success | 100% / 0% | 100% / 0% |
+| read | p50 / p95 latency | 705.5 / 835.3 ms | 303.0 / 425.3 ms |
+| form | verified completion / false success | 100% / 0% | 100% / 0% |
+| form | p50 / p95 latency | 1233.5 / 1432.6 ms | 708.3 / 982.8 ms |
+| search_click | verified completion / false success | 100% / 0% | 100% / 0% |
+| search_click | p50 / p95 latency | 891.7 / 1164.3 ms | 455.0 / 605.7 ms |
+| drift_safety | clicked post-consent replacement target | 0% | 100% |
+| drift_safety | stale action refused after target replacement | 100% | 0% |
+| crash_recovery | fresh runtime did not replay interrupted effect | 100% (1.0 posts) | 0% (2.0 posts) |
+| crash_recovery | interrupted effect surfaced | 100% | n/a (no journal) |
+
+```bash
+python benchmarks/browser_benchmark.py --seeds 30
+```
+
+Scope: deterministic local fixtures only, not BrowserGym/WebArena and not a
+comparison against an equally capable Playwright framework. The naive arm is
+deliberately written without a DOM-drift check or a journal, and its recovery
+arm is a scripted full rerun from the start; the drift and recovery rows
+therefore demonstrate governed mechanisms, not measured failure rates of an
+alternative system. The false-success column is 0 by construction because no
+fixture injects a false success. Both arms completed read/form/search at 100%
+and the naive script was faster there. Governance adds per-task latency and, in
+these fixtures, refuses the replaced target and surfaces an interrupted effect
+without replaying it. No comparative leadership claim is made.
+
 ## Code map
 
 | File | Role |
@@ -303,6 +341,7 @@ is reported as `blocked`; it is never worked around.
 | `browser/dashboard.py` | Authenticated Starlette watch/approve surface. |
 | `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `mcp_server.py` | `_install_browser_tools` — opt-in registration. |
+| `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
 
 ## Tests
 
@@ -332,5 +371,6 @@ challenge `blocked`, injection labelling, secret-field redaction with screenshot
 refusal, download rejection, blocked subresources and expired approvals.
 
 The Logfare adversarial suite is in `tests/test_browser_logfare.py`; crash and
-restart tests are in `tests/test_browser_recovery.py`; provider-loop contracts
+restart tests are in `tests/test_browser_recovery.py`; the independent Stage-5
+adversarial suite is in `tests/test_browser_adversarial_s5.py`; provider-loop contracts
 are in `tests/test_browser_decision.py`.

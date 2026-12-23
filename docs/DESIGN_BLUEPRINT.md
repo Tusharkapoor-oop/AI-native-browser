@@ -1,6 +1,6 @@
 # WebLens interactive browser construction blueprint
 
-Status: design reviewed; Stages 1-5 implemented and verified (offline suite plus live Chromium hostile tests). Stage 6 documentation is updated; the 30-run comparative benchmark and BrowserGym/WebArena evaluation are not yet run. This plan does not claim comparative leadership.
+Status: design reviewed; Stages 1-5 implemented and verified (offline suite plus live Chromium hostile tests), including the independent Stage-5 adversarial suite. Stage 6 local documentation and seeded local benchmark (30 runs per scenario per arm, `benchmarks/browser_benchmark.py`) are done; BrowserGym/WebArena evaluation has not been run. This plan does not claim comparative leadership.
 
 ## Objective and boundaries
 
@@ -66,7 +66,7 @@ Exit: observed real-browser tests prove proxy use, node invalidation and semanti
 
 Exit: crash/restart tests show approvals unusable and uncertain effects paused for a new semantic decision.
 
-### 6. Evaluation and documentation (partial: docs updated; benchmark deferred)
+### 6. Evaluation and documentation (local scope complete; BrowserGym/WebArena deferred)
 
 Benchmark deterministic local tasks first: fixture forms/search/read tasks, at least 30 seeded runs per arm before comparative claims; report verified completion, false-success rate, recovery correctness, p50/p95 latency, steps and tokens. Then run BrowserGym/WebArena-style evaluation with explicit versions, seeds and environment. OSWorld requires a separate VM-sandbox milestone. Update API/security/known-limit documentation only to the implemented level. Rollback by disabling both browser flags; no existing extraction migration is required.
 
@@ -74,4 +74,4 @@ Benchmark deterministic local tasks first: fixture forms/search/read tasks, at l
 
 A fresh agent must read this plan, `docs/BROWSER.md`, `docs/BROWSER_SECURITY_AUDIT.md`, existing renderer/egress/tenancy code and relevant tests. Work only in `src/weblens` and the assigned new test files; preserve unrelated modifications, assign exclusive new test files to a Logfare tester, run focused and full tests, and clean only artifacts created by this browser work. Do not commit, push or deploy without explicit authorization.
 
-Status: the isolated project environment contains Playwright 1.65.3 and Chromium; offline and live Chromium suites pass with `WEBLENS_LIVE_BROWSER=1`. Remaining: the seeded comparative benchmark (`benchmarks/browser_smoke.py` is a smoke harness only) and BrowserGym/WebArena-style evaluation; no comparative performance or success-rate claims are made.
+Status: the isolated project environment contains Playwright 1.65.3 and Chromium; offline and live Chromium suites pass with `WEBLENS_LIVE_BROWSER=1`. The seeded local benchmark is run (`benchmarks/browser_benchmark.py`, 30 runs per scenario per arm, arms interleaved by seed, results in `benchmarks/results/browser_benchmark.{json,md}`; Python 3.14.0, Windows-11-10.0.26300-SP0, Playwright 1.65.3): both arms completed read/form/search at 100% with 0% false success (no false success is injected by the fixtures). Governance added latency and, in the drift fixture where the pay button is replaced after prepare, refused the stale action; the naive script clicked the replacement target in 100% of runs. After a simulated crash, a fresh governed runtime loaded the journal, surfaced the uncertain effect and did not replay it; the naive arm is a scripted full rerun and posted twice. The drift and recovery rows are mechanism checks by construction, not measured failure rates of an alternative framework. Remaining: BrowserGym/WebArena-style evaluation; no cross-system comparative performance or success-rate claims are made.

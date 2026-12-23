@@ -29,11 +29,29 @@ from .redaction import redact_url
 
 __all__ = ["TaskJournal"]
 
-# Statuses after which an entry needs no further decision.
-_TERMINAL = frozenset({"ok", "unverified", "blocked", "failed", "cancelled", "uncertain"})
+# Statuses after which an entry needs no further decision. ``uncertain`` is
+# deliberately not here: an unreviewed ambiguous effect must survive compaction
+# until an operator acknowledges it, otherwise ordinary traffic silently clears
+# the recovery gate.
+_TERMINAL = frozenset({"ok", "unverified", "blocked", "failed", "cancelled"})
 _ACTIVE_EFFECT = frozenset({"intent", "dispatched"})
 _ACTIVE_JOB = frozenset({"queued", "running"})
 _MAX_LABEL = 200
+
+# All TaskJournal instances over the same path in one process share a lock so
+# an append/compact in one worker cannot erase another worker's live record.
+_LOCKS: dict[str, threading.RLock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_for(path: Path) -> threading.RLock:
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _LOCKS_GUARD:
+        lock = _LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _LOCKS[key] = lock
+        return lock
 
 
 def _clean(value: object, limit: int = _MAX_LABEL) -> str:
@@ -60,7 +78,7 @@ class TaskJournal:
         self.path = Path(path)
         self.max_entries = max(20, int(max_entries))
         self._clock = clock or time.time
-        self._lock = threading.RLock()
+        self._lock = _lock_for(self.path)
         self._entries: dict[str, dict[str, Any]] = {}
         self._recovered: list[dict[str, Any]] = []
         self._line_count = 0
@@ -68,19 +86,19 @@ class TaskJournal:
 
     # -- disk --------------------------------------------------------------
 
-    def _load(self) -> None:
-        if not self.path.exists():
-            return
+    def _read_disk(self) -> tuple[dict[str, dict[str, Any]], int, bool]:
+        """Read entries from disk without mutating them.
+
+        Tolerates a torn final line and compacts duplicate records by
+        ``entry_id``. An unreadable path raises: a journal that cannot be read
+        must be visible to the operator, not silently reported healthy.
+        """
         try:
             raw = self.path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return
+        except FileNotFoundError:
+            return {}, 0, False
         lines = raw.splitlines()
-        self._line_count = len(lines)
-        # A crash can leave the final line unterminated. Compact it away before
-        # appending again, otherwise the next record would be concatenated onto
-        # the torn line and both would become unreadable.
-        torn_tail = bool(raw) and not raw.endswith("\n")
+        entries: dict[str, dict[str, Any]] = {}
         for line in lines:
             if not line.strip():
                 continue
@@ -95,7 +113,28 @@ class TaskJournal:
             entry_id = str(entry.get("entry_id") or "")
             if not entry_id:
                 continue
-            self._entries[entry_id] = entry
+            entries[entry_id] = entry
+        torn_tail = bool(raw) and not raw.endswith("\n")
+        return entries, len(lines), torn_tail
+
+    def _refresh_from_disk(self) -> None:
+        """Merge records appended by another instance before this one writes."""
+        try:
+            disk, line_count, _torn = self._read_disk()
+        except OSError:
+            return
+        merged = dict(disk)
+        for entry_id, entry in self._entries.items():
+            merged.setdefault(entry_id, entry)
+        self._entries = merged
+        self._line_count = line_count
+
+    def _load(self) -> None:
+        if not self.path.exists():
+            return
+        entries, line_count, torn_tail = self._read_disk()
+        self._entries = entries
+        self._line_count = line_count
 
         now = float(self._clock())
         changed = False
@@ -119,36 +158,55 @@ class TaskJournal:
             self._recovered.append(old | {"entry_id": entry_id})
             changed = True
 
-        if changed or torn_tail or len(lines) > self.max_entries * 4:
+        if changed or torn_tail or line_count > self.max_entries * 4:
             try:
-                self._compact()
+                self._compact(self._entries)
             except OSError:
                 # Leaving the old file in place is safe: the next load marks the
-                # same unfinished entries uncertain again.
+                # same unfinished entries uncertain again. The runtime detects
+                # unusable paths on read/write and reports them.
                 pass
 
-    def _compact(self) -> None:
-        entries = sorted(
-            self._entries.values(), key=lambda e: (e.get("updated_at", 0), e.get("entry_id", ""))
-        )
-        active = [e for e in entries if e.get("status") not in _TERMINAL]
-        resolved = [e for e in entries if e.get("status") in _TERMINAL][-self.max_entries :]
-        keep = active + resolved
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
-        payload = "".join(
-            json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n" for entry in keep
-        )
-        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, self.path)
-        self._line_count = len(keep)
-        self._entries = {str(e["entry_id"]): e for e in keep}
+    def _compact(self, entries: dict[str, dict[str, Any]] | None = None) -> None:
+        with self._lock:
+            source = entries if entries is not None else self._entries
+            ordered = sorted(
+                source.values(), key=lambda e: (e.get("updated_at", 0), e.get("entry_id", ""))
+            )
+            uncertain = [e for e in ordered if e.get("status") == "uncertain"]
+            active = [
+                e for e in ordered if e.get("status") not in _TERMINAL and e.get("status") != "uncertain"
+            ][-self.max_entries :]
+            resolved = [e for e in ordered if e.get("status") in _TERMINAL][-self.max_entries :]
+            keep = sorted(
+                uncertain + active + resolved,
+                key=lambda e: (e.get("updated_at", 0), e.get("entry_id", "")),
+            )
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name(
+                f"{self.path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+            )
+            payload = "".join(
+                json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n" for entry in keep
+            )
+            try:
+                with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp, self.path)
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+            self._line_count = len(keep)
+            self._entries = {str(e["entry_id"]): e for e in keep}
 
     def _append(self, entry: dict[str, Any]) -> None:
         with self._lock:
+            self._refresh_from_disk()
             self.path.parent.mkdir(parents=True, exist_ok=True)
             line = json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
             with open(self.path, "a", encoding="utf-8", newline="\n") as handle:

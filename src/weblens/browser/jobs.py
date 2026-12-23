@@ -37,6 +37,7 @@ from typing import Any
 from ..config import Settings
 from ..errors import BrowserBudgetExceeded, BrowserError
 from .engine import ActionKind, VerificationPredicate
+from .redaction import redact_values
 from .runtime import BrowserRuntime
 
 __all__ = ["GoalJob", "GoalRunner", "StepSpec"]
@@ -108,6 +109,9 @@ class GoalJob:
     # step that happened to observe it - otherwise a caller reading only the job
     # summary is told "ok" about a page that fought back.
     injection: list[str] = field(default_factory=list)
+    # Literal step values, kept only in memory so error text can be scrubbed
+    # before it reaches the job summary or the task journal.
+    _redact_values: list[str] = field(default_factory=list, repr=False)
 
     def to_dict(self, *, include_steps: bool = True) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -178,6 +182,7 @@ class GoalRunner:
             lease=lease,
             goal=goal,
             total_steps=len(steps),
+            _redact_values=[step.value for step in steps if step.value],
         )
         self._jobs[job.job_id] = job
         self._prune()
@@ -258,10 +263,10 @@ class GoalRunner:
             raise
         except BrowserError as exc:
             job.status = "failed"
-            job.error = f"{type(exc).__name__}: {exc}"
+            job.error = redact_values(f"{type(exc).__name__}: {exc}", job._redact_values)
         except Exception as exc:  # pragma: no cover - defensive
             job.status = "failed"
-            job.error = f"{type(exc).__name__}: {exc}"
+            job.error = redact_values(f"{type(exc).__name__}: {exc}", job._redact_values)
         finally:
             job.finished_at = time.time()
             await self._finalize(job, close_on_finish)
@@ -279,7 +284,7 @@ class GoalRunner:
                 job.job_id,
                 status=job.status,
                 completed_steps=sum(1 for step in job.steps if step.get("dispatched")),
-                error=job.error,
+                error=redact_values(job.error, job._redact_values),
             )
         except Exception:
             pass
@@ -293,7 +298,7 @@ class GoalRunner:
     ) -> dict[str, Any]:
         base: dict[str, Any] = {
             "index": index,
-            "kind": step.kind or "navigate",
+            "kind": "navigate" if step.url else (step.kind or "navigate"),
             "node": step.node,
             "description": step.description,
             "has_predicate": step.verification() is not None,
@@ -388,7 +393,11 @@ class GoalRunner:
                     semantic_status="awaiting_human",
                 )
                 return base
-            base.update(error=f"{type(exc).__name__}: {exc}", dispatched=False, semantic_status="failed")
+            base.update(
+                error=redact_values(f"{type(exc).__name__}: {exc}", [step.value]),
+                dispatched=False,
+                semantic_status="failed",
+            )
             return base
 
     async def _finalize(self, job: GoalJob, close_on_finish: bool) -> None:

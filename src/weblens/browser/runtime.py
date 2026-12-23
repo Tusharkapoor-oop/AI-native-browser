@@ -246,6 +246,26 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
 
 
+def _node_matches_element(node: str, element: dict[str, Any]) -> bool:
+    """True when ``node`` (snapshot ref or selector) names ``element``."""
+    needle = (node or "").strip()
+    if not needle:
+        return False
+    for key in ("ref", "selector"):
+        if str(element.get(key) or "").strip() == needle:
+            return True
+    element_id = str(element.get("id") or "").strip()
+    return bool(element_id and needle == f"#{element_id}")
+
+
+def _node_touches_secret(node: str, elements: list[dict[str, Any]]) -> bool:
+    """True when typing into ``node`` would write into a secret field."""
+    return any(
+        is_secret_element(element) and _node_matches_element(node, element)
+        for element in elements
+    )
+
+
 def _origin_of(url: str) -> str:
     """The scheme+host+port an action is bound to.
 
@@ -414,12 +434,6 @@ class BrowserRuntime:
                 code=None,
             )
         now = self._clock()
-        if now - session.last_used > self._idle_s():
-            await self._discard(session)
-            raise BrowserSessionClosed(
-                f"browser session {session_id!r} expired after {self._idle_s():.0f}s idle",
-                code=None,
-            )
         handoff = session.handoff
         if handoff and now > float(handoff.get("expires_at") or 0):
             # A forgotten takeover must not freeze the session forever. Timeout
@@ -430,6 +444,15 @@ class BrowserRuntime:
             session.pending.clear()
             session.pending_approval = None
             session.epoch += 1
+            handoff = None
+        # Idle time while a human is mid-login must not close the page
+        # underneath them; the handoff TTL is the only clock that applies.
+        if handoff is None and now - session.last_used > self._idle_s():
+            await self._discard(session)
+            raise BrowserSessionClosed(
+                f"browser session {session_id!r} expired after {self._idle_s():.0f}s idle",
+                code=None,
+            )
         session.last_used = now
         return session
 
@@ -512,8 +535,14 @@ class BrowserRuntime:
         stale: list[_Session] = []
         async with self._lock:
             for (owner, _sid), session in list(self._sessions.items()):
-                if owner == tenant and now - session.last_used > self._idle_s():
-                    stale.append(session)
+                if owner != tenant or now - session.last_used <= self._idle_s():
+                    continue
+                # A human may be mid-login in the visible window; idle time
+                # while the agent is paused must not close the page underneath
+                # them. The takeover itself expires on its own TTL.
+                if session.handoff and now <= float(session.handoff.get("expires_at") or 0):
+                    continue
+                stale.append(session)
         for session in stale:
             await self._discard(session)
 
@@ -710,7 +739,7 @@ class BrowserRuntime:
         """
         if self.journal is None:
             return {
-                "journal_enabled": False,
+                "journal_enabled": bool(self._journal_required),
                 "journal_error": self._journal_error,
                 "uncertain_effects": [],
                 "interrupted_jobs": [],
@@ -891,6 +920,7 @@ class BrowserRuntime:
     async def screenshot(self, tenant: str, session_id: str, lease: str) -> bytes | None:
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
+            self._check_not_handed_off(session, "taking screenshots")
             session.last_used = self._clock()
             # A screenshot is pixels of whatever is on screen, so it can carry
             # a password or token that observation redaction deliberately
@@ -953,6 +983,17 @@ class BrowserRuntime:
                     "use browser_session_close to end a session",
                     code=None,
                 )
+            # Reject unencodable text before it reaches a digest or adapter. A
+            # lone surrogate would otherwise escape as a raw UnicodeEncodeError
+            # instead of the typed rejection callers know how to handle.
+            for field_name, field_value in (("node", node), ("value", value)):
+                try:
+                    str(field_value).encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise BrowserActionRejected(
+                        f"{field_name} must be valid UTF-8 text",
+                        code=None,
+                    ) from exc
 
             warnings: list[str] = []
             # Resolve refs against the live document before deciding whether the
@@ -961,6 +1002,15 @@ class BrowserRuntime:
             snap = await self._snapshot(session)
             elements: list[dict[str, Any]] = list(snap.elements) if snap is not None else []
             mutating = is_mutating(node, kind=action, elements=elements)
+            # Typing into a password/token field is sensitive even when the
+            # caller did not set the flag: the value must be held server-side,
+            # gated by approval, and never echoed in the preview.
+            secret_target = (
+                action is ActionKind.TYPE and _node_touches_secret(node, elements)
+            )
+            if secret_target:
+                sensitive = True
+                warnings.append("target is a secret field; value is held server-side and never echoed back")
             if action in ALWAYS_APPROVAL_ACTIONS:
                 # Every click and every submit is approval-gated. The label
                 # list only classifies the action for the operator; it never
@@ -971,7 +1021,7 @@ class BrowserRuntime:
                 # still gated when the caller explicitly asks to allow it.
                 mutating = allow_mutation
             requires_approval = bool(sensitive or mutating or verification is not None)
-            if sensitive:
+            if sensitive and not secret_target:
                 warnings.append("value is held server-side and never echoed back")
 
             if action is ActionKind.TYPE and value:
@@ -1324,6 +1374,13 @@ class BrowserRuntime:
                 # ambiguous case: the remote system may already have applied the
                 # effect. Mark it uncertain; never replay on restart.
                 self._journal_effect_outcome(effect_id, "uncertain", False, True)
+                raise
+            except (BrowserStaleElement, BrowserActionRejected, ValueError, TypeError):
+                # The adapter refused locally before touching the remote page
+                # (for example an unresolved snapshot ref). This is a clean
+                # failure, not a possibly-committed effect, so it must not gate
+                # the tenant behind review.
+                self._journal_effect_outcome(effect_id, "failed", False, False)
                 raise
             except Exception:
                 self._journal_effect_outcome(effect_id, "uncertain", False, True)

@@ -314,6 +314,44 @@ covers delayed verification, navigation invalidation, DOM drift, challenge
 download rejection, blocked subresources and expired approvals. LIVE tests are
 skipped — not silently passed — when Chromium is unavailable.
 
+## Benchmark
+
+`benchmarks/browser_benchmark.py` runs 30 seeded deterministic local-fixture
+tasks per scenario per arm against a single `127.0.0.1` origin: the governed
+runtime versus a direct Playwright script. Both controllers are scripted
+(tokens = 0), the browser is warm, one warm-up round is discarded, and the arms
+run in alternating order by seed. Environment: Python 3.14.0,
+Windows-11-10.0.26300-SP0, Playwright 1.65.3. The latest results are in
+`benchmarks/results/browser_benchmark.md` and `.json`.
+
+| scenario | metric | governed | naive Playwright |
+| --- | --- | --- | --- |
+| read | verified completion / false success | 100% / 0% | 100% / 0% |
+| read | p50 / p95 latency | 705.5 / 835.3 ms | 303.0 / 425.3 ms |
+| form | verified completion / false success | 100% / 0% | 100% / 0% |
+| form | p50 / p95 latency | 1233.5 / 1432.6 ms | 708.3 / 982.8 ms |
+| search_click | verified completion / false success | 100% / 0% | 100% / 0% |
+| search_click | p50 / p95 latency | 891.7 / 1164.3 ms | 455.0 / 605.7 ms |
+| drift_safety | clicked post-consent replacement target | 0% | 100% |
+| drift_safety | stale action refused after target replacement | 100% | 0% |
+| crash_recovery | fresh runtime did not replay interrupted effect | 100% (1.0 posts) | 0% (2.0 posts) |
+| crash_recovery | interrupted effect surfaced | 100% | n/a (no journal) |
+
+```bash
+python benchmarks/browser_benchmark.py --seeds 30
+```
+
+Scope: deterministic local fixtures only, not BrowserGym/WebArena and not a
+comparison against an equally capable Playwright framework. The naive arm is
+deliberately written without a DOM-drift check or a journal, and its recovery
+arm is a scripted full rerun from the start; the drift and recovery rows
+therefore demonstrate governed mechanisms, not measured failure rates of an
+alternative system. The false-success column is 0 by construction because no
+fixture injects a false success. Both arms completed read/form/search at 100%
+and the naive script was faster there. Governance adds per-task latency and, in
+these fixtures, refuses the replaced target and surfaces an interrupted effect
+without replaying it. No comparative leadership claim is made.
+
 ## Code map
 
 | File | Role |
@@ -328,6 +366,7 @@ skipped — not silently passed — when Chromium is unavailable.
 | `src/weblens/mcp_server.py` | `_install_browser_tools` — opt-in MCP registration. |
 | `src/weblens/net/browser_proxy.py` | Loopback egress proxy used by Chromium. |
 | `src/weblens/net/ssrf.py` | Destination policy / blocked IP rules. |
+| `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
 
 ## What it will not do
 
@@ -348,9 +387,14 @@ This is a working v0.1 implementation, not a claim of comparative leadership.
 - The decision loop is a Python API; background goals still take an explicit
   ordered step plan. Local-model adapters implement the same `DecisionProvider`
   protocol.
-- Comparative benchmarks (BrowserGym/WebArena-style, 30+ seeded runs per arm)
-  are not yet published. `benchmarks/browser_smoke.py` is a smoke harness, not a
-  comparative benchmark. Treat speed or success-rate comparisons as unmeasured.
+- A seeded deterministic local benchmark (`benchmarks/browser_benchmark.py`,
+  30 runs per scenario per arm) is published in `benchmarks/results/` and
+  compared against a direct Playwright script whose drift and recovery arms are
+  designed mechanism checks (no drift check, no journal, scripted rerun), so
+  those rows are not a general capability comparison. External evaluations
+  (BrowserGym/WebArena-style) have not been run, so treat cross-system speed or
+  success-rate comparisons as unmeasured. `benchmarks/browser_smoke.py` is a
+  smoke harness, not a comparative benchmark.
 
 ## License
 

@@ -74,6 +74,29 @@ def _decode(body: bytes, content_type: str) -> str:
         return body.decode("utf-8", "replace")
 
 
+def _content_decodable(encoding: str) -> bool:
+    """Whether httpx transparently decodes this Content-Encoding.
+
+    httpx raises nothing for an encoding it has no decoder for in the installed
+    environment; its byte iterator yields the raw compressed body instead. A
+    parser then silently sees binary garbage. Callers must check this before
+    trusting a body.
+    """
+    codings = [part.strip().lower() for part in encoding.split(",") if part.strip()]
+    if not codings:
+        return True
+    for coding in codings:
+        if coding in {"identity", "gzip", "x-gzip", "deflate"}:
+            continue
+        if coding == "br":
+            from .headers import _brotli_available
+
+            if _brotli_available():
+                continue
+        return False
+    return True
+
+
 def _auth_fingerprint(headers: dict[str, str] | None) -> str:
     if not headers:
         return ""
@@ -175,27 +198,38 @@ _SECRET_QUERY_PARAMS = frozenset(
 )
 
 
+def _redact_param_string(text: str) -> tuple[str, bool]:
+    """Redact secret-looking parameter values in a query or fragment string."""
+    if not text:
+        return text, False
+    try:
+        pairs = parse_qsl(text, keep_blank_values=True)
+    except ValueError:
+        return text, False
+    if not any(k.lower() in _SECRET_QUERY_PARAMS for k, _ in pairs):
+        return text, False
+    redacted = [(k, "REDACTED" if k.lower() in _SECRET_QUERY_PARAMS else v) for k, v in pairs]
+    return urlencode(redacted), True
+
+
 def redact_url(url: str) -> str:
-    """Return ``url`` with secret-looking query values replaced by ``REDACTED``.
+    """Return ``url`` with secret-looking query/fragment values replaced.
 
     Used anywhere a URL can be persisted or surfaced (cache metadata, error text,
-    logs). Failure to parse leaves the URL untouched rather than raising, because
-    redaction must never break a fetch.
+    logs). OAuth implicit-flow callbacks carry ``#access_token=...`` in the
+    fragment, so the fragment is held to the same rule as the query. Failure to
+    parse leaves the URL untouched rather than raising, because redaction must
+    never break a fetch.
     """
     try:
         parsed = urlsplit(url)
     except (ValueError, AttributeError):
         return url
-    if not parsed.query:
+    query, query_changed = _redact_param_string(parsed.query)
+    fragment, fragment_changed = _redact_param_string(parsed.fragment)
+    if not query_changed and not fragment_changed:
         return url
-    try:
-        pairs = parse_qsl(parsed.query, keep_blank_values=True)
-    except ValueError:
-        return url
-    if not any(k.lower() in _SECRET_QUERY_PARAMS for k, _ in pairs):
-        return url
-    redacted = [(k, "REDACTED" if k.lower() in _SECRET_QUERY_PARAMS else v) for k, v in pairs]
-    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(redacted), parsed.fragment))
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, fragment))
 
 
 @dataclass
@@ -708,6 +742,20 @@ class SafeFetcher:
                 async with self._global, sem:
                     async with asyncio.timeout(attempt_timeout):
                         async with client.stream(method, url, headers=headers, content=body) as r:
+                            hdrs = {k.lower(): v for k, v in r.headers.items()}
+                            # httpx silently yields the raw bytes for an
+                            # encoding it has no decoder for. Never hand a
+                            # compressed body to a parser: ask for identity on
+                            # the next protocol pool instead.
+                            if not _content_decodable(hdrs.get("content-encoding", "")):
+                                last_error = FetchError(
+                                    f"unsupported content-encoding from {host}: "
+                                    f"{hdrs.get('content-encoding', '')[:40]}",
+                                    code=ErrCode.HTTP,
+                                    retryable=False,
+                                )
+                                headers = {**headers, "Accept-Encoding": "identity"}
+                                continue
                             # Do not reject solely on Content-Length: a server
                             # can omit or lie about it. Enforce the cap while
                             # streaming and return a marked, truncated body.
@@ -724,7 +772,6 @@ class SafeFetcher:
                                     break
                                 chunks.append(chunk)
                             body = b"".join(chunks)
-                            hdrs = {k.lower(): v for k, v in r.headers.items()}
                             return FetchResponse(
                                 url=url,
                                 final_url=url,
@@ -747,6 +794,8 @@ class SafeFetcher:
                 continue
         if last_error is None:
             raise FetchError(f"deadline exceeded fetching {host}", code=ErrCode.TIMEOUT, retryable=True)
+        if isinstance(last_error, FetchError):
+            raise last_error
         if isinstance(last_error, (TimeoutError, httpx.TimeoutException)):
             raise FetchError(f"timeout fetching {host}", code=ErrCode.TIMEOUT, retryable=True) from last_error
         if isinstance(last_error, httpx.ProtocolError):

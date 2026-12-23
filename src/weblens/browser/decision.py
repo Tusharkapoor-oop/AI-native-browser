@@ -78,6 +78,15 @@ class Decision:
             return raw
         if not isinstance(raw, dict):
             raise TypeError("a decision must be a Decision, a dict, or None")
+
+        def predicate_value(key: str) -> str | None:
+            value = raw.get(key)
+            if value is None or value == "":
+                return None
+            if not isinstance(value, str):
+                raise TypeError(f"{key} must be a string or None")
+            return value
+
         return cls(
             kind=str(raw.get("kind") or raw.get("action") or "").strip().lower(),
             node=str(raw.get("node") or raw.get("target") or ""),
@@ -85,9 +94,9 @@ class Decision:
             url=str(raw.get("url") or ""),
             sensitive=bool(raw.get("sensitive", False)),
             allow_mutation=bool(raw.get("allow_mutation", False)),
-            text_contains=raw.get("text_contains"),
-            url_contains=raw.get("url_contains"),
-            selector_present=raw.get("selector_present"),
+            text_contains=predicate_value("text_contains"),
+            url_contains=predicate_value("url_contains"),
+            selector_present=predicate_value("selector_present"),
             description=str(raw.get("description") or ""),
             done=bool(raw.get("done", False)),
         )
@@ -95,6 +104,10 @@ class Decision:
     def verification(self) -> VerificationPredicate | None:
         if not (self.text_contains or self.url_contains or self.selector_present):
             return None
+        for key in ("text_contains", "url_contains", "selector_present"):
+            value = getattr(self, key)
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{key} must be a string or None")
         return VerificationPredicate(
             text_contains=self.text_contains,
             url_contains=self.url_contains,
@@ -235,6 +248,10 @@ async def run_decision_loop(
     started = time.monotonic()
     history: list[dict[str, Any]] = []
     observation: Any = None
+    # ``close_on_finish`` closes only a normally finished session. Paused paths
+    # (awaiting_approval, awaiting_human, uncertain) return a live ticket or a
+    # human-held session and must leave it open.
+    close_session = True
 
     # --- recovery gate ----------------------------------------------------
     recovery = runtime.recovery_report(tenant)
@@ -287,6 +304,7 @@ async def run_decision_loop(
                     final_observation=observation,
                 )
             if handoff is not None:
+                close_session = False
                 return _summary(
                     goal,
                     _STATUS_AWAITING_HUMAN,
@@ -328,8 +346,23 @@ async def run_decision_loop(
                     final_observation=observation,
                 )
 
+            try:
+                decision.verification()
+            except Exception as exc:
+                return _summary(
+                    goal,
+                    _STATUS_FAILED,
+                    history,
+                    started=started,
+                    error=f"provider failed: {type(exc).__name__}",
+                    final_observation=observation,
+                )
+
             outcome = _base_outcome(index, decision)
             if decision.url:
+                # Record what was actually dispatched: a decision carrying a URL
+                # navigates even if it also named a kind.
+                outcome["kind"] = "navigate"
                 try:
                     obs = await runtime.navigate(tenant, session_id, lease, decision.url)
                 except Exception as exc:
@@ -423,6 +456,7 @@ async def run_decision_loop(
                     error="this decision changes remote state and needs an explicit approval",
                 )
                 history.append(outcome)
+                close_session = False
                 return _summary(
                     goal,
                     _STATUS_AWAITING_APPROVAL,
@@ -449,6 +483,8 @@ async def run_decision_loop(
                     counts.get("uncertain_effects", 0)
                 )
                 status = _STATUS_UNCERTAIN if uncertain_now else _STATUS_FAILED
+                if uncertain_now:
+                    close_session = False
                 return _summary(
                     goal,
                     status,
@@ -510,8 +546,10 @@ async def run_decision_loop(
             final_observation=observation,
         )
     finally:
-        if close_on_finish:
+        if close_on_finish and close_session:
             try:
-                await runtime.close(tenant, session_id, lease)
+                # Never close a session a human is currently driving.
+                if await runtime.handoff_state(tenant, session_id, lease) is None:
+                    await runtime.close(tenant, session_id, lease)
             except Exception:
                 pass
