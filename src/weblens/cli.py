@@ -315,6 +315,65 @@ class _SecurityHeaders:
         return await self.app(scope, receive, send_with_headers)
 
 
+def _host_port_matches(host: str, pattern: str) -> bool:
+    """True when ``host`` is ``base:<numeric port>`` for a ``base:*`` pattern."""
+    base = pattern[:-2]
+    if not host.startswith(base + ":"):
+        return False
+    port = host[len(base) + 1 :]
+    return port.isascii() and port.isdigit() and 1 <= len(port) <= 5
+
+
+class _HostAllowlist:
+    """Reject requests whose Host header is not configured for this listener.
+
+    The MCP transport validates ``Host`` on ``/mcp`` only; the plain HTTP
+    routes (``/``, ``/healthz``, ``/readyz``, ``/metrics``) bypass that
+    transport, so a DNS-rebinding request with a hostile ``Host`` reached
+    them and got 200. This middleware applies the same allowlist to every
+    route and answers 421 before the request is routed, authenticated or
+    rate-limited.
+    """
+
+    def __init__(self, app, allowed_hosts: list[str]):
+        self.app = app
+        self.allowed_hosts = [h.strip().lower() for h in allowed_hosts if h.strip()]
+
+    def _allowed(self, host: str) -> bool:
+        host = host.strip().lower()
+        if not host:
+            return False
+        if host in self.allowed_hosts:
+            return True
+        return any(
+            _host_port_matches(host, allowed) for allowed in self.allowed_hosts if allowed.endswith(":*")
+        )
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self.app(scope, receive, send)
+        raw_hosts = [value for name, value in scope.get("headers") or [] if name.lower() == b"host"]
+        # HTTP requires exactly one Host header. Duplicate Host headers are a
+        # request-smuggling signal: an upstream proxy and this server could
+        # disagree on which one counts, so reject them instead of picking the
+        # first. A bare ``base:`` or non-numeric ``base:evil`` port is rejected
+        # too, which the SDK's "host:*" prefix match on /mcp alone would allow.
+        if len(raw_hosts) == 1 and self._allowed(raw_hosts[0].decode("latin-1")):
+            return await self.app(scope, receive, send)
+        body = b'{"error":"invalid_host"}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 421,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
 class _RateLimit:
     """Per-tenant (or per-address) token-bucket limiter for the HTTP MCP transport.
 
@@ -516,6 +575,7 @@ def _serve_http(args: argparse.Namespace) -> int:
     transport_security = (
         _transport_security_settings(settings) if settings.allowed_hosts or settings.allowed_origins else None
     )
+    host_allowlist = _http_route_host_allowlist(settings)
 
     service = WebLens(settings)
     # Stateful tools (Crawl2RAG, research chat) resolve a per-tenant SQLite
@@ -536,6 +596,7 @@ def _serve_http(args: argparse.Namespace) -> int:
         stateless_http=not args.stateful,
         json_response=False,
         transport_security=transport_security,
+        max_request_body_size=getattr(settings, "http_max_request_body_bytes", 1_048_576),
         host=host,
     )
 
@@ -576,6 +637,12 @@ def _serve_http(args: argparse.Namespace) -> int:
         tenant_limits=settings.tenant_rate_limit_map,
         trust_proxy_headers=settings.trust_proxy_headers,
     )
+    # Added after _RateLimit and before _ApiKeyAuth, so the running order is
+    # SecurityHeaders -> ApiKeyAuth -> HostAllowlist -> RateLimit -> app:
+    # unauthenticated /mcp still gets 401 first, while every public route
+    # (/healthz, /readyz, /metrics) now rejects a hostile Host with 421.
+    if host_allowlist:
+        app.add_middleware(_HostAllowlist, allowed_hosts=host_allowlist)
     if registry:
         app.add_middleware(
             _ApiKeyAuth,
@@ -859,30 +926,16 @@ def _build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _transport_security_settings(settings: Settings):
-    """Build MCP TransportSecuritySettings from configured allowed hosts/origins."""
-    hosts = [h.strip() for h in settings.allowed_hosts.split(",") if h.strip()]
-    origins = [o.strip() for o in settings.allowed_origins.split(",") if o.strip()]
-    if not hosts and not origins:
-        # Let the MCP transport apply its own defaults rather than enabling
-        # DNS-rebinding protection with an empty allowlist.
-        return None
+def _expand_allowed_hosts(hosts: list[str]) -> list[str]:
+    """Expand bare host entries so they also match any port.
 
-    from mcp.server.transport_security import TransportSecuritySettings
-
-    if "*" in hosts:
-        return TransportSecuritySettings(
-            enable_dns_rebinding_protection=False,
-            allowed_hosts=["*"],
-            allowed_origins=["*"],
-        )
-
-    # The MCP transport matches the Host header EXACTLY, or against an explicit
-    # "host:*" pattern. A bare entry such as "127.0.0.1" therefore never matches
-    # the real header "127.0.0.1:8765", so the documented default rejected every
-    # legitimate client with 421. Operators then "fixed" it with "*", which turns
-    # DNS-rebinding protection off entirely. Expanding each entry to also allow
-    # any port keeps the protection on and makes the default usable as written.
+    The MCP transport matches the Host header EXACTLY, or against an explicit
+    "host:*" pattern. A bare entry such as "127.0.0.1" therefore never matches
+    the real header "127.0.0.1:8765", so the documented default rejected every
+    legitimate client with 421. Operators then "fixed" it with "*", which turns
+    DNS-rebinding protection off entirely. Expanding each entry to also allow
+    any port keeps the protection on and makes the default usable as written.
+    """
     expanded: list[str] = []
     for host in hosts:
         expanded.append(host)
@@ -901,10 +954,45 @@ def _transport_security_settings(settings: Settings):
         if host not in seen:
             seen.add(host)
             allowed_hosts.append(host)
+    return allowed_hosts
+
+
+def _http_route_host_allowlist(settings: Settings) -> list[str] | None:
+    """Host patterns accepted on the non-MCP HTTP routes.
+
+    ``/healthz``, ``/readyz``, ``/metrics`` and ``/`` bypass the MCP transport,
+    which is the only place ``Host`` used to be validated. Return the same
+    expanded exact/``host:*`` list for those routes, or ``None`` when no
+    restriction applies (nothing configured or the explicit ``*`` escape
+    hatch).
+    """
+    hosts = [h.strip() for h in settings.allowed_hosts.split(",") if h.strip()]
+    if not hosts or "*" in hosts:
+        return None
+    return _expand_allowed_hosts(hosts)
+
+
+def _transport_security_settings(settings: Settings):
+    """Build MCP TransportSecuritySettings from configured allowed hosts/origins."""
+    hosts = [h.strip() for h in settings.allowed_hosts.split(",") if h.strip()]
+    origins = [o.strip() for o in settings.allowed_origins.split(",") if o.strip()]
+    if not hosts and not origins:
+        # Let the MCP transport apply its own defaults rather than enabling
+        # DNS-rebinding protection with an empty allowlist.
+        return None
+
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    if "*" in hosts:
+        return TransportSecuritySettings(
+            enable_dns_rebinding_protection=False,
+            allowed_hosts=["*"],
+            allowed_origins=["*"],
+        )
 
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=allowed_hosts,
+        allowed_hosts=_expand_allowed_hosts(hosts),
         allowed_origins=origins,
     )
 

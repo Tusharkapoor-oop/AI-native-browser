@@ -116,6 +116,158 @@ def test_wildcard_allowed_hosts_still_disables_protection_explicitly():
 
 
 # --------------------------------------------------------------------------- #
+# 3b. the Host allowlist covers the plain routes, not only /mcp
+# --------------------------------------------------------------------------- #
+
+
+def _host_scope(host: str | None) -> dict:
+    headers = [(b"host", host.encode("latin-1"))] if host is not None else []
+    return {"type": "http", "method": "GET", "path": "/healthz", "headers": headers}
+
+
+def test_host_allowlist_middleware_enforces_configured_hosts():
+    """A DNS-rebinding Host must not reach /healthz, /readyz, /metrics or /."""
+    import asyncio
+
+    from weblens.cli import _HostAllowlist, _http_route_host_allowlist
+
+    allowlist = _http_route_host_allowlist(Settings())
+    assert allowlist is not None
+    app_calls: list[dict] = []
+    sent: list[dict] = []
+
+    async def inner(scope, receive, send):
+        app_calls.append(scope)
+
+    async def receive():
+        return {"type": "http.request"}
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = _HostAllowlist(inner, allowlist)
+    for host in ("localhost", "localhost:8799", "127.0.0.1:8799", "[::1]:8799", "127.0.0.1"):
+        app_calls.clear()
+        sent.clear()
+        asyncio.run(middleware(_host_scope(host), receive, send))
+        assert app_calls, f"legitimate Host {host} rejected"
+    for host in (
+        "evil.example",
+        "evil.example:8799",
+        "127.0.0.1.evil.example",
+        "evil@127.0.0.1",
+        "localhost:",
+        "localhost:8799evil",
+        "localhost:8799@evil.example",
+        "127.0.0.1:x@evil.example",
+        None,
+    ):
+        app_calls.clear()
+        sent.clear()
+        asyncio.run(middleware(_host_scope(host), receive, send))
+        assert not app_calls, f"hostile Host {host!r} accepted"
+        assert sent[0]["status"] == 421
+
+
+def test_host_allowlist_middleware_rejects_duplicate_host_headers():
+    """Two Host headers must not let one value pass validation and another win downstream."""
+    import asyncio
+
+    from weblens.cli import _HostAllowlist, _http_route_host_allowlist
+
+    allowlist = _http_route_host_allowlist(Settings())
+    assert allowlist is not None
+    app_calls: list[dict] = []
+    sent: list[dict] = []
+
+    async def inner(scope, receive, send):
+        app_calls.append(scope)
+
+    async def receive():
+        return {"type": "http.request"}
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = _HostAllowlist(inner, allowlist)
+    for headers in (
+        [(b"host", b"localhost:8799"), (b"host", b"evil.example")],
+        [(b"host", b"evil.example"), (b"host", b"localhost:8799")],
+    ):
+        app_calls.clear()
+        sent.clear()
+        scope = {"type": "http", "method": "GET", "path": "/healthz", "headers": headers}
+        asyncio.run(middleware(scope, receive, send))
+        assert not app_calls, "duplicate Host headers accepted"
+        assert sent[0]["status"] == 421
+
+
+def test_http_route_host_allowlist_matches_transport_security():
+    from weblens.cli import _http_route_host_allowlist
+
+    settings = Settings()
+    ts = _transport_security_settings(settings)
+    assert ts is not None
+    assert _http_route_host_allowlist(settings) == ts.allowed_hosts
+    assert _http_route_host_allowlist(Settings(allowed_hosts="*")) is None
+    assert _http_route_host_allowlist(Settings(allowed_hosts="")) is None
+
+
+# --------------------------------------------------------------------------- #
+# 3c. request bodies are bounded before the transport reads them
+# --------------------------------------------------------------------------- #
+
+
+def test_request_body_cap_is_bounded_by_default():
+    settings = Settings()
+    assert settings.http_max_request_body_bytes == 1_048_576
+    # Must stay below the SDK's 4 MiB default or the cap has no effect.
+    assert settings.http_max_request_body_bytes < 4 * 1024 * 1024
+    with pytest.raises(ValueError):
+        Settings(http_max_request_body_bytes=512)
+
+
+def test_serve_http_passes_request_body_cap_to_transport(monkeypatch):
+    import uvicorn
+    from starlette.applications import Starlette
+
+    import weblens.mcp_server as mcp_server
+    from weblens import cli as cli_module
+
+    captured: dict[str, object] = {}
+
+    class FakeServer:
+        def streamable_http_app(self, **kwargs):
+            captured.update(kwargs)
+            return Starlette()
+
+    class FakeUvicorn:
+        def __init__(self, config):
+            self.config = config
+
+        async def serve(self):
+            return None
+
+    class FakeService:
+        def __init__(self, settings=None):
+            pass
+
+        async def prewarm(self):
+            return None
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(mcp_server, "build_server", lambda *a, **k: FakeServer())
+    monkeypatch.setattr(cli_module, "WebLens", FakeService)
+    monkeypatch.setattr(uvicorn, "Server", FakeUvicorn)
+    monkeypatch.setenv("WEBLENS_HTTP_MAX_REQUEST_BODY_BYTES", "262144")
+    args = cli_module._build_parser().parse_args(["serve", "--http", "--host", "127.0.0.1", "--port", "8799"])
+    assert cli_module._serve_http(args) == 0
+    assert captured["max_request_body_size"] == 262144
+
+
+# --------------------------------------------------------------------------- #
 # 4. $PORT is honoured so a platform can route to the process
 # --------------------------------------------------------------------------- #
 

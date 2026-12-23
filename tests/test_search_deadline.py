@@ -315,3 +315,146 @@ async def test_single_provider_fallback_is_capped_by_the_deadline(tmp_path):
 
     assert elapsed < 0.5, elapsed
     assert len(provider.calls) == 1, provider.calls
+
+
+@pytest.mark.asyncio
+async def test_soft_pass_cap_rescues_an_empty_pool_until_the_hard_deadline(tmp_path):
+    # A budget class may set a soft pass cap below the request's hard deadline
+    # (fast = 0.9s pass inside 1.2s). When that cap cuts an *empty* pool the
+    # request still owns its deadline: the in-flight providers must be allowed
+    # to answer instead of the request failing with time left on the clock.
+    slow = DelayedProvider(
+        "ddg",
+        [_hit("https://a.example/x", "kubernetes ingress controller")],
+        delay=0.14,
+    )
+    stalled = DelayedProvider(
+        "bing",
+        [_hit("https://b.example/x", "kubernetes ingress controller")],
+        delay=5.0,
+    )
+    router = _router(tmp_path, [slow, stalled])
+    outcome = SearchOutcome(query="kubernetes ingress controller", used_query="kubernetes ingress controller", hits=[])
+
+    started = time.perf_counter()
+    merged = await router._fuse(
+        "kubernetes ingress controller",
+        k=1,
+        freshness=None,
+        domains=None,
+        exclude_domains=None,
+        outcome=outcome,
+        accept=lambda hits: list(hits),
+        providers=[slow, stalled],
+        soft_timeout=0.24,
+        pass_timeout=0.06,
+        budget_class="fast",
+    )
+    elapsed = time.perf_counter() - started
+
+    assert [h.url for h in merged] == ["https://a.example/x"]
+    assert elapsed >= 0.12, elapsed
+    assert elapsed < 0.5, elapsed
+    assert outcome.failures == {"bing": "timeout"}
+    assert any(w.startswith("deadline_cut:bing") for w in outcome.warnings)
+    # A request-local cut is not provider-health evidence.
+    assert router._provider_failures == {}
+
+
+@pytest.mark.asyncio
+async def test_soft_pass_cap_is_honoured_after_a_provider_has_answered(tmp_path):
+    quick = DelayedProvider(
+        "ddg",
+        [_hit("https://a.example/x", "kubernetes ingress controller")],
+        delay=0.0,
+    )
+    slow = DelayedProvider(
+        "bing",
+        [_hit("https://b.example/x", "kubernetes ingress controller")],
+        delay=5.0,
+    )
+    router = _router(tmp_path, [quick, slow])
+    outcome = SearchOutcome(query="kubernetes ingress controller", used_query="kubernetes ingress controller", hits=[])
+
+    started = time.perf_counter()
+    merged = await router._fuse(
+        "kubernetes ingress controller",
+        k=1,
+        freshness=None,
+        domains=None,
+        exclude_domains=None,
+        outcome=outcome,
+        accept=lambda hits: list(hits),
+        providers=[quick, slow],
+        soft_timeout=1.0,
+        pass_timeout=0.08,
+        budget_class="fast",
+    )
+    elapsed = time.perf_counter() - started
+
+    assert [h.url for h in merged] == ["https://a.example/x"]
+    # The soft cap, not the 1.0s hard deadline, bounds the tail once a usable
+    # hit is already in hand.
+    assert elapsed < 0.3, elapsed
+    assert outcome.failures == {"bing": "timeout"}
+    assert any(w.startswith("deadline_cut:bing") for w in outcome.warnings)
+
+
+@pytest.mark.asyncio
+async def test_fast_budget_search_recovers_hits_that_answer_after_the_soft_cap(tmp_path, monkeypatch):
+    from weblens.search import router as router_module
+
+    monkeypatch.setitem(router_module.SEARCH_BUDGETS, "fast", (0.08, 0.24))
+    slow = DelayedProvider(
+        "ddg",
+        [_hit("https://a.example/x", "kubernetes ingress controller")],
+        delay=0.14,
+    )
+    stalled = DelayedProvider(
+        "bing",
+        [_hit("https://b.example/x", "kubernetes ingress controller")],
+        delay=5.0,
+    )
+    router = _router(tmp_path, [slow, stalled])
+
+    started = time.perf_counter()
+    outcome = await router.search("kubernetes ingress controller", k=1, budget_class="fast")
+    elapsed = time.perf_counter() - started
+
+    assert [h.url for h in outcome.hits] == ["https://a.example/x"]
+    assert elapsed >= 0.13, elapsed
+    assert elapsed < 0.6, elapsed
+
+
+@pytest.mark.asyncio
+async def test_fuse_merges_providers_in_configuration_order_regardless_of_completion_order(tmp_path):
+    # The second provider finishes first, but the fused list must follow the
+    # configured provider order so duplicate-keeping and score ties are stable
+    # across processes (iterating the completed set made this vary per run).
+    slow_first = DelayedProvider(
+        "ddg",
+        [_hit("https://slow.example/x", "kubernetes ingress controller", provider="ddg")],
+        delay=0.03,
+    )
+    fast_second = DelayedProvider(
+        "bing",
+        [_hit("https://fast.example/x", "kubernetes ingress controller", provider="bing")],
+        delay=0.0,
+    )
+    router = _router(tmp_path, [slow_first, fast_second], fuse_soft_timeout_s=2.0)
+    outcome = SearchOutcome(query="q", used_query="q", hits=[])
+
+    merged = await router._fuse(
+        "kubernetes ingress controller",
+        k=5,
+        freshness=None,
+        domains=None,
+        exclude_domains=None,
+        outcome=outcome,
+        accept=lambda hits: list(hits),
+        providers=[slow_first, fast_second],
+        soft_timeout=2.0,
+    )
+
+    assert [h.url for h in merged] == ["https://slow.example/x", "https://fast.example/x"]
+    assert outcome.providers == ["ddg", "bing"]

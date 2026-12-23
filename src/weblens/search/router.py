@@ -683,9 +683,9 @@ class SearchRouter:
         if deadline_ms is not None and not 1 <= deadline_ms <= 60_000:
             raise WebLensError("deadline_ms must be between 1 and 60000", code=ErrCode.BAD_INPUT)
         name = budget_class or "thorough"
-        pass_timeout: float | None
-        deadline_s: float
-        pass_timeout, deadline_s = presets[name]
+        preset_timeout, preset_deadline = presets[name]
+        pass_timeout: float | None = preset_timeout
+        deadline_s = preset_deadline
         if budget_class is None:
             # No class means legacy soft-fuse coordination. A configured global
             # deadline is still hard, but it is not a new per-provider cap.
@@ -784,6 +784,9 @@ class SearchRouter:
                 # same providers) and each would serve the other's in-window set.
                 options.start.isoformat() if options is not None and options.start else "",
                 options.end.isoformat() if options is not None and options.end else "",
+                # Topic changes provider selection and ranking (news mode), so
+                # it must distinguish cache entries just like the date window.
+                options.topic if options is not None and options.topic else "",
                 resolved_class,
             )
             cached = await cache.get_json(cache_key_value)
@@ -1379,15 +1382,22 @@ class SearchRouter:
             target = min(target, pass_timeout) if target > 0 else pass_timeout
         if target <= 0 and soft_timeout is not None:
             return []
-        deadline = time.monotonic() + target if target > 0 else None
+        entry = time.monotonic()
+        deadline = entry + target if target > 0 else None
+        # The pass cap can be tighter than the request's own hard deadline
+        # (fast = 0.9s pass cap inside a 1.2s deadline). In-flight providers are
+        # allowed to run to the hard deadline; the shared loop below still stops
+        # accepting a pending pool at the pass cap unless nothing usable arrived.
+        hard_cap = entry + soft_timeout if soft_timeout is not None and soft_timeout > 0 else None
 
         async def one(p):
             name = getattr(p, "name", "?")
             p_start = time.perf_counter()
             timeout = self._provider_timeout(p)
             deadline_limited = False
-            if deadline is not None and hard_pass:
-                remaining = max(0.001, deadline - time.monotonic())
+            limit_at = hard_cap if hard_cap is not None else deadline
+            if limit_at is not None and hard_pass:
+                remaining = max(0.001, limit_at - time.monotonic())
                 deadline_limited = remaining <= timeout
                 timeout = min(timeout, remaining)
             try:
@@ -1439,9 +1449,25 @@ class SearchRouter:
             if deadline is None:
                 done, pending = await asyncio.wait(tasks)
             else:
+                rescue_used = False
                 while pending:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
+                        if (
+                            hard_pass
+                            and not rescue_used
+                            and hard_cap is not None
+                            and deadline < hard_cap
+                            and not self._accepted_from(done)
+                        ):
+                            # The soft pass cap cut an empty pool. The request
+                            # still owns its hard deadline, so let the in-flight
+                            # providers use it instead of failing while time
+                            # remains. Once any usable hit is accepted the cap is
+                            # honoured and the remainder is cut.
+                            rescue_used = True
+                            deadline = hard_cap
+                            continue
                         break
                     finished, pending = await asyncio.wait(
                         pending,
@@ -1450,15 +1476,10 @@ class SearchRouter:
                     )
                     done |= finished
                     if not finished:
-                        if hard_pass:
-                            timed_out = set(pending)
-                        break
-                    if hard_pass and pending and time.monotonic() >= deadline:
-                        # A provider can complete its own timeout just as the
-                        # shared wait expires. Record the cut before pending is
-                        # cleared by the next completed wait.
-                        timed_out = set(pending)
-                        break
+                        # The wait itself expired exactly at ``deadline``; let
+                        # the deadline check at the top decide between rescue
+                        # and cut.
+                        continue
                     if self._early_pool_is_enough(self._accepted_from(done), k, budget_class=budget_class):
                         grace = (
                             min(
@@ -1522,8 +1543,12 @@ class SearchRouter:
         cut_names = {tasks[task] for task in cut_tasks}
 
         merged: list[Hit] = []
-        for task in done:
-            if task.cancelled():
+        # Walk completed tasks in the deterministic provider order, not over the
+        # ``done`` set: set iteration depends on object identity, so merge order
+        # (and therefore duplicate-keeping and score-tie order) varied from run
+        # to run and from process to process.
+        for task in tasks:
+            if task not in done or task.cancelled():
                 continue
             name, hits, err, _duration = task.result()
             if err is None:
