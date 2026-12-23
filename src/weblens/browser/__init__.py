@@ -1,5 +1,6 @@
 """Opt-in interactive browsing, isolated from request-scoped rendering."""
 
+from .adblock import AdBlocker, cosmetic_init_script
 from .dashboard import create_dashboard, create_test_dashboard, dashboard_routes
 from .decision import (
     CallableProvider,
@@ -20,6 +21,7 @@ __all__ = [
     "REDACTED",
     "ActionResult",
     "ActionKind",
+    "AdBlocker",
     "BrowserEngine",
     "BrowserRuntime",
     "CallableProvider",
@@ -34,6 +36,7 @@ __all__ = [
     "VerificationPredicate",
     "build_decision_messages",
     "collect_browser_readiness",
+    "cosmetic_init_script",
     "create_dashboard",
     "create_test_dashboard",
     "dashboard_routes",

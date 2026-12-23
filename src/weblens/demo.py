@@ -308,7 +308,7 @@ def _build_html(
       <div class="brand">
         <h1>WebLens</h1>
         <span class="badge online">Server Online</span>
-        <span class="badge">v0.2.0</span>
+        <span class="badge">v0.3.0</span>
       </div>
       <div>
         <span class="badge">Endpoint: /mcp</span>

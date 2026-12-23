@@ -43,9 +43,10 @@ export WEBLENS_API_KEYS='{"me":"a-long-api-key"}'
 weblens serve --profile full
 ```
 
-Without Playwright the tools still register and a deterministic fake engine is
-used — useful for wiring and CI, never for real work. A default install with the
-browser flag off keeps exactly the four read-only core MCP tools.
+Without Playwright the tools still register, but opening a page fails with a
+Playwright import/launch error. `FakeBrowserEngine` is a test seam only, not a
+fallback for real work. A default install with the browser flag off keeps
+exactly the four read-only core MCP tools.
 
 ## Safety model
 
@@ -66,7 +67,9 @@ cannot disable any of them from a tool argument.
    in the URL and backslashes in the authority are refused. Redirects are
    re-checked; a navigation that lands on an unnamed host fails as
    `browser_domain_blocked`. Subresources such as images, media, fonts and
-   stylesheets are aborted; service workers and downloads are disabled;
+   stylesheets are aborted; a default-on host filter also blocks known ad/tracker
+   networks (configurable via `WEBLENS_BROWSER_ADBLOCK_*`) and hides common ad
+   containers cosmetically. Service workers and downloads are disabled;
    `ignore_https_errors` stays `false`, and TLS is never intercepted.
 5. **Budgets** — navigations, actions, typed bytes (UTF-8 bytes, not characters),
    and page text are each hard-capped. Exhaustion is an error, never a silent
@@ -289,6 +292,10 @@ free-form page JavaScript.
 | `WEBLENS_BROWSER_JOURNAL_ENABLED` | `false` | Write secret-free crash/restart recovery metadata. |
 | `WEBLENS_BROWSER_JOURNAL_PATH` | `<cache_dir>/browser_journal.jsonl` | Journal path when enabled. |
 | `WEBLENS_BROWSER_JOURNAL_MAX_ENTRIES` | `500` | Retention cap for resolved journal entries. |
+| `WEBLENS_BROWSER_ADBLOCK_ENABLED` | `true` | Abort requests to known ad/tracker hosts (content filter, not CAPTCHA bypass). |
+| `WEBLENS_BROWSER_ADBLOCK_COSMETIC` | `true` | Inject conservative CSS to hide common ad containers. |
+| `WEBLENS_BROWSER_ADBLOCK_EXTRA_DOMAINS` | empty | Extra blocked host suffixes (comma/whitespace separated). |
+| `WEBLENS_BROWSER_ADBLOCK_ALLOW_DOMAINS` | empty | Host suffixes exempt from the filter. |
 
 See [.env.example](.env.example).
 

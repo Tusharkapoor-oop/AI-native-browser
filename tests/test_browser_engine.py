@@ -224,6 +224,9 @@ class StubContext:
         self.options = None
         self.page = StubPage()
 
+    async def add_init_script(self, script) -> None:
+        self.recorder.append(("add_init_script", script))
+
     async def new_page(self) -> StubPage:
         return self.page
 
@@ -411,6 +414,81 @@ async def test_route_handler_allows_document(settings, stub_playwright) -> None:
     await handler(route)
     assert route.continued is True
     assert route.aborted is False
+
+
+async def test_route_handler_aborts_ad_tracker_requests(settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page()
+    handler = page.routes[0][1]
+    for resource_type in ("script", "xhr", "fetch", "document", "websocket"):
+        route = StubRoute("https://ad.doubleclick.net/ad.js", resource_type=resource_type)
+        await handler(route)
+        assert route.aborted is True
+        assert route.continued is False
+
+
+async def test_route_handler_adblock_respects_additions_and_allowlist(tmp_path, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    custom = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_timeout_s=5.0,
+        allow_private_networks=True,
+        browser_adblock_extra_domains="ads.example.test",
+        browser_adblock_allow_domains="doubleclick.net",
+    )
+    engine = BrowserEngine(custom)
+    page = await engine.new_page()
+    handler = page.routes[0][1]
+
+    blocked = StubRoute("https://ads.example.test/pixel.js", resource_type="script")
+    await handler(blocked)
+    assert blocked.aborted is True
+
+    allowed = StubRoute("https://ad.doubleclick.net/ad.js", resource_type="script")
+    await handler(allowed)
+    assert allowed.continued is True
+    assert allowed.aborted is False
+
+
+async def test_route_handler_adblock_can_be_disabled(tmp_path, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    disabled = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_timeout_s=5.0,
+        allow_private_networks=True,
+        browser_adblock_enabled=False,
+    )
+    engine = BrowserEngine(disabled)
+    page = await engine.new_page()
+    handler = page.routes[0][1]
+    route = StubRoute("https://ad.doubleclick.net/ad.js", resource_type="script")
+    await handler(route)
+    assert route.continued is True
+    assert route.aborted is False
+
+
+async def test_cosmetic_adblock_script_is_injected_only_when_enabled(tmp_path, settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    await engine.new_page()
+    scripts = [entry[1] for entry in recorder if entry[0] == "add_init_script"]
+    assert any("weblens-adblock-style" in script for script in scripts)
+
+    recorder.clear()
+    no_cosmetic = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_timeout_s=5.0,
+        allow_private_networks=True,
+        browser_adblock_cosmetic=False,
+    )
+    engine = BrowserEngine(no_cosmetic)
+    await engine.new_page()
+    scripts = [entry[1] for entry in recorder if entry[0] == "add_init_script"]
+    assert not any("weblens-adblock-style" in script for script in scripts)
 
 
 async def test_route_handler_aborts_static_assets(settings, stub_playwright) -> None:

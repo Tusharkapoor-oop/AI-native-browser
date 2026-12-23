@@ -37,7 +37,7 @@ weblens serve --http --profile full
 Playwright is an optional extra:
 
 ```bash
-pip install 'ai-native-browser[browser]'    # or `pip install -e ".[dev,browser]"` from this repo
+pip install 'weblens[browser]'
 playwright install chromium
 ```
 
@@ -74,12 +74,13 @@ where noted). A caller cannot disable any of them from a tool argument.
    the caller never named — a redirect, or an adapter that reports a different
    document — is re-checked in the runtime and fails as `browser_domain_blocked`
    without consuming the step budget. Images, media, fonts and stylesheets are
-   aborted; service workers and downloads are disabled; `ignore_https_errors`
-   stays `false`; TLS is never intercepted.
+   aborted; requests to known ad/tracker hosts are also aborted (see *Ad and
+   tracker blocking* below); service workers and downloads are disabled;
+   `ignore_https_errors` stays `false`; TLS is never intercepted.
 5. **Budgets** — navigations, actions, typed bytes and page text are each
-   capped. Typed bytes are measured in UTF-8 bytes, not characters, so multi-byte
-   text cannot overflow a 4-byte-per-character budget. Exhaustion is a hard
-   error, never a silent truncation.
+   capped. Typed bytes are measured in UTF-8 bytes, not characters, so
+   multi-byte text cannot overflow a 4-byte-per-character budget. Exhaustion is
+   a hard error, never a silent truncation.
 6. **Approval** — every click, submit, and sensitive typing operation requires a
    one-use, expiring approval, whatever its label says. A field detected as
    secret (password, one-time code, token input, etc.) is automatically marked
@@ -119,6 +120,34 @@ where noted). A caller cannot disable any of them from a tool argument.
 
 The full adversarial suite and its findings are in
 [BROWSER_SECURITY_AUDIT.md](BROWSER_SECURITY_AUDIT.md).
+
+## Ad and tracker blocking
+
+The opt-in browser includes a request-level ad/tracker content filter:
+
+- **Enabled by default** while the browser is enabled
+  (`WEBLENS_BROWSER_ADBLOCK_ENABLED=true`). It aborts subresource requests whose
+  hostname matches a curated suffix list of well-known ad, analytics and
+  tracker networks, including scripts, XHR/fetch, iframes and other resource
+  types that the static-asset rule does not cover.
+- **Custom entries** — `WEBLENS_BROWSER_ADBLOCK_EXTRA_DOMAINS` adds comma- or
+  newline-separated hostnames/URLs to the built-in suffix list.
+  `WEBLENS_BROWSER_ADBLOCK_ALLOW_DOMAINS` overrides both for specific hosts.
+  Matching is on label boundaries: `notdoubleclick.net` is never matched by
+  `doubleclick.net`.
+- **Cosmetic hiding** — `WEBLENS_BROWSER_ADBLOCK_COSMETIC=true` injects a small
+  init script with conservative CSS (`.adsbygoogle`, `[data-ad-slot]`, common
+  ad containers and known ad iframes). It avoids broad substring selectors that
+  would hide unrelated content.
+- **Scope and limits** — this is a content filter, not an anti-bot or
+  challenge-bypass feature. It does not solve CAPTCHAs or work around bot walls,
+  does not disable the domain allowlist/egress policy, and cannot guarantee
+  blocking every advert: first-party sponsored content, ad creatives served
+  from a site's own host, and networks not on the list/custom config still pass
+  through. Inline `<style>` injection may be ignored on pages with a strict
+  Content-Security-Policy; request-level host blocking still applies.
+- Images, media, fonts and stylesheets are aborted by the engine independently
+  of this filter.
 
 ## Tools
 
@@ -390,8 +419,12 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
   the browser is enabled. It never touches the network without `--live`.
 - `weblens doctor` also prints the router's provider-cooldown snapshot and the
   HTTP auth/rate-limit summary.
-- `GET /healthz` answers liveness; `GET /readyz` returns 503 when the cache
-  backend cannot be read or no provider is composed.
+- `GET /healthz` is liveness; `GET /readyz` returns 503 when the cache backend
+  cannot be read or no provider is composed.
+- The live Chromium suites are opt-in: set `WEBLENS_LIVE_BROWSER=1` and, when
+  Chromium is installed outside Playwright's default cache, set
+  `PLAYWRIGHT_BROWSERS_PATH` to the cache directory. The host `BROWSER.md` test
+  commands run from the repository root.
 
 ## What it will not do
 
@@ -401,13 +434,13 @@ is reported as `blocked`; it is never worked around.
 
 ## Seeded local benchmark
 
-`benchmarks/browser_benchmark.py` runs 30 seeded deterministic local-fixture
-tasks per scenario per arm against one `127.0.0.1` origin: the governed runtime
-versus a direct Playwright script. Both controllers are scripted (tokens = 0),
-the browser is warm, one warm-up round is discarded, and the arms run in
-alternating order by seed. Environment: Python 3.14.0,
-Windows-11-10.0.26300-SP0, Playwright 1.65.3. Results:
-`benchmarks/results/browser_benchmark.{json,md}`.
+`weblens/benchmarks/browser_benchmark.py` runs 30 seeded deterministic
+local-fixture tasks per scenario per arm against one `127.0.0.1` origin: the
+governed runtime versus a direct Playwright script. Both controllers are
+scripted (tokens = 0), the browser is warm, one warm-up round is discarded, and
+the arms run in alternating order by seed to avoid a simple time-order
+confound. Environment: Python 3.14.0, Windows-11-10.0.26300-SP0, Playwright
+1.65.3. Results: `weblens/benchmarks/results/browser_benchmark.{json,md}`.
 
 | scenario | metric | governed | naive Playwright |
 | --- | --- | --- | --- |
@@ -423,6 +456,7 @@ Windows-11-10.0.26300-SP0, Playwright 1.65.3. Results:
 | crash_recovery | interrupted effect surfaced | 100% | n/a (no journal) |
 
 ```bash
+cd weblens
 python benchmarks/browser_benchmark.py --seeds 30
 ```
 
@@ -452,24 +486,25 @@ without replaying it. No comparative leadership claim is made.
 | `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `net/browser_proxy.py` | Loopback egress proxy used by Chromium (pinned DNS/SSRF validation). |
 | `mcp_server.py` | `_install_browser_tools` — opt-in registration. |
-| `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
+| `weblens/benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
 
 ## Tests
 
 ```bash
-pytest tests/test_browser_engine.py \
-       tests/test_browser_runtime.py \
-       tests/test_browser_jobs.py \
-       tests/test_browser_handoff.py \
-       tests/test_browser_recovery.py \
-       tests/test_browser_decision.py \
-       tests/test_browser_dashboard.py \
-       tests/test_browser_mcp.py
+pytest weblens/tests/test_browser_engine.py \
+       weblens/tests/test_browser_runtime.py \
+       weblens/tests/test_browser_jobs.py \
+       weblens/tests/test_browser_handoff.py \
+       weblens/tests/test_browser_recovery.py \
+       weblens/tests/test_browser_decision.py \
+       weblens/tests/test_browser_dashboard.py \
+       weblens/tests/test_browser_mcp.py
 
-# live Chromium suites (real browser binary required)
-WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
-       tests/test_browser_live_security.py \
-       tests/test_browser_hostile_live.py
+# live Chromium suites (real browser binary required; set PLAYWRIGHT_BROWSERS_PATH
+# when Chromium lives in a non-default cache)
+WEBLENS_LIVE_BROWSER=1 pytest weblens/tests/test_browser_optional.py \
+       weblens/tests/test_browser_live_security.py \
+       weblens/tests/test_browser_hostile_live.py
 ```
 
 `test_browser_engine.py` runs the real engine against a stub Playwright, so the
@@ -482,8 +517,8 @@ challenge `blocked`, injection labelling, secret-field redaction with screenshot
 refusal, download rejection, blocked subresources and expired approvals.
 
 The Logfare adversarial suite is in `tests/test_browser_logfare.py`; crash and
-restart tests are in `tests/test_browser_recovery.py`; the independent Stage-5
-adversarial suite is in `tests/test_browser_adversarial_s5.py`; provider-loop
-contracts are in `tests/test_browser_decision.py`; the OpenAI-compatible
+restart tests are in `tests/test_browser_recovery.py`; provider-loop contracts
+are in `tests/test_browser_decision.py`; the independent Stage-5 adversarial
+suite is in `tests/test_browser_adversarial_s5.py`; the OpenAI-compatible
 provider adapter tests are in `tests/test_browser_providers.py`; readiness
 diagnostics tests are in `tests/test_browser_readiness.py`.

@@ -29,6 +29,7 @@ from ..errors import BrowserDomainBlocked, BrowserStaleElement
 from ..net.browser_proxy import BrowserEgressProxy
 from ..net.headers import HeaderRotator
 from ..net.ssrf import DestinationPolicy
+from .adblock import AdBlocker, cosmetic_init_script
 
 # --- action vocabulary ---------------------------------------------------------
 
@@ -437,6 +438,9 @@ class BrowserEngine:
         self.policy = DestinationPolicy(settings)
         self.headers = HeaderRotator(accept_language=settings.accept_language)
         self._visible = bool(getattr(settings, "browser_visible", False))
+        self.adblock_enabled = bool(getattr(settings, "browser_adblock_enabled", True))
+        self.adblock_cosmetic = bool(getattr(settings, "browser_adblock_cosmetic", True))
+        self.adblocker = AdBlocker.from_settings(settings) if self.adblock_enabled else None
         self._pw: Any = None
         self._browser: Any = None
         self._proxy: BrowserEgressProxy | None = None
@@ -530,6 +534,9 @@ class BrowserEngine:
         page.set_default_timeout(self.s.browser_timeout_s * 1000)
         with contextlib.suppress(Exception):
             await context.add_init_script(_STEALTH_INIT)
+        if self.adblock_enabled and self.adblock_cosmetic:
+            with contextlib.suppress(Exception):
+                await context.add_init_script(cosmetic_init_script())
         page._weblens_state = {
             "generation": 0,
             "document_id": "doc-1",
@@ -547,6 +554,9 @@ class BrowserEngine:
                 self.policy.check_hostname(parts.hostname or "")
                 self.policy.check_port(parts.port or (443 if parts.scheme == "https" else 80))
                 if request.resource_type in {"image", "media", "font", "stylesheet"}:
+                    await route.abort()
+                    return
+                if self.adblocker is not None and self.adblocker.blocks_url(request.url):
                     await route.abort()
                     return
                 await route.continue_()

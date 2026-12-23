@@ -194,6 +194,14 @@ class Settings(BaseSettings):
     # a session forever.
     browser_handoff_enabled: bool = True
     browser_handoff_ttl_s: float = Field(default=300.0, ge=10.0, le=3600.0)
+    # Network-level ad/tracker blocking for the opt-in browser. This is a
+    # content filter, not an anti-bot or challenge-bypass feature. Extra
+    # domains are added to the built-in suffix list; allow domains override
+    # both. Values are comma/whitespace-separated hostnames.
+    browser_adblock_enabled: bool = True
+    browser_adblock_cosmetic: bool = True
+    browser_adblock_extra_domains: str = ""
+    browser_adblock_allow_domains: str = ""
 
     # --- cache ------------------------------------------------------------
     cache_dir: Path = Field(default_factory=lambda: Path.home() / ".weblens")
@@ -326,6 +334,11 @@ class Settings(BaseSettings):
     tenant_rate_limits: str = ""
     http_rate_limit_per_minute: int = Field(default=120, ge=1, le=100_000)
     http_auth_failure_limit_per_minute: int = Field(default=60, ge=1, le=100_000)
+    # Hard cap on an HTTP request body in bytes. The MCP SDK defaults to 4 MiB,
+    # which lets an authenticated caller force multi-megabyte reads per
+    # request; 1 MiB is far above any tool argument a client legitimately
+    # sends and oversized requests get 413 before the body reaches a handler.
+    http_max_request_body_bytes: int = Field(default=1_048_576, ge=1_024, le=16_777_216)
     log_level: str = "INFO"
     mcp_profile: Literal["core", "research", "full"] = "core"
 
