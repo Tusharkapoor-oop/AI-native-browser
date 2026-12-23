@@ -77,9 +77,7 @@ async def test_window_drops_out_of_range_and_undated_hits(tmp_path):
     # The filter may report at the accept() stage (date_filtered) or at the final
     # authoritative guard (date_window_enforced) depending on which path saw the
     # document first; either way, dropping must be visible, never silent.
-    assert any(
-        w.startswith(("date_filtered:", "date_window_enforced:")) for w in outcome.warnings
-    ), outcome.warnings
+    assert any(w.startswith(("date_filtered:", "date_window_enforced:")) for w in outcome.warnings), outcome.warnings
 
 
 @pytest.mark.asyncio
@@ -131,8 +129,7 @@ async def test_window_is_part_of_the_cache_key(tmp_path):
 
     second = await router.search("kubernetes ingress", k=5, options=win_b)
     assert second.hits == [], (
-        "the 2020 window served results from the 2026 window: the date window is "
-        "missing from the cache key"
+        "the 2020 window served results from the 2026 window: the date window is missing from the cache key"
     )
     assert any(w == "search_cache_hit" for w in second.warnings) or not second.hits
 
@@ -150,6 +147,7 @@ async def test_time_range_derives_a_concrete_window(tmp_path):
     urls = {h.url for h in outcome.hits}
     assert "https://a.example.com/in" in urls
     assert "https://b.example.com/out" not in urls
+
 
 @pytest.mark.asyncio
 async def test_final_guard_catches_hits_injected_after_accept(tmp_path, monkeypatch):

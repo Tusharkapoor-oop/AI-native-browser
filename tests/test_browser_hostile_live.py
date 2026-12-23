@@ -216,9 +216,7 @@ class _Harness:
         return await self.runtime.navigate(self.tenant, self.session_id, self.lease, url)
 
     async def prep(self, kind: str, **kwargs: Any) -> Any:
-        return await self.runtime.prepare_action(
-            self.tenant, self.session_id, self.lease, kind, **kwargs
-        )
+        return await self.runtime.prepare_action(self.tenant, self.session_id, self.lease, kind, **kwargs)
 
     async def exec(self, prepared: Any) -> Any:
         return await self.runtime.execute_action(
@@ -257,9 +255,7 @@ async def test_real_form_flow_is_verified_once(origin: Any, tmp_path: Path) -> N
         password_fields = [e for e in obs.elements if e.get("input_type") == "password"]
         assert password_fields and password_fields[0]["value"] == "REDACTED"
 
-        typed = await h.prep(
-            "type", node="#user", value="agent", verification=None
-        )
+        typed = await h.prep("type", node="#user", value="agent", verification=None)
         assert typed.status == "prepared" and not typed.requires_approval
         type_result = await h.exec(typed)
         assert type_result.dispatched is True
@@ -267,9 +263,7 @@ async def test_real_form_flow_is_verified_once(origin: Any, tmp_path: Path) -> N
 
         # A click is always approval-gated, regardless of the label, and the
         # approval binds the post-condition the approver consented to.
-        click = await h.prep(
-            "click", node="#go", verification=VerificationPredicate(text_contains="Order confirmed")
-        )
+        click = await h.prep("click", node="#go", verification=VerificationPredicate(text_contains="Order confirmed"))
         assert click.status == "waiting_approval"
         assert click.requires_approval is True
         assert click.approval_id and click.expiry
@@ -318,9 +312,7 @@ async def test_dom_drift_invalidates_a_prepared_click(origin: Any, tmp_path: Pat
     try:
         await h.open(["127.0.0.1"])
         await h.nav(f"{base}/drift")
-        prepared = await h.prep(
-            "click", node="#pay", verification=VerificationPredicate(text_contains="Paid")
-        )
+        prepared = await h.prep("click", node="#pay", verification=VerificationPredicate(text_contains="Paid"))
         assert prepared.approval_id
         await asyncio.sleep(0.35)
         with pytest.raises(BrowserStaleElement):
@@ -337,9 +329,7 @@ async def test_challenge_page_is_blocked_not_ok(origin: Any, tmp_path: Path) -> 
         await h.open(["127.0.0.1"])
         obs = await h.nav(f"{base}/challenge")
         assert obs.challenge is True
-        prepared = await h.prep(
-            "click", node="#continue", verification=VerificationPredicate(text_contains="Welcome")
-        )
+        prepared = await h.prep("click", node="#continue", verification=VerificationPredicate(text_contains="Welcome"))
         result = await h.exec(prepared)
         assert result.dispatched is True
         assert result.verified is False
@@ -393,9 +383,7 @@ async def test_download_is_not_saved_to_disk(origin: Any, tmp_path: Path) -> Non
     try:
         await h.open(["127.0.0.1"])
         await h.nav(f"{base}/download")
-        prepared = await h.prep(
-            "click", node="#dl", verification=VerificationPredicate(text_contains="Downloaded")
-        )
+        prepared = await h.prep("click", node="#dl", verification=VerificationPredicate(text_contains="Downloaded"))
         result = await h.exec(prepared)
         assert result.semantic_status in {"unverified", "blocked"}
         assert result.verified is False

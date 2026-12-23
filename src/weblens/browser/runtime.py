@@ -260,10 +260,7 @@ def _node_matches_element(node: str, element: dict[str, Any]) -> bool:
 
 def _node_touches_secret(node: str, elements: list[dict[str, Any]]) -> bool:
     """True when typing into ``node`` would write into a secret field."""
-    return any(
-        is_secret_element(element) and _node_matches_element(node, element)
-        for element in elements
-    )
+    return any(is_secret_element(element) and _node_matches_element(node, element) for element in elements)
 
 
 def _origin_of(url: str) -> str:
@@ -804,9 +801,7 @@ class BrowserRuntime:
                 "visible": visible,
             }
             session.last_used = now
-            observation = self._annotate(
-                await self.adapter.observe(session.page, max_chars=self._max_text())
-            )
+            observation = self._annotate(await self.adapter.observe(session.page, max_chars=self._max_text()))
             return {
                 "status": "handoff_active",
                 "session_id": session.session_id,
@@ -1005,9 +1000,7 @@ class BrowserRuntime:
             # Typing into a password/token field is sensitive even when the
             # caller did not set the flag: the value must be held server-side,
             # gated by approval, and never echoed in the preview.
-            secret_target = (
-                action is ActionKind.TYPE and _node_touches_secret(node, elements)
-            )
+            secret_target = action is ActionKind.TYPE and _node_touches_secret(node, elements)
             if secret_target:
                 sensitive = True
                 warnings.append("target is a secret field; value is held server-side and never echoed back")
@@ -1042,12 +1035,8 @@ class BrowserRuntime:
             # carries it in the engine's state, not as page attributes, so
             # reading ``page`` alone left both values empty and made the
             # generation check a no-op in the real browser.
-            document_id = str(
-                getattr(snap, "document_id", "") or getattr(session.page, "document_id", "") or ""
-            )
-            generation = int(
-                getattr(snap, "generation", 0) or getattr(session.page, "generation", 0) or 0
-            )
+            document_id = str(getattr(snap, "document_id", "") or getattr(session.page, "document_id", "") or "")
+            generation = int(getattr(snap, "generation", 0) or getattr(session.page, "generation", 0) or 0)
             origin = _origin_of(str(getattr(session.page, "url", "") or ""))
             verification_hash = _verification_hash(verification)
             snap_hash = getattr(snap, "dom_hash", "") if snap is not None else ""
@@ -1269,15 +1258,11 @@ class BrowserRuntime:
                         url=str(getattr(session.page, "url", "") or ""),
                         sensitive=prepared.sensitive,
                         requires_approval=prepared.requires_approval,
-                        has_predicate=(
-                            prepared.verification is not None
-                            and not prepared.verification.is_empty()
-                        ),
+                        has_predicate=(prepared.verification is not None and not prepared.verification.is_empty()),
                     )
                 except Exception as exc:
                     raise BrowserActionRejected(
-                        "could not journal the action before dispatch "
-                        f"({type(exc).__name__}); refusing to dispatch it",
+                        f"could not journal the action before dispatch ({type(exc).__name__}); refusing to dispatch it",
                         code=None,
                     ) from exc
 
@@ -1289,9 +1274,7 @@ class BrowserRuntime:
                 session.pending_approval = None
 
             try:
-                await self.adapter.act(
-                    session.page, prepared.kind, node=prepared.node, value=prepared.value
-                )
+                await self.adapter.act(session.page, prepared.kind, node=prepared.node, value=prepared.value)
                 session.last_used = self._clock()
                 if effect_id is not None and self.journal is not None:
                     try:
@@ -1300,9 +1283,7 @@ class BrowserRuntime:
                         # The intent is already on disk; a missing "dispatched"
                         # marker still recovers as uncertain if the process dies.
                         pass
-                observation = self._annotate(
-                    await self.adapter.observe(session.page, max_chars=self._max_text())
-                )
+                observation = self._annotate(await self.adapter.observe(session.page, max_chars=self._max_text()))
 
                 # A click can start a fetch that swaps the page a few hundred
                 # milliseconds later. Polling a bounded window for the predicate
@@ -1343,9 +1324,7 @@ class BrowserRuntime:
                         url=observation.url,
                         title=observation.title,
                         evidence=evidence + ["challenge=detected"],
-                        warnings=[
-                            "a bot wall or challenge was detected; the action did not prove success"
-                        ]
+                        warnings=["a bot wall or challenge was detected; the action did not prove success"]
                         + list(observation.warnings),
                         injection=list(observation.injection),
                     )
@@ -1433,8 +1412,7 @@ class BrowserRuntime:
             )
         if predicate.selector_present:
             found = any(
-                (item.get("selector") == predicate.selector_present)
-                or (item.get("ref") == predicate.selector_present)
+                (item.get("selector") == predicate.selector_present) or (item.get("ref") == predicate.selector_present)
                 for item in observation.elements
             )
             checks.append((f"selector_present={predicate.selector_present!r}", found))
@@ -1472,5 +1450,3 @@ class BrowserRuntime:
         except Exception:
             pass
         self._closed = True
-
-

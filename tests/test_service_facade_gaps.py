@@ -406,3 +406,61 @@ async def test_doctor_uses_sync_stats_when_async_missing():
     info = await svc.doctor()
     assert info["cache"] == {"backend": "sqlite"}
     assert "live" not in info
+
+
+async def test_doctor_reports_provider_health_browser_agent_and_http(monkeypatch, tmp_path):
+    class Cache:
+        async def stats_async(self):
+            return {"backend": "sqlite"}
+
+    class Router:
+        provider_names = ["flaky", "slow"]
+        unavailable = {}
+        _provider_failures = {"flaky": 2, "slow": 0}
+        _provider_cooldown_until = {"flaky": time.monotonic() + 60, "slow": time.monotonic() - 1}
+
+    svc = _new(
+        Settings(
+            cache_dir=tmp_path,
+            cache_enabled=False,
+            browser_agent_enabled=True,
+            browser_dashboard_enabled=False,
+            browser_handoff_enabled=True,
+            api_keys='{"acme": "12345678"}',
+            http_rate_limit_per_minute=42,
+        )
+    )
+    svc.cache = Cache()
+    svc.router = Router()
+    monkeypatch.setattr("weblens.service.importlib.util.find_spec", lambda name: object())
+    monkeypatch.setattr("weblens.service._chromium_executable_available", lambda: False)
+
+    info = await svc.doctor()
+    assert info["provider_health"]["cooling_down"] == ["flaky"]
+    assert info["provider_health"]["failure_counts"] == {"flaky": 2}
+    assert info["browser_agent"]["enabled"] is True
+    assert info["browser_agent"]["playwright_installed"] is True
+    assert info["browser_agent"]["chromium_available"] is False
+    assert info["browser_agent"]["handoff_enabled"] is True
+    assert "hint" in info["browser_agent"]
+    assert info["http"]["auth_configured"] is True
+    assert info["http"]["api_key_tenants"] == 1
+    assert info["http"]["rate_limit_per_minute"] == 42
+
+
+def test_doctor_chromium_detection_uses_playwright_browsers_path(monkeypatch, tmp_path):
+    from weblens.service import _chromium_executable_available
+
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    assert _chromium_executable_available() is False
+    exe = tmp_path / "chromium-1255" / "chrome-win" / "chrome.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    assert _chromium_executable_available() is True
+
+
+def test_doctor_chromium_detection_missing_path_is_false(monkeypatch, tmp_path):
+    from weblens.service import _chromium_executable_available
+
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "does-not-exist"))
+    assert _chromium_executable_available() is False

@@ -92,9 +92,7 @@ async def test_effective_options_are_echoed_when_a_window_is_set(tmp_path):
     """A filtered-but-empty answer must be distinguishable from a real empty one."""
     svc = _service(tmp_path, [_hit("stale", "https://a.example.com/x", "2020-01-01")])
     try:
-        out = await svc.search(
-            "kubernetes ingress", start_date="2026-11-01", end_date="2026-11-11"
-        )
+        out = await svc.search("kubernetes ingress", start_date="2026-11-01", end_date="2026-11-11")
         assert "opts" in out, "the effective window must be reported"
         assert out["opts"]["start_date"] == "2026-11-01"
         assert out["opts"]["end_date"] == "2026-11-11"
@@ -150,9 +148,7 @@ async def test_unknown_time_range_is_rejected(tmp_path, bad):
 async def test_include_raw_content_rejects_an_unknown_format(tmp_path):
     svc = _service(tmp_path)
     try:
-        out = await svc.extract(
-            "https://example.com", include_raw_content=True, raw_format="html"
-        )
+        out = await svc.extract("https://example.com", include_raw_content=True, raw_format="html")
         assert out["status"] == "error"
         assert out["err"] == "bad_input"
         assert "raw_format" in out["msg"]

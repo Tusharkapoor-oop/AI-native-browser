@@ -150,8 +150,7 @@ class SolverHook(Protocol):
         headers: dict[str, str],
         block_type: BlockType,
         proxy: str | None = None,
-    ) -> dict[str, Any] | None:
-        ...
+    ) -> dict[str, Any] | None: ...
 
 
 @dataclass

@@ -304,6 +304,7 @@ def settings(tmp_path) -> Settings:
 
 def _engine(settings: Settings) -> BrowserEngine:
     engine = BrowserEngine(settings)
+
     # The egress proxy needs a real loopback listener; stub it so the test stays
     # focused on the engine and does not depend on BrowserEgressProxy internals.
     class _Proxy:

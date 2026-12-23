@@ -207,17 +207,20 @@ cd "C:\Users\ACER\Downloads\Broswer for ai agnets\weblens"
 .\.venv\Scripts\python.exe -m pytest tests/test_browser_security.py tests/test_browser_dashboard_security.py -v
 ```
 
-Full suite: `1559 passed, 2 skipped`. Coverage on `weblens/browser` and
-`weblens/net/ssrf`: **92.6%**. `ruff` clean, `pyright` 0 errors.
+At the first-pass snapshot: full suite `1559 passed, 2 skipped`. Coverage on
+`weblens/browser` and `weblens/net/ssrf`: **92.6%**. `ruff` clean, `pyright`
+0 errors. The current production-validation numbers are in
+[PRODUCTION.md](PRODUCTION.md).
 
 ---
 
 ## Residual risk (measured, not asserted)
 
-1. **Playwright is not installed in this environment.** The real Chromium path —
-   `BrowserEngine` — is exercised only against a stub. Every finding above is in
-   code that runs regardless of engine, but the compliant-stealth init script and
-   the challenge detector have no live validation here.
+1. **Playwright was not installed during the first pass.** The real Chromium
+   path — `BrowserEngine` — was exercised only against a stub then. This was
+   superseded by Stage 4 (live hostile-fixture tests in real Chromium) and
+   Stage 6 (live local benchmark); the first-pass findings above are in code
+   that runs regardless of engine.
 2. **DNS rebinding against the browser itself is not tested live.** The policy
    resolves and pins the IP before connecting (`resolve()` rejects if any answer
    is private), which is the correct defence, but the live path is unexercised.
@@ -228,3 +231,88 @@ Full suite: `1559 passed, 2 skipped`. Coverage on `weblens/browser` and
    and seeds `window.chrome`, `languages`, and `plugins`. No automated browser
    detection is defeated by it beyond trivial checks, and it should not be
    described as an anti-detection guarantee.
+
+---
+
+# Later adversarial rounds (Stages 3–6)
+
+The sections above are the first pass (2026-12-05). The following rounds were run
+against the runtime, the journal, the decision loop, the goal runner and the real
+headless Chromium engine.
+
+## Stage 3 — Logfare adversarial suite
+
+`tests/test_browser_logfare.py` (96 tests) attacks the documented contracts from
+the outside: tenant isolation, lease/epoch fencing, allowlist and egress
+normalisation, approval replay/rebinding/expiry, DOM drift and stale refs,
+redaction boundaries, handoff, screenshot gating, dashboard auth/CSRF/Host/Origin,
+and hostile page content. These attacks hold against the current code and remain
+as regression tests; they are not a claim that the surface is free of bugs.
+
+## Stage 4 — Hostile fixtures in real Chromium
+
+`tests/test_browser_hostile_live.py` (9 tests, `WEBLENS_LIVE_BROWSER=1`) runs a
+local fixture server in real headless Chromium through `BrowserEngine` and the
+pinned `BrowserEgressProxy`: delayed verification, navigation invalidation, DOM
+drift, challenge → `blocked`, injection labelling, secret-field redaction with
+screenshot refusal, download rejection, blocked subresources, and expired
+approvals. `test_browser_live_security.py` covers proxy/SSRF/redirect escapes on
+the live path. LIVE tests are skipped (not silently passed) when Chromium is
+unavailable.
+
+## Stage 5 — Independent adversarial review
+
+`tests/test_browser_adversarial_s5.py` (53 tests) was written by a separate
+adversarial tester with instructions to treat failures as suspected production
+defects. It attacked hostile free-form journal fields, non-UTF-8 input,
+fragment-borne URL secrets, secret elements typed into without the `sensitive`
+flag, retention/compaction against unreviewed uncertain effects, multi-writer
+journals, unusable journal paths, untyped provider input, and `close_on_finish`
+on paused paths.
+
+Fourteen defects were found and fixed in `net/client.py`, `browser/redaction.py`,
+`browser/journal.py`, `browser/runtime.py`, `browser/engine.py`,
+`browser/decision.py` and `browser/jobs.py`:
+
+| Area | Defect found | Fix now held by tests |
+|---|---|---|
+| Journal privacy | Free-form journal fields could retain lease/approval/secret values or URL fragments; an unencodable URL could make journal writes fail open | Bounded, sanitised journal values; fragments and secret query values stripped; pre-dispatch write failure fails closed |
+| Journal durability | Compaction could evict an unreviewed `uncertain` effect; unfinished entries were not bounded; a second writer could overwrite another worker's in-flight effect; duplicate/out-of-order records reopened resolved effects; restart counted interrupted items twice | `uncertain` is not terminal and is always kept; active and resolved entries bounded separately; per-path locks + disk refresh before append; monotonic state transitions |
+| Journal diagnostics | An unusable journal path silently disabled recovery | Runtime construction fails; `recovery_report` reports `journal_enabled=True` + non-empty `journal_error`; pre-dispatch dispatch is refused when the journal is unwritable |
+| Secret typing | Typing into a detected secret field without `sensitive=True` could be prepared without a gate and echoed in errors/journals | Auto-sensitive, gated, redacted at observation, snapshot and journal/error boundaries (`value_length` only) |
+| Pre-dispatch failures | A local adapter rejection (`BrowserStaleElement` / `BrowserActionRejected` / `ValueError` / `TypeError`) was journaled as an `uncertain` effect and gated later work | Journaled `failed, dispatched=False`; only ambiguous mid/post-dispatch errors or cancellation become `uncertain, dispatched=True` |
+| Decision loop | Non-string predicates, invalid/reserved kinds, non-`Decision` provider returns and empty providers were not uniformly fail-closed; step kind could misrecord dispatch; failed dispatch steps could vanish from history | Strict validation and fail-closed stops; step kind records what dispatched; failed dispatch recorded in history |
+| Session lifecycle | `close_on_finish` could invalidate the approval ticket it had just returned, close a session under takeover, or close on `needs_review` | Closes only on normal completion; never on `awaiting_approval`, `awaiting_human`, `uncertain`, `needs_review` or active handoff |
+| Concurrency | Concurrent double-dispatch of one approval could dispatch twice | Approval consumption is atomic before dispatch; one dispatch per approval |
+| Takeover/screenshot | Screenshot was allowed during manual takeover; takeover timeout did not clear the ticket/advance the epoch; refused dispatch still wrote a journal effect | Screenshot refused under takeover; timeout clears ticket and advances epoch; refused dispatch writes no effect |
+
+## Stage 6 — Benchmark validity audit
+
+The local fixture benchmark (`weblens/benchmarks/browser_benchmark.py`) was
+reviewed and corrected before publishing numbers: 30 seeds per scenario per arm,
+warm browser, one discarded warm-up, arms interleaved by seed, server-side
+completion signal, and a drift fixture that replaces the pay button with the
+same label posting to a different endpoint. Results are in
+`benchmarks/results/browser_benchmark.{md,json}`. Scope limits are stated with the
+numbers: deterministic local fixtures only, scripted controllers (0 tokens), no
+BrowserGym/WebArena/OSWorld evaluation, no real-LLM end-to-end run, and no
+leadership claim. The drift and crash-recovery rows are mechanism checks; the
+naive arm is deliberately written without a drift check or a journal.
+
+## Residual risk after later rounds
+
+1. **External evaluations are unrun.** No BrowserGym/WebArena-style benchmark,
+   real hosted/local LLM end-to-end run, or OSWorld-style desktop task has been
+   validated here. `OpenAICompatibleProvider` is tested against a mock transport
+   and strict contract tests, not a live model.
+2. **Anti-detection is still best-effort.** Challenge pages are reported as
+   `blocked` and never worked around; do not present the init script as a
+   guarantee.
+3. **Non-default ports remain blocked by policy** unless private networks are
+   enabled.
+4. **Python 3.14 + Bandit environment quirk**: the local 3.14 venv hung on
+   Bandit import; static security analysis was run under Python 3.13
+   (`bandit 1.9.4`) with medium+ severity as the gate.
+5. **Dashboard is loopback-oriented.** It is authenticated and CSRF/Host/Origin
+   gated, but it is not a multi-user internet-facing console; bind it to
+   loopback.

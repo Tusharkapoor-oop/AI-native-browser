@@ -63,13 +63,27 @@ def test_extract_html_keeps_content_and_metadata():
 
 def test_extract_meta_reads_json_ld_date():
     html = (
-        '<html><head><title>T</title>'
+        "<html><head><title>T</title>"
         '<script type="application/ld+json">{"datePublished":"2026-08-07"}</script>'
-        '</head></html>'
+        "</head></html>"
     )
     meta = extract_meta(html)
     assert meta.title == "T"
     assert meta.published == "2026-08-07"
+
+
+def test_extract_meta_reads_json_ld_list_type_and_camelcase_dates():
+    html = (
+        "<html><head><title>List LD</title>"
+        '<script type="application/ld+json">'
+        '[{"@type": ["Article", "NewsArticle"], "datePublished": "2026-07-01", '
+        '"dateModified": "2026-07-02", "author": [{"name": "List Author"}]}]'
+        "</script></head><body><p>body</p></body></html>"
+    )
+    meta = extract_meta(html)
+    assert meta.published == "2026-07-01"
+    assert meta.updated == "2026-07-02"
+    assert meta.author == "List Author"
 
 
 def test_extract_plain_sets_title_and_sha():

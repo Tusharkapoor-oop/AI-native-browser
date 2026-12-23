@@ -29,7 +29,11 @@ class BingHTML:
     name = "bing"
     _last_call = 0.0
     _lock = asyncio.Lock()
-    _min_interval = 1.2
+    # The old 1.2s spacing serialized concurrent queries behind the lock and
+    # pushed almost every Bing request past the 0.9s fast pass cap. 0.5s keeps
+    # a polite cadence for the default concurrency without queueing the whole
+    # request behind an earlier query.
+    _min_interval = 0.5
 
     def __init__(self, fetcher: SafeFetcher):
         self.fetcher = fetcher

@@ -228,17 +228,13 @@ async def test_goal_step_action_with_approval_flows(
     assert job.error
 
 
-async def test_goal_read_only_step_still_runs(
-    settings: Settings, runtime: BrowserRuntime, runner: GoalRunner
-) -> None:
+async def test_goal_read_only_step_still_runs(settings: Settings, runtime: BrowserRuntime, runner: GoalRunner) -> None:
     """A goal that only reads is unaffected by the approval gate."""
     created = await runtime.create_session(TENANT)
     session = runtime._sessions[(TENANT, created["session_id"])]
     session.page.text = "hello world"
     steps = [StepSpec(kind="type", node="search", value="widgets", description="fill the box")]
-    submitted = runner.submit(
-        TENANT, created["session_id"], created["lease"], "search", steps, close_on_finish=False
-    )
+    submitted = runner.submit(TENANT, created["session_id"], created["lease"], "search", steps, close_on_finish=False)
     job = await _settle(runner, submitted["job_id"])
     assert job.status in {"ok", "partial"}
     assert job.steps[0]["dispatched"] is True

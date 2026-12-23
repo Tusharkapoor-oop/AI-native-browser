@@ -45,8 +45,10 @@ def test_header_rotator_per_host_determinism():
 
     headers_a = rotator.fetch_headers("example.com")
     headers_b = rotator.fetch_headers("other.example.com")
-    assert headers_a["User-Agent"] != headers_b["User-Agent"] or \
-        headers_a["sec-ch-ua-platform"] != headers_b["sec-ch-ua-platform"]
+    assert (
+        headers_a["User-Agent"] != headers_b["User-Agent"]
+        or headers_a["sec-ch-ua-platform"] != headers_b["sec-ch-ua-platform"]
+    )
 
 
 def test_header_rotator_extra_headers_preserved():
@@ -195,10 +197,12 @@ async def test_fetch_respects_retry_after(tmp_path):
     try:
         started = time.monotonic()
         with pytest.raises(FetchError), respx.mock:
-            respx.get("https://example.com/page").mock(side_effect=[
-                httpx.Response(429, headers={"retry-after": "0.1"}, text="throttled"),
-                httpx.Response(429, headers={"retry-after": "0.1"}, text="throttled"),
-            ])
+            respx.get("https://example.com/page").mock(
+                side_effect=[
+                    httpx.Response(429, headers={"retry-after": "0.1"}, text="throttled"),
+                    httpx.Response(429, headers={"retry-after": "0.1"}, text="throttled"),
+                ]
+            )
             await fetcher.fetch(URL, use_cache=False)
         elapsed = time.monotonic() - started
         assert elapsed >= 0.1
@@ -241,10 +245,13 @@ async def test_proxy_chain_health_check_marks_failed(tmp_path, monkeypatch):
     class FakeClient:
         def __init__(self, *args, **kwargs):
             pass
+
         async def __aenter__(self):
             return self
+
         async def __aexit__(self, *exc):
             return False
+
         async def get(self, url):
             raise OSError("no route")
 
@@ -298,6 +305,7 @@ async def test_telemetry_collector_records_recent():
 async def test_fetch_conserves_stale_cache(tmp_path):
     from weblens.cache import cache_key
     from weblens.urls import normalize_url
+
     settings = _settings(tmp_path, cache_enabled=True, cache_stale_grace_s=3600)
     cache = Cache(settings)
     fetcher = SafeFetcher(settings, cache)
@@ -326,6 +334,7 @@ async def test_fetch_conserves_stale_cache(tmp_path):
         ttl=-1,
     )
     try:
+
         async def timeout(*args, **kwargs):
             raise FetchError("timeout", code=ErrCode.TIMEOUT, retryable=True)
 

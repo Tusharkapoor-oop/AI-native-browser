@@ -416,8 +416,8 @@ def create_dashboard(
     async def screenshot(request: Request) -> Response:
         # POST + JSON body, never a query-string token: URLs end up in access
         # logs and browser history, and a lease is a session credential. The
-        # request is still read-only, so no CSRF/Origin gate is required - it
-        # cannot change remote state.
+        # route goes through the mutating gate anyway, so a cross-origin page
+        # cannot trigger screenshots with a leaked lease.
         blocked = guard.gate(request, mutating=True)
         if blocked is not None:
             return blocked
@@ -465,9 +465,7 @@ def create_dashboard(
         if not session_id or not lease:
             return _detail("session_id and lease are required", 400)
         handoff_id = body.get("handoff_id")
-        result = await runtime.end_handoff(
-            tenant, session_id, lease, str(handoff_id) if handoff_id else None
-        )
+        result = await runtime.end_handoff(tenant, session_id, lease, str(handoff_id) if handoff_id else None)
         return JSONResponse(_as_dict(result))
 
     routes = [

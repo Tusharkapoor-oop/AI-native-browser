@@ -179,7 +179,7 @@ async def test_http_cache_is_partitioned_by_mcp_tenant(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("directive", ["private", "no-store", 'private, max-age=600'])
+@pytest.mark.parametrize("directive", ["private", "no-store", "private, max-age=600"])
 async def test_http_cache_never_replays_private_or_no_store_responses(tmp_path, directive):
     from weblens.net.client import FetchResponse, SafeFetcher
 

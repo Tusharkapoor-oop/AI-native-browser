@@ -89,17 +89,12 @@ def _header(payload: dict[str, Any]) -> list[str]:
         lines.append("warnings: " + ", ".join(_text(w) for w in warnings))
     failures = payload.get("fail")
     if isinstance(failures, dict) and failures:
-        lines.append(
-            "failed: "
-            + ", ".join(f"{_text(k)}={_text(v)}" for k, v in sorted(failures.items()))
-        )
+        lines.append("failed: " + ", ".join(f"{_text(k)}={_text(v)}" for k, v in sorted(failures.items())))
     options = payload.get("opts")
     if isinstance(options, dict) and options:
         effective = {k: v for k, v in options.items() if v not in (None, "general")}
         if effective:
-            lines.append(
-                "filters: " + ", ".join(f"{_text(k)}={_text(v)}" for k, v in effective.items())
-            )
+            lines.append("filters: " + ", ".join(f"{_text(k)}={_text(v)}" for k, v in effective.items()))
     return lines
 
 

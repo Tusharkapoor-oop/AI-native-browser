@@ -148,9 +148,7 @@ async def test_navigation_challenge_is_blocked(tmp_path: Path) -> None:
     runtime, engine, created = await _setup(tmp_path)
     try:
         engine.pages[0].text = "Verify you are human"
-        provider = ScriptedProvider(
-            [{"url": "https://example.com/challenge"}, {"kind": "hover", "node": "#continue"}]
-        )
+        provider = ScriptedProvider([{"url": "https://example.com/challenge"}, {"kind": "hover", "node": "#continue"}])
         result = await _run(runtime, created, provider)
         assert result["status"] == "blocked"
         assert result["steps"][-1]["semantic_status"] == "blocked"
@@ -164,18 +162,14 @@ async def test_navigation_challenge_is_blocked(tmp_path: Path) -> None:
 async def test_navigation_predicate_miss_is_partial_and_hit_is_ok(tmp_path: Path) -> None:
     runtime, engine, created = await _setup(tmp_path)
     try:
-        provider = ScriptedProvider(
-            [{"url": "https://example.com/", "text_contains": "Required text absent"}]
-        )
+        provider = ScriptedProvider([{"url": "https://example.com/", "text_contains": "Required text absent"}])
         miss = await _run(runtime, created, provider)
         assert miss["status"] == "partial"
         assert miss["steps"][-1]["verified"] is False
         assert provider.calls == 1
 
         engine.pages[0].text = "Welcome to the dashboard"
-        provider2 = ScriptedProvider(
-            [{"url": "https://example.com/dashboard", "text_contains": "Welcome"}]
-        )
+        provider2 = ScriptedProvider([{"url": "https://example.com/dashboard", "text_contains": "Welcome"}])
         hit = await _run(runtime, created, provider2)
         assert hit["status"] == "ok"
         assert hit["steps"][-1]["verified"] is True
@@ -264,9 +258,7 @@ async def test_callable_provider_handles_sync_and_async_functions(tmp_path: Path
 async def test_budget_cap_and_close_on_finish(tmp_path: Path) -> None:
     runtime, engine, created = await _setup(tmp_path)
     try:
-        provider = ScriptedProvider(
-            [{"kind": "hover", "node": f"#x{index}"} for index in range(10)]
-        )
+        provider = ScriptedProvider([{"kind": "hover", "node": f"#x{index}"} for index in range(10)])
         capped = await _run(runtime, created, provider, max_decisions=2)
         assert capped["status"] == "budget_exhausted"
         assert capped["decisions"] == 2

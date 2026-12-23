@@ -13,6 +13,7 @@ import platform
 import re
 import sys
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -96,6 +97,55 @@ def _clip(text: str, limit: int) -> str:
         return text
     cut = text[:limit].rsplit(" ", 1)[0]
     return (cut or text[:limit]).rstrip(" ,;:") + "…"
+
+
+_CHROMIUM_EXECUTABLES = frozenset({"chrome.exe", "chrome", "headless_shell.exe", "headless_shell", "Chromium"})
+
+
+def _playwright_browser_roots() -> list[Path]:
+    """Directories where Playwright keeps downloaded browsers, best-effort."""
+    import os
+
+    override = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if override:
+        return [Path(override)]
+    if sys.platform.startswith("win"):
+        local = os.environ.get("LOCALAPPDATA")
+        return [Path(local) / "ms-playwright"] if local else []
+    if sys.platform == "darwin":
+        return [Path.home() / "Library" / "Caches" / "ms-playwright"]
+    return [Path.home() / ".cache" / "ms-playwright"]
+
+
+def _chromium_executable_available() -> bool:
+    """Return True when a Playwright Chromium build is present on disk.
+
+    This never launches a browser. ``False`` means "not found where Playwright
+    looks", which is exactly the condition the operator needs to fix with
+    ``playwright install chromium`` or ``PLAYWRIGHT_BROWSERS_PATH``.
+    """
+    for root in _playwright_browser_roots():
+        if not root.is_dir():
+            continue
+        for child in root.iterdir():
+            if not child.is_dir() or not child.name.startswith("chromium"):
+                continue
+            for candidate in child.rglob("*"):
+                if candidate.is_file() and candidate.name in _CHROMIUM_EXECUTABLES:
+                    return True
+    return False
+
+
+def _provider_health(router: Any) -> dict[str, Any]:
+    """Snapshot of in-process provider cooldown state without touching the network."""
+    cooldown = getattr(router, "_provider_cooldown_until", None)
+    failures = getattr(router, "_provider_failures", None)
+    now = time.monotonic()
+    cooling = sorted(name for name, until in (cooldown or {}).items() if until > now)
+    return {
+        "cooling_down": cooling,
+        "failure_counts": {name: int(count) for name, count in (failures or {}).items() if count},
+    }
 
 
 class WebLens:
@@ -195,6 +245,10 @@ class WebLens:
             for p in [*self.router._providers, *self.router._supplements]
             if getattr(p, "name", None) in provider_hosts
         ]
+        # Yahoo races its US and Japanese edges; both origins need a warm
+        # connection or the Japanese edge pays DNS/TLS inside the first query.
+        if any(getattr(p, "name", None) == "yahoo" for p in [*self.router._providers, *self.router._supplements]):
+            urls.append("https://search.yahoo.co.jp")
         urls.extend(
             f"{getattr(p, 'base', '')}/"
             for p in [*self.router._providers, *self.router._supplements]
@@ -661,16 +715,48 @@ class WebLens:
     # -- diagnostics -----------------------------------------------------
     async def doctor(self, *, live: bool = False) -> dict[str, Any]:
         has_playwright = importlib.util.find_spec("playwright") is not None
+        chromium_ready = _chromium_executable_available() if has_playwright else False
         cache_stats_fn = getattr(self.cache, "stats_async", None)
         cache_stats = await cache_stats_fn() if cache_stats_fn is not None else self.cache.stats()
+        browser_agent: dict[str, Any] = {
+            "enabled": self.s.browser_agent_enabled,
+            "dashboard_enabled": self.s.browser_dashboard_enabled,
+            "playwright_installed": has_playwright,
+            "chromium_available": chromium_ready,
+            "handoff_enabled": self.s.browser_handoff_enabled,
+        }
+        if self.s.browser_agent_enabled and not (has_playwright and chromium_ready):
+            browser_agent["hint"] = (
+                "install with: pip install 'weblens[browser]' then: playwright install chromium "
+                "(or point PLAYWRIGHT_BROWSERS_PATH at an existing browser cache)"
+            )
+        from .browser.readiness import collect_browser_readiness
+
+        browser_readiness = collect_browser_readiness(
+            self.s,
+            playwright_available=has_playwright,
+            chromium_ready=chromium_ready,
+        )
         info: dict[str, Any] = {
             "ok": True,
             "version": __version__,
             "python": platform.python_version(),
             "platform": f"{platform.system()} {platform.release()}",
             "providers": self.router.provider_names,
+            "provider_health": _provider_health(self.router),
             "unavailable": self.router.unavailable,
             "browser": has_playwright and self.s.allow_browser,
+            "browser_agent": browser_agent,
+            "browser_readiness": browser_readiness,
+            "http": {
+                "host": self.s.http_host,
+                "port": self.s.http_port,
+                "auth_configured": bool(self.s.http_token or self.s.api_key_map),
+                "api_key_tenants": len(self.s.api_key_map),
+                "rate_limit_per_minute": self.s.http_rate_limit_per_minute,
+                "auth_failure_limit_per_minute": self.s.http_auth_failure_limit_per_minute,
+                "trust_proxy_headers": self.s.trust_proxy_headers,
+            },
             "cache": cache_stats,
             "cache_dir": str(self.s.cache_dir),
             "tokenizer": TOKENIZER_NAME,

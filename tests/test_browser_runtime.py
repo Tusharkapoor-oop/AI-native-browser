@@ -254,7 +254,12 @@ async def test_prepare_non_sensitive_no_approval(runtime: BrowserRuntime) -> Non
 async def test_prepare_sensitive_requires_approval(runtime: BrowserRuntime) -> None:
     created = await runtime.create_session(TENANT)
     prepared = await runtime.prepare_action(
-        TENANT, created["session_id"], created["lease"], ActionKind.TYPE, node="password", value="secret",
+        TENANT,
+        created["session_id"],
+        created["lease"],
+        ActionKind.TYPE,
+        node="password",
+        value="secret",
         sensitive=True,
     )
     assert prepared.status == "waiting_approval"
@@ -382,11 +387,11 @@ async def test_approval_is_single_use(runtime: BrowserRuntime) -> None:
     prepared = await runtime.prepare_action(
         TENANT, sid, lease, ActionKind.TYPE, node="password", value="secret", sensitive=True
     )
-    await runtime.execute_action(TENANT, sid, lease, approval_id=prepared.approval_id,
-                                 action_hash=prepared.action_hash)
+    await runtime.execute_action(TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash)
     with pytest.raises(BrowserActionRejected):
-        await runtime.execute_action(TENANT, sid, lease, approval_id=prepared.approval_id,
-                                     action_hash=prepared.action_hash)
+        await runtime.execute_action(
+            TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash
+        )
 
 
 async def test_execute_action_hash_mismatch_fails(runtime: BrowserRuntime) -> None:
@@ -422,8 +427,9 @@ async def test_execute_expired_approval(runtime: BrowserRuntime, clock: Clock) -
         clock.advance(25)
         await runtime.observe(TENANT, sid, lease)  # keep the session alive past idle
     with pytest.raises(BrowserActionExpired):
-        await runtime.execute_action(TENANT, sid, lease, approval_id=prepared.approval_id,
-                                     action_hash=prepared.action_hash)
+        await runtime.execute_action(
+            TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash
+        )
 
 
 # --- verification + challenge --------------------------------------------------
@@ -436,12 +442,11 @@ async def test_verification_predicate_success(runtime: BrowserRuntime) -> None:
     session.page.text = "Welcome, success!"
     session.page.url = "https://example.com/success"
     predicate = VerificationPredicate(text_contains="success", url_contains="success")
-    prepared = await runtime.prepare_action(
-        TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate
-    )
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate)
     assert prepared.status == "waiting_approval"
-    result = await runtime.execute_action(TENANT, sid, lease, approval_id=prepared.approval_id,
-                                          action_hash=prepared.action_hash)
+    result = await runtime.execute_action(
+        TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash
+    )
     assert result.dispatched is True
     assert result.verified is True
     assert result.semantic_status == "ok"
@@ -454,11 +459,10 @@ async def test_verification_predicate_failure(runtime: BrowserRuntime) -> None:
     session.page.text = "Failure"
     session.page.url = "https://example.com/fail"
     predicate = VerificationPredicate(text_contains="success")
-    prepared = await runtime.prepare_action(
-        TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate)
+    result = await runtime.execute_action(
+        TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash
     )
-    result = await runtime.execute_action(TENANT, sid, lease, approval_id=prepared.approval_id,
-                                          action_hash=prepared.action_hash)
     assert result.dispatched is True
     assert result.verified is False
     assert result.semantic_status == "unverified"
@@ -470,11 +474,10 @@ async def test_verification_selector_present(runtime: BrowserRuntime) -> None:
     session = await _session_obj(runtime, sid)
     session.page.elements = [{"ref": "e1", "selector": "#done", "role": "button", "name": "Done"}]
     predicate = VerificationPredicate(selector_present="#done")
-    prepared = await runtime.prepare_action(
-        TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate)
+    result = await runtime.execute_action(
+        TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash
     )
-    result = await runtime.execute_action(TENANT, sid, lease, approval_id=prepared.approval_id,
-                                          action_hash=prepared.action_hash)
     assert result.verified is True
 
 
@@ -484,11 +487,10 @@ async def test_challenge_detection_blocks(runtime: BrowserRuntime) -> None:
     session = await _session_obj(runtime, sid)
     session.page.challenge = True
     predicate = VerificationPredicate(text_contains="success")
-    prepared = await runtime.prepare_action(
-        TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate)
+    result = await runtime.execute_action(
+        TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash
     )
-    result = await runtime.execute_action(TENANT, sid, lease, approval_id=prepared.approval_id,
-                                          action_hash=prepared.action_hash)
     assert result.dispatched is True
     assert result.verified is False
     assert result.semantic_status == "blocked"
@@ -497,7 +499,12 @@ async def test_challenge_detection_blocks(runtime: BrowserRuntime) -> None:
 async def test_sensitive_value_not_exposed(runtime: BrowserRuntime) -> None:
     created = await runtime.create_session(TENANT)
     prepared = await runtime.prepare_action(
-        TENANT, created["session_id"], created["lease"], ActionKind.TYPE, node="password", value="secret",
+        TENANT,
+        created["session_id"],
+        created["lease"],
+        ActionKind.TYPE,
+        node="password",
+        value="secret",
         sensitive=True,
     )
     assert "value" not in prepared.preview
@@ -516,9 +523,7 @@ async def test_approval_is_bound_to_the_lease_epoch(runtime: BrowserRuntime) -> 
     created = await runtime.create_session(TENANT)
     sid, lease = created["session_id"], created["lease"]
     session = await _session_obj(runtime, sid)
-    prepared = await runtime.prepare_action(
-        TENANT, sid, lease, ActionKind.CLICK, node="Buy"
-    )
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="Buy")
     assert prepared.status == "waiting_approval"
 
     # Simulate an ownership rotation between prepare and execute.
@@ -526,7 +531,10 @@ async def test_approval_is_bound_to_the_lease_epoch(runtime: BrowserRuntime) -> 
 
     with pytest.raises(BrowserActionRejected):
         await runtime.execute_action(
-            TENANT, sid, lease, approval_id=prepared.approval_id,
+            TENANT,
+            sid,
+            lease,
+            approval_id=prepared.approval_id,
             action_hash=prepared.action_hash,
         )
     assert not runtime.adapter.dispatched
@@ -543,9 +551,7 @@ async def test_approval_is_bound_to_the_origin(runtime: BrowserRuntime) -> None:
     sid, lease = created["session_id"], created["lease"]
     session = await _session_obj(runtime, sid)
     session.page.url = "https://example.com/checkout"
-    prepared = await runtime.prepare_action(
-        TENANT, sid, lease, ActionKind.CLICK, node="Pay"
-    )
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="Pay")
     assert prepared.status == "waiting_approval"
 
     # The page moved to another origin without changing its document id.
@@ -553,7 +559,10 @@ async def test_approval_is_bound_to_the_origin(runtime: BrowserRuntime) -> None:
 
     with pytest.raises(BrowserActionRejected):
         await runtime.execute_action(
-            TENANT, sid, lease, approval_id=prepared.approval_id,
+            TENANT,
+            sid,
+            lease,
+            approval_id=prepared.approval_id,
             action_hash=prepared.action_hash,
         )
     assert not runtime.adapter.dispatched
@@ -571,9 +580,7 @@ async def test_approval_is_bound_to_the_verification_predicate(runtime: BrowserR
     sid, lease = created["session_id"], created["lease"]
     session = await _session_obj(runtime, sid)
     predicate = VerificationPredicate(text_contains="confirmed")
-    prepared = await runtime.prepare_action(
-        TENANT, sid, lease, ActionKind.CLICK, node="Buy", verification=predicate
-    )
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="Buy", verification=predicate)
     assert prepared.status == "waiting_approval"
 
     # Rewrite the stored predicate behind the approver's back.
@@ -582,7 +589,10 @@ async def test_approval_is_bound_to_the_verification_predicate(runtime: BrowserR
 
     with pytest.raises(BrowserActionRejected):
         await runtime.execute_action(
-            TENANT, sid, lease, approval_id=prepared.approval_id,
+            TENANT,
+            sid,
+            lease,
+            approval_id=prepared.approval_id,
             action_hash=prepared.action_hash,
         )
     assert not runtime.adapter.dispatched
@@ -594,17 +604,21 @@ async def test_approval_ticket_is_single_use(runtime: BrowserRuntime) -> None:
     sid, lease = created["session_id"], created["lease"]
     session = await _session_obj(runtime, sid)
     session.page.text = "done"
-    prepared = await runtime.prepare_action(
-        TENANT, sid, lease, ActionKind.CLICK, node="Buy"
-    )
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="Buy")
     first = await runtime.execute_action(
-        TENANT, sid, lease, approval_id=prepared.approval_id,
+        TENANT,
+        sid,
+        lease,
+        approval_id=prepared.approval_id,
         action_hash=prepared.action_hash,
     )
     assert first.dispatched is True
     with pytest.raises((BrowserActionRejected, BrowserActionExpired)):
         await runtime.execute_action(
-            TENANT, sid, lease, approval_id=prepared.approval_id,
+            TENANT,
+            sid,
+            lease,
+            approval_id=prepared.approval_id,
             action_hash=prepared.action_hash,
         )
     assert "secret" not in repr(prepared.to_dict())

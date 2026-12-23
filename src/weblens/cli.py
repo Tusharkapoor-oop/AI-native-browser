@@ -7,7 +7,7 @@ import asyncio
 import hashlib
 import json
 import sys
-from typing import Any, cast
+from typing import Any
 from urllib.parse import parse_qs
 
 from . import __version__
@@ -26,6 +26,26 @@ def _configure_stdout() -> None:
         pass
 
 
+def _configure_logging(level: str | None) -> None:
+    """Apply a CLI/env log level to the process loggers.
+
+    Importing the MCP SDK installs a handler through ``logging.basicConfig``;
+    later calls with another level are silently ignored when handlers already
+    exist. ``--log-level`` would therefore only change uvicorn's logger while
+    WebLens telemetry kept logging at INFO. Set the level explicitly on the
+    root and ``weblens`` loggers (keeping whatever handler is installed).
+    """
+    import logging
+
+    if not level:
+        return
+    numeric = logging.getLevelName(level.upper())
+    if not isinstance(numeric, int):
+        return
+    logging.getLogger().setLevel(numeric)
+    logging.getLogger("weblens").setLevel(numeric)
+
+
 def _emit(payload: dict[str, Any], pretty: bool) -> None:
     if pretty:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
@@ -38,7 +58,7 @@ def _is_public_http_request(scope: dict[str, Any]) -> bool:
     if scope.get("method", "GET").upper() not in {"GET", "HEAD"}:
         return False
     path = scope.get("path")
-    if path == "/healthz":
+    if path in {"/healthz", "/readyz"}:
         return True
     if path != "/":
         return False
@@ -134,6 +154,10 @@ async def _serve_stdio(args: argparse.Namespace | None = None) -> None:
     service = WebLens()
     profile = getattr(args, "profile", None) if args else None
     server = build_server(service, profile=profile)
+    # build_server reaches the MCP SDK, whose first import calls
+    # ``logging.basicConfig`` and resets the root level to INFO. Apply the
+    # requested level afterwards so --log-level / WEBLENS_LOG_LEVEL sticks.
+    _configure_logging(getattr(args, "log_level", None) if args else None)
     try:
         await service.prewarm()
         await server.run_stdio_async()
@@ -179,16 +203,16 @@ class _ApiKeyAuth:
             return await self.app(scope, receive, send)
 
         raw_state = scope.get("state")
-        state: dict[str, Any]
-        if isinstance(raw_state, dict):
-            state = cast("dict[str, Any]", raw_state)
-            state["settings"] = state.get("settings") or get_settings()
-        else:
-            state = {"settings": get_settings()}
-            scope["state"] = state
-        settings = cast("Settings", state["settings"])
-        settings.trust_proxy_headers = self.trust_proxy_headers
-
+        state = dict(raw_state) if isinstance(raw_state, dict) else {}
+        base = state.get("settings") or get_settings()
+        # Never mutate the cached process-global Settings: another app with a
+        # different trust policy may be serving concurrently (or later in the
+        # same test process). Give this request its own shallow copy instead.
+        custom = getattr(base, "model_copy", None)
+        state["settings"] = (
+            custom(update={"trust_proxy_headers": self.trust_proxy_headers}) if callable(custom) else base
+        )
+        scope["state"] = state
         headers = {k.lower(): v for k, v in scope.get("headers") or []}
         authorization = headers.get(b"authorization", b"").decode("latin-1")
         api_key = headers.get(b"x-api-key", b"").decode("latin-1")
@@ -332,13 +356,14 @@ class _RateLimit:
         if _is_public_http_request(scope):
             return await self.app(scope, receive, send)
 
-        state = scope.get("state")
-        if isinstance(state, dict):
-            state["settings"] = state.get("settings") or get_settings()
-        else:
-            state = {"settings": get_settings()}
-            scope["state"] = state
-        state["settings"].trust_proxy_headers = self.trust_proxy_headers
+        raw_state = scope.get("state")
+        state = dict(raw_state) if isinstance(raw_state, dict) else {}
+        base = state.get("settings") or get_settings()
+        custom = getattr(base, "model_copy", None)
+        state["settings"] = (
+            custom(update={"trust_proxy_headers": self.trust_proxy_headers}) if callable(custom) else base
+        )
+        scope["state"] = state
 
         decision = self.limiter.check(rate_limit_key(scope))
         headers = self._headers(decision)
@@ -378,6 +403,33 @@ async def _metrics_response(request):
     return PlainTextResponse(METRICS.prometheus(), media_type="text/plain; version=0.0.4")
 
 
+async def _readiness_payload(service: WebLens) -> tuple[dict[str, Any], int]:
+    """Readiness probe: composition checks that need no network and leak no config.
+
+    ``/healthz`` answers "is the process up"; ``/readyz`` answers "can it serve
+    search": the cache backend must respond and at least one provider must be
+    composed. A failing check returns 503 so an orchestrator withholds traffic
+    instead of sending requests into a broken instance.
+    """
+    checks: dict[str, bool] = {}
+    try:
+        stats_fn = getattr(service.cache, "stats_async", None)
+        stats = await stats_fn() if stats_fn is not None else service.cache.stats()
+        checks["cache"] = isinstance(stats, dict)
+    except Exception:
+        checks["cache"] = False
+    router = getattr(service, "router", None)
+    checks["providers"] = bool(getattr(router, "provider_names", None))
+    ready = all(checks.values())
+    payload = {
+        "status": "ready" if ready else "not_ready",
+        "service": "weblens",
+        "version": __version__,
+        "checks": checks,
+    }
+    return payload, 200 if ready else 503
+
+
 def _mount_browser_dashboard(app, settings, registry, service) -> bool:
     """Mount the opt-in browser dashboard when every precondition holds.
 
@@ -401,8 +453,7 @@ def _mount_browser_dashboard(app, settings, registry, service) -> bool:
         return False
     if not registry:
         print(
-            "browser dashboard disabled: no API key registry, so requests cannot "
-            "be bound to a tenant",
+            "browser dashboard disabled: no API key registry, so requests cannot be bound to a tenant",
             file=sys.stderr,
         )
         return False
@@ -430,11 +481,23 @@ def _serve_http(args: argparse.Namespace) -> int:
     from .mcp_server import build_server
 
     settings = Settings()
+    log_level = getattr(args, "log_level", None) or getattr(settings, "log_level", None)
     host = args.host or settings.http_host
     port = args.port or settings.http_port
     token = args.token if args.token is not None else settings.http_token
     keys = dict(settings.api_key_map)
     if token:
+        existing = keys.get("default")
+        if existing is not None and existing != token:
+            # Silently replacing the configured ``default`` key would revoke a
+            # working credential (and any tenant-specific limits attached to
+            # it). Make the conflict explicit instead.
+            print(
+                "refusing to overwrite the 'default' API key from WEBLENS_API_KEYS with --token; "
+                "remove one of the two or configure a different tenant",
+                file=sys.stderr,
+            )
+            return 2
         keys["default"] = token
     try:
         registry = ApiKeyRegistry(keys)
@@ -465,6 +528,10 @@ def _serve_http(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     server = build_server(service, profile=args.profile, allow_stateful=allow_stateful)
+    # build_server imports the MCP SDK, which configures logging via
+    # ``logging.basicConfig`` on first use and resets the root level to INFO.
+    # Apply the requested level after that so --log-level actually sticks.
+    _configure_logging(log_level)
     app = server.streamable_http_app(
         stateless_http=not args.stateful,
         json_response=False,
@@ -482,13 +549,18 @@ def _serve_http(args: argparse.Namespace) -> int:
             {
                 "status": "ok",
                 "service": "weblens",
-                "version": "0.1.0",
+                "version": __version__,
                 "mcp_endpoint": "/mcp",
             }
         )
 
+    async def _readyz(request):
+        payload, status = await _readiness_payload(service)
+        return JSONResponse(payload, status_code=status)
+
     app.add_route("/", _health, methods=["GET"])
     app.add_route("/healthz", _health, methods=["GET"])
+    app.add_route("/readyz", _readyz, methods=["GET"])
     app.add_route("/metrics", _metrics_response, methods=["GET"])
 
     # Opt-in watch surface for the headless browser. It has its own auth and

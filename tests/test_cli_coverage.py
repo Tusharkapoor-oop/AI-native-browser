@@ -25,6 +25,26 @@ def test_configure_stdout_does_not_raise():
     cli._configure_stdout()
 
 
+def test_configure_logging_honours_requested_level():
+    import logging
+
+    root = logging.getLogger()
+    weblens_log = logging.getLogger("weblens")
+    old_root, old_weblens = root.level, weblens_log.level
+    try:
+        cli._configure_logging("warning")
+        assert root.level == logging.WARNING
+        assert weblens_log.level == logging.WARNING
+        # Invalid or absent levels must not break startup or change the level.
+        cli._configure_logging("not-a-level")
+        cli._configure_logging(None)
+        assert root.level == logging.WARNING
+        assert weblens_log.level == logging.WARNING
+    finally:
+        root.setLevel(old_root)
+        weblens_log.setLevel(old_weblens)
+
+
 def test_emit_pretty_and_compact(capsys):
     payload = {"status": "ok"}
     cli._emit(payload, pretty=True)
@@ -464,6 +484,8 @@ def test_serve_http_http_token_from_settings(monkeypatch):
         return None
 
     monkeypatch.setattr("asyncio.run", fake_run)
+    applied: list[str | None] = []
+    monkeypatch.setattr(cli, "_configure_logging", lambda level: applied.append(level))
     ns = argparse.Namespace(
         host="0.0.0.0", port=8080, token=None, allow_insecure=False, stateful=False, profile="core", log_level=None
     )
@@ -474,3 +496,184 @@ def test_serve_http_http_token_from_settings(monkeypatch):
     # And a non-loopback bind without an explicit --token must not be insecure.
     assert settings.http_token, "settings must carry a token for a non-loopback bind"
     assert "$" not in settings.http_token, "token must be the configured value, not a placeholder"
+    assert applied == ["INFO"]
+
+
+def test_serve_http_cli_log_level_overrides_settings(monkeypatch):
+    settings = SimpleNamespace(
+        allowed_hosts="localhost,127.0.0.1",
+        allowed_origins="",
+        http_token=None,
+        api_key_map={},
+        http_rate_limit_per_minute=120,
+        tenant_rate_limit_map={},
+        trust_proxy_headers=False,
+        log_level="INFO",
+        http_auth_failure_limit_per_minute=60,
+    )
+    monkeypatch.setattr("weblens.cli.Settings", lambda: settings)
+    monkeypatch.setattr("weblens.cli.WebLens", MagicMock)
+    monkeypatch.setattr("weblens.mcp_server.build_server", MagicMock())
+
+    def fake_run(coro):
+        coro.close()
+        return None
+
+    monkeypatch.setattr("asyncio.run", fake_run)
+    applied: list[str | None] = []
+    monkeypatch.setattr(cli, "_configure_logging", lambda level: applied.append(level))
+    ns = argparse.Namespace(
+        host="127.0.0.1",
+        port=8080,
+        token=None,
+        allow_insecure=False,
+        stateful=False,
+        profile="core",
+        log_level="WARNING",
+    )
+    cli._serve_http(ns)
+    assert applied == ["WARNING"]
+
+
+def _settings_without_token() -> SimpleNamespace:
+    return SimpleNamespace(
+        allowed_hosts="localhost,127.0.0.1",
+        allowed_origins="",
+        http_token=None,
+        api_key_map={},
+        http_rate_limit_per_minute=120,
+        tenant_rate_limit_map={},
+        trust_proxy_headers=False,
+        log_level="INFO",
+        http_auth_failure_limit_per_minute=60,
+    )
+
+
+def test_serve_http_applies_log_level_after_build_server(monkeypatch):
+    """The MCP SDK's import-time basicConfig must not override --log-level."""
+    import logging
+
+    root = logging.getLogger()
+    weblens_log = logging.getLogger("weblens")
+    old_root, old_weblens = root.level, weblens_log.level
+    settings = _settings_without_token()
+    monkeypatch.setattr("weblens.cli.Settings", lambda: settings)
+    monkeypatch.setattr("weblens.cli.WebLens", MagicMock)
+
+    def reset_logging(service, **kwargs):
+        # Mirrors logging.basicConfig(level=INFO) on the SDK's first import.
+        root.setLevel(logging.INFO)
+        weblens_log.setLevel(logging.NOTSET)
+        return MagicMock()
+
+    monkeypatch.setattr("weblens.mcp_server.build_server", reset_logging)
+
+    def fake_run(coro):
+        coro.close()
+        return None
+
+    monkeypatch.setattr("asyncio.run", fake_run)
+    ns = argparse.Namespace(
+        host="127.0.0.1",
+        port=8080,
+        token=None,
+        allow_insecure=False,
+        stateful=False,
+        profile="core",
+        log_level="warning",
+    )
+    try:
+        cli._serve_http(ns)
+        assert root.level == logging.WARNING
+        assert weblens_log.getEffectiveLevel() == logging.WARNING
+    finally:
+        root.setLevel(old_root)
+        weblens_log.setLevel(old_weblens)
+
+
+async def test_serve_stdio_applies_log_level_after_build_server(monkeypatch):
+    import logging
+
+    root = logging.getLogger()
+    weblens_log = logging.getLogger("weblens")
+    old_root, old_weblens = root.level, weblens_log.level
+    server = AsyncMock()
+    service = SimpleNamespace(prewarm=AsyncMock(), close=AsyncMock())
+    monkeypatch.setattr(cli, "WebLens", lambda: service)
+
+    def reset_logging(service, **kwargs):
+        root.setLevel(logging.INFO)
+        weblens_log.setLevel(logging.NOTSET)
+        return server
+
+    monkeypatch.setattr("weblens.mcp_server.build_server", reset_logging)
+    try:
+        await cli._serve_stdio(argparse.Namespace(profile="core", log_level="warning"))
+        server.run_stdio_async.assert_awaited_once()
+        assert root.level == logging.WARNING
+        assert weblens_log.getEffectiveLevel() == logging.WARNING
+    finally:
+        root.setLevel(old_root)
+        weblens_log.setLevel(old_weblens)
+
+
+def test_serve_http_refuses_to_overwrite_default_api_key_with_token(monkeypatch, capsys):
+    settings = SimpleNamespace(
+        allowed_hosts="localhost,127.0.0.1",
+        allowed_origins="",
+        http_token=None,
+        api_key_map={"default": "a" * 32},
+    )
+    monkeypatch.setattr("weblens.cli.Settings", lambda: settings)
+    ns = argparse.Namespace(
+        host="127.0.0.1",
+        port=8080,
+        token="b" * 32,
+        allow_insecure=False,
+        stateful=False,
+        profile="core",
+        log_level=None,
+    )
+    assert cli._serve_http(ns) == 2
+    assert "default" in capsys.readouterr().err
+
+
+async def test_middleware_trust_proxy_setting_does_not_mutate_global_settings(monkeypatch):
+    from weblens.tenancy import ApiKeyRegistry
+
+    settings = cli.Settings(cache_dir=".weblens-test", cache_enabled=False, trust_proxy_headers=False)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    key = "k" * 16
+
+    async def app(scope, receive, send):
+        return None
+
+    registry = ApiKeyRegistry({"acme": key})
+    auth = cli._ApiKeyAuth(app, registry, trust_proxy_headers=True)
+
+    async def receive():
+        return {"type": "http.request"}
+
+    async def send(msg):
+        return None
+
+    scope = {
+        "type": "http",
+        "path": "/mcp",
+        "headers": [(b"authorization", b"Bearer " + key.encode())],
+        "client": ("127.0.0.1", 1234),
+    }
+    await auth(scope, receive, send)
+    assert scope["state"]["settings"].trust_proxy_headers is True
+    assert settings.trust_proxy_headers is False
+
+    limiter = cli._RateLimit(app, limit=10, trust_proxy_headers=True)
+    scope2 = {
+        "type": "http",
+        "path": "/mcp",
+        "headers": [],
+        "client": ("127.0.0.1", 1234),
+    }
+    await limiter(scope2, receive, send)
+    assert scope2["state"]["settings"].trust_proxy_headers is True
+    assert settings.trust_proxy_headers is False

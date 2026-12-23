@@ -189,9 +189,7 @@ async def test_approval_does_not_survive_a_lease_epoch_change(
     assert engine.dispatched == []
 
 
-async def test_approval_does_not_survive_an_origin_change(
-    runtime: BrowserRuntime, engine: FakeBrowserEngine
-) -> None:
+async def test_approval_does_not_survive_an_origin_change(runtime: BrowserRuntime, engine: FakeBrowserEngine) -> None:
     """Same document id, different origin: the consent was for the old origin."""
     sid, lease = await _open(runtime)
     page = runtime._sessions[(MINE, sid)].page
@@ -217,9 +215,7 @@ async def test_approval_does_not_survive_a_rewritten_predicate(
     assert engine.dispatched == []
 
 
-async def test_approval_does_not_survive_a_new_document_id(
-    runtime: BrowserRuntime, engine: FakeBrowserEngine
-) -> None:
+async def test_approval_does_not_survive_a_new_document_id(runtime: BrowserRuntime, engine: FakeBrowserEngine) -> None:
     """Same generation counter, new document: it is a different DOM."""
     sid, lease = await _open(runtime)
     prepared = await runtime.prepare_action(MINE, sid, lease, "click", node="Next")
@@ -301,9 +297,7 @@ async def test_goal_approval_ticket_is_spendable_out_of_band(
     """The ticket is a real consent request, not decoration: a human can spend it."""
     sid, lease = await _open(runtime)
     runner = GoalRunner(settings, runtime)
-    submitted = runner.submit(
-        MINE, sid, lease, "save", [StepSpec(kind="submit", node="form")], close_on_finish=False
-    )
+    submitted = runner.submit(MINE, sid, lease, "save", [StepSpec(kind="submit", node="form")], close_on_finish=False)
     job = await _settle(runner, submitted["job_id"])
     ticket = job.steps[0]["awaiting_approval"]
     result = await runtime.execute_action(MINE, sid, lease, ticket["approval_id"], ticket["action_hash"])
@@ -312,9 +306,7 @@ async def test_goal_approval_ticket_is_spendable_out_of_band(
     await runner.shutdown()
 
 
-async def test_goal_challenge_stops_as_blocked_not_ok(
-    settings: Settings, runtime: BrowserRuntime
-) -> None:
+async def test_goal_challenge_stops_as_blocked_not_ok(settings: Settings, runtime: BrowserRuntime) -> None:
     sid, lease = await _open(runtime)
     runtime._sessions[(MINE, sid)].page.text = "Please verify you are human to continue"
     runner = GoalRunner(settings, runtime)
@@ -327,9 +319,7 @@ async def test_goal_challenge_stops_as_blocked_not_ok(
     await runner.shutdown()
 
 
-async def test_goal_missing_postcondition_is_partial_never_ok(
-    settings: Settings, runtime: BrowserRuntime
-) -> None:
+async def test_goal_missing_postcondition_is_partial_never_ok(settings: Settings, runtime: BrowserRuntime) -> None:
     sid, lease = await _open(runtime)
     runner = GoalRunner(settings, runtime)
     submitted = runner.submit(
@@ -347,9 +337,7 @@ async def test_goal_missing_postcondition_is_partial_never_ok(
     await runner.shutdown()
 
 
-async def test_goal_step_without_any_predicate_reports_unverified(
-    settings: Settings, runtime: BrowserRuntime
-) -> None:
+async def test_goal_step_without_any_predicate_reports_unverified(settings: Settings, runtime: BrowserRuntime) -> None:
     """Clause 9: transport success is never semantic success at the step level."""
     sid, lease = await _open(runtime)
     runner = GoalRunner(settings, runtime)
@@ -387,9 +375,7 @@ async def test_foreign_tenant_cannot_touch_a_session_it_knows_everything_about(
     assert [row["session_id"] for row in await runtime.list_sessions(THEIRS)] == [sid]
 
 
-async def test_foreign_tenant_cannot_read_or_cancel_a_job(
-    settings: Settings, runtime: BrowserRuntime
-) -> None:
+async def test_foreign_tenant_cannot_read_or_cancel_a_job(settings: Settings, runtime: BrowserRuntime) -> None:
     sid, lease = await _open(runtime, THEIRS)
     runner = GoalRunner(settings, runtime)
     submitted = runner.submit(
@@ -559,9 +545,7 @@ async def test_action_budget_is_enforced_at_dispatch(
 # ==================== freshness / DOM drift ===================================
 
 
-async def test_navigation_makes_a_prepared_action_stale(
-    runtime: BrowserRuntime, engine: FakeBrowserEngine
-) -> None:
+async def test_navigation_makes_a_prepared_action_stale(runtime: BrowserRuntime, engine: FakeBrowserEngine) -> None:
     sid, lease = await _open(runtime)
     prepared = await runtime.prepare_action(MINE, sid, lease, "click", node="Next")
     await runtime.navigate(MINE, sid, lease, "https://example.com/elsewhere")
@@ -627,8 +611,12 @@ async def test_password_value_never_crosses_any_observation_boundary(
     sid, lease = await _open(runtime)
     runtime._sessions[(MINE, sid)].page.elements = [
         {
-            "ref": "e1", "selector": "#pw", "role": "textbox",
-            "name": "Password", "input_type": "password", "value": secret,
+            "ref": "e1",
+            "selector": "#pw",
+            "role": "textbox",
+            "name": "Password",
+            "input_type": "password",
+            "value": secret,
         }
     ]
 
@@ -647,7 +635,11 @@ async def test_password_value_never_crosses_any_observation_boundary(
 
     runner = GoalRunner(settings, runtime)
     submitted = runner.submit(
-        MINE, sid, lease, "login", [StepSpec(kind="type", node="#pw", value=secret, sensitive=True)],
+        MINE,
+        sid,
+        lease,
+        "login",
+        [StepSpec(kind="type", node="#pw", value=secret, sensitive=True)],
         close_on_finish=False,
     )
     job = await _settle(runner, submitted["job_id"])
@@ -676,14 +668,38 @@ async def test_ordinary_field_values_are_not_redacted(runtime: BrowserRuntime) -
     # this is not a "nothing is redacted" test.
     sid, lease = await _open(runtime)
     runtime._sessions[(MINE, sid)].page.elements = [
-        {"ref": "e1", "selector": "#order", "role": "textbox", "name": "Order number", "input_type": "text",
-         "value": "A-1042"},
-        {"ref": "e2", "selector": "#promo", "role": "textbox", "name": "Promo code", "input_type": "text",
-         "value": "SAVE10"},
-        {"ref": "e3", "selector": "#phone", "role": "textbox", "name": "Phone number", "input_type": "tel",
-         "value": "555-0100"},
-        {"ref": "e4", "selector": "#pw", "role": "textbox", "name": "Password", "input_type": "password",
-         "value": "hunter2"},
+        {
+            "ref": "e1",
+            "selector": "#order",
+            "role": "textbox",
+            "name": "Order number",
+            "input_type": "text",
+            "value": "A-1042",
+        },
+        {
+            "ref": "e2",
+            "selector": "#promo",
+            "role": "textbox",
+            "name": "Promo code",
+            "input_type": "text",
+            "value": "SAVE10",
+        },
+        {
+            "ref": "e3",
+            "selector": "#phone",
+            "role": "textbox",
+            "name": "Phone number",
+            "input_type": "tel",
+            "value": "555-0100",
+        },
+        {
+            "ref": "e4",
+            "selector": "#pw",
+            "role": "textbox",
+            "name": "Password",
+            "input_type": "password",
+            "value": "hunter2",
+        },
     ]
     observation = await runtime.observe(MINE, sid, lease)
     values = {item["ref"]: item["value"] for item in observation.elements}
@@ -732,9 +748,7 @@ async def test_injection_flag_is_advisory_and_reaches_the_action_result(runtime:
 @pytest.mark.parametrize("flag", [True, False])
 @pytest.mark.parametrize("allow_stateful", [True, False])
 @pytest.mark.parametrize("profile", ["core", "research", "full"])
-def test_browser_tools_require_flag_stateful_and_full(
-    tmp_path, flag: bool, allow_stateful: bool, profile: str
-) -> None:
+def test_browser_tools_require_flag_stateful_and_full(tmp_path, flag: bool, allow_stateful: bool, profile: str) -> None:
     """Clause 13: three independent gates, all required."""
     settings = Settings(
         browser_agent_enabled=flag,
@@ -859,8 +873,9 @@ def test_dashboard_mutating_routes_require_json_and_csrf(tmp_path) -> None:
     client = create_test_dashboard(settings, ApiKeyRegistry(settings.api_key_map), runtime=runtime)
 
     no_csrf = {"X-API-Key": DASH_KEY, "Host": "localhost", "Origin": "http://localhost"}
-    response = client.post("/browser/api/execute", json={"session_id": "s", "lease": "l", "action_hash": "h"},
-                           headers=no_csrf)
+    response = client.post(
+        "/browser/api/execute", json={"session_id": "s", "lease": "l", "action_hash": "h"}, headers=no_csrf
+    )
     assert response.status_code == 403
 
     form_headers = {

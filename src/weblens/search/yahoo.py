@@ -18,10 +18,15 @@ from ..net import SafeFetcher
 from .base import Hit, make_hit
 
 _FRESH = {"day": "d", "week": "w", "month": "m", "year": "y"}
+# Hosts whose redirect wrappers carry the destination in a ``/RU=...`` segment.
+_WRAPPER_HOSTS = ("search.yahoo.com", "search.yahoo.co.jp")
+# After one edge answers with hits, wait only briefly for the other edge so a
+# slow host cannot push the whole provider past the request's pass cap.
+_MERGE_GRACE_S = 0.05
 
 
 def unwrap(href: str) -> str:
-    """Resolve Yahoo's ``r.search.yahoo.com`` redirect wrapper."""
+    """Resolve Yahoo's ``r.search.yahoo.*`` redirect wrapper."""
     if not href:
         return ""
     if href.startswith("//"):
@@ -30,7 +35,8 @@ def unwrap(href: str) -> str:
         parts = urlsplit(href)
     except ValueError:
         return href
-    if "search.yahoo.com" not in (parts.hostname or ""):
+    host = (parts.hostname or "").lower().strip(".")
+    if not any(host == domain or host.endswith("." + domain) for domain in _WRAPPER_HOSTS):
         return href
     # Yahoo encodes the destination as a path segment: .../RU=<percent-encoded>/RK=...
     match = re.search(r"/RU=([^/]+)", parts.path)
@@ -69,10 +75,35 @@ class YahooSearch:
         # documentation page merely because one edge omitted it.
         hosts = ("https://search.yahoo.com/search", "https://search.yahoo.co.jp/search")
         effective_freshness = freshness or time_range
-        results = await asyncio.gather(
-            *(self._fetch_host(base, q, effective_freshness, k) for base in hosts),
-            return_exceptions=True,
-        )
+        tasks = {asyncio.create_task(self._fetch_host(base, q, effective_freshness, k)): base for base in hosts}
+        pending = set(tasks)
+        results: list[list[Hit] | BaseException] = []
+        try:
+            while pending:
+                # First completion: wait as long as needed. Once an edge has
+                # produced hits, give the other edge only a short grace window
+                # so US/JP divergence is still merged when both are fast, but
+                # one slow edge cannot hold the provider past its budget.
+                got_hits = any(not isinstance(r, BaseException) and r for r in results)
+                done, pending = await asyncio.wait(
+                    pending,
+                    timeout=_MERGE_GRACE_S if got_hits else None,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    break
+                for task in done:
+                    try:
+                        results.append(task.result())
+                    except BaseException as exc:  # noqa: BLE001 - preserved as provider errors below
+                        results.append(exc)
+                if any(not isinstance(r, BaseException) and r for r in results):
+                    break
+        finally:
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         from ..urls import document_canonical_key
 
         best: dict[str, Hit] = {}

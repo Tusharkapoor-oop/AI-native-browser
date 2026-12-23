@@ -139,9 +139,7 @@ class SheetsEnricher:
             }
         tasks = [self._enrich_row(r, col_specs) for r in rows]
         enriched = await asyncio.gather(*tasks)
-        statuses = {
-            str(rec.get(f"{col}_status")) for rec in enriched for col in col_specs
-        }
+        statuses = {str(rec.get(f"{col}_status")) for rec in enriched for col in col_specs}
         status = "ok" if statuses <= {"verified", "not_found"} else "partial"
         return {
             "status": status,

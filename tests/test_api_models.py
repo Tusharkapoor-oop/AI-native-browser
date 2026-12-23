@@ -60,9 +60,7 @@ def test_research_report_serializable():
         status="ok",
         objective="q",
         executive_summary="summary",
-        key_findings=[
-            Citation(claim="c", url="https://example.com", fetched_at="2026-11-08T00:00:00Z", span=[0, 1])
-        ],
+        key_findings=[Citation(claim="c", url="https://example.com", fetched_at="2026-11-08T00:00:00Z", span=[0, 1])],
         contradictions=[],
         diversity_metrics={},
         unresolved_gaps=[],

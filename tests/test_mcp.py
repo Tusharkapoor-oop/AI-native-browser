@@ -250,7 +250,7 @@ async def test_validation_errors_use_the_compact_error_contract():
         text = str(err.value)
         # The SDK prefix is unavoidable, but the payload must be the compact
         # contract and must not contain the rejected value or a pydantic URL.
-        payload = json.loads(text[text.index("{"):])
+        payload = json.loads(text[text.index("{") :])
         assert payload["status"] == "error"
         assert payload["err"] == "bad_input"
         assert payload["retry"] is False
@@ -346,7 +346,10 @@ async def test_http_and_stdio_search_errors_keep_the_same_contract(tmp_path):
         [sys.executable, str(child)],
         capture_output=True,
         text=True,
-        timeout=30,
+        # The child imports the MCP SDK, loads the local embedder and prewarms
+        # providers before serving; on a cold or busy machine that can exceed
+        # 30s. This test asserts the error contract, not startup latency.
+        timeout=90,
         check=False,
     )
     assert completed.returncode == 0, completed.stderr

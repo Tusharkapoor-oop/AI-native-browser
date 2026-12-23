@@ -221,9 +221,7 @@ def _summary(
         "elapsed_s": round(max(0.0, time.monotonic() - started), 3),
         "error": error or None,
         "final_url": getattr(final_observation, "url", "") if final_observation is not None else "",
-        "final_title": (
-            getattr(final_observation, "title", "") if final_observation is not None else ""
-        ),
+        "final_title": (getattr(final_observation, "title", "") if final_observation is not None else ""),
     }
     if ticket is not None:
         out["awaiting_approval"] = ticket
@@ -256,9 +254,7 @@ async def run_decision_loop(
     # --- recovery gate ----------------------------------------------------
     recovery = runtime.recovery_report(tenant)
     counts = recovery.get("counts") or {}
-    pending_uncertain = int(counts.get("uncertain_effects", 0)) + int(
-        counts.get("interrupted_jobs", 0)
-    )
+    pending_uncertain = int(counts.get("uncertain_effects", 0)) + int(counts.get("interrupted_jobs", 0))
     if pending_uncertain > 0 and not review_acknowledged:
         return _summary(
             goal,
@@ -272,11 +268,7 @@ async def run_decision_loop(
             recovery=recovery,
         )
 
-    limit = int(
-        max_decisions
-        if max_decisions is not None
-        else getattr(runtime.s, "browser_max_steps", 40)
-    )
+    limit = int(max_decisions if max_decisions is not None else getattr(runtime.s, "browser_max_steps", 40))
     limit = max(1, limit)
 
     try:
@@ -335,9 +327,7 @@ async def run_decision_loop(
                 )
 
             if decision is None or decision.done:
-                status = _STATUS_PARTIAL if any(
-                    _has_predicate_miss(step) for step in history
-                ) else _STATUS_OK
+                status = _STATUS_PARTIAL if any(_has_predicate_miss(step) for step in history) else _STATUS_OK
                 return _summary(
                     goal,
                     status,
@@ -380,11 +370,7 @@ async def run_decision_loop(
                 verified = False
                 if predicate is not None:
                     verified, _ = BrowserRuntime._verify(predicate, obs)
-                status = (
-                    _STATUS_BLOCKED
-                    if obs.challenge
-                    else (_STATUS_OK if verified else "unverified")
-                )
+                status = _STATUS_BLOCKED if obs.challenge else (_STATUS_OK if verified else "unverified")
                 outcome.update(
                     dispatched=True,
                     verified=verified,
@@ -479,9 +465,7 @@ async def run_decision_loop(
                 outcome["error"] = f"{type(exc).__name__}: {exc}"
                 history.append(outcome)
                 after = runtime.recovery_report(tenant).get("counts") or {}
-                uncertain_now = int(after.get("uncertain_effects", 0)) > int(
-                    counts.get("uncertain_effects", 0)
-                )
+                uncertain_now = int(after.get("uncertain_effects", 0)) > int(counts.get("uncertain_effects", 0))
                 status = _STATUS_UNCERTAIN if uncertain_now else _STATUS_FAILED
                 if uncertain_now:
                     close_session = False

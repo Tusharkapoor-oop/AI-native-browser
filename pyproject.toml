@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-native-browser"
-version = "0.1.0"
+version = "0.2.0"
 description = "A governed, headless, evidence-first browser for AI agents (WebLens browser engine)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -45,6 +45,9 @@ dev = [
   "hypothesis>=6,<7",
   "ruff>=0.8,<1",
   "pyright>=1.1.390",
+  "mypy>=1.14,<3",
+  "bandit>=1.8,<2",
+  "build>=1.2,<2",
 ]
 
 [project.scripts]

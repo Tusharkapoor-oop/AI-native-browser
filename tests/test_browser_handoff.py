@@ -319,9 +319,7 @@ async def test_mcp_tools_begin_and_end_a_takeover(tmp_path) -> None:
     assert blocked["status"] == "error"
     assert blocked["err"] == "browser_action_rejected"
 
-    ended = await _call(
-        server, "browser_handoff_end", session_id=sid, lease=lease, handoff_id=started["handoff_id"]
-    )
+    ended = await _call(server, "browser_handoff_end", session_id=sid, lease=lease, handoff_id=started["handoff_id"])
     assert ended["status"] == "resumed"
     walked = await _call(server, "browser_navigate", session_id=sid, lease=lease, url="https://example.com/x")
     assert walked["url"] == "https://example.com/x"
@@ -345,6 +343,31 @@ def _dash_settings(tmp_path, **overrides) -> Settings:
     return Settings(**base)
 
 
+async def test_purge_idle_and_resolve_keep_a_session_under_active_handoff(tmp_path) -> None:
+    clock = Clock()
+    settings = Settings(
+        browser_agent_enabled=True,
+        browser_session_idle_s=60,
+        browser_handoff_ttl_s=600,
+        cache_enabled=False,
+        cache_dir=tmp_path / "cache",
+        search_providers="ddg",
+    )
+    runtime = BrowserRuntime(settings, adapter=FakeBrowserEngine(settings), clock=clock)
+    sid, lease = await _open(runtime)
+    started = await runtime.begin_handoff(TENANT, sid, lease, "login")
+    clock.advance(settings.browser_session_idle_s + 1)
+    assert clock.now < started["expires_at"]
+
+    await runtime._purge_idle(TENANT)
+    rows = await runtime.list_sessions(TENANT)
+    assert [row["session_id"] for row in rows] == [sid]
+    assert await runtime.handoff_state(TENANT, sid, lease) is not None
+
+    ended = await runtime.end_handoff(TENANT, sid, lease, started["handoff_id"])
+    assert ended["status"] == "resumed"
+
+
 async def test_dashboard_handoff_routes_require_csrf_and_drive_the_takeover(tmp_path) -> None:
     settings = _dash_settings(tmp_path)
     runtime = BrowserRuntime(settings, adapter=FakeBrowserEngine(settings))
@@ -359,9 +382,7 @@ async def test_dashboard_handoff_routes_require_csrf_and_drive_the_takeover(tmp_
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
         assert (await client.post("/browser/api/handoff/begin", json=body)).status_code == 401
-        assert (
-            await client.post("/browser/api/handoff/begin", json=body, headers=base)
-        ).status_code == 403
+        assert (await client.post("/browser/api/handoff/begin", json=body, headers=base)).status_code == 403
         assert (
             await client.post(
                 "/browser/api/handoff/begin",

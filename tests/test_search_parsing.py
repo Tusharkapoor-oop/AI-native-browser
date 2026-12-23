@@ -290,6 +290,16 @@ def test_yahoo_unwrap_keeps_direct_urls():
     assert yahoo_unwrap("https://example.com/docs") == "https://example.com/docs"
 
 
+def test_yahoo_unwrap_rejects_lookalike_hosts_and_handles_jp():
+    target = "https%3a%2f%2fexample.com%2fdocs%2fstart"
+    # A lookalike suffix must not be treated as Yahoo's wrapper.
+    evil = f"https://r.search.yahoo.com.evil.example/_ylt=x/RU={target}/RK=2/RS=x"
+    assert yahoo_unwrap(evil) == evil
+    # The Japanese edge uses the same wrapper path and must be unwrapped.
+    jp = f"https://r.search.yahoo.co.jp/_ylt=x/RU={target}/RK=2/RS=x"
+    assert yahoo_unwrap(jp) == "https://example.com/docs/start"
+
+
 def test_make_hit_and_dedupe():
     a = make_hit("Title", "https://example.com/a?utm_source=x", "Snippet", provider="p", rank=1)
     b = make_hit("Title", "https://example.com/a", "Other", provider="q", rank=2)

@@ -30,11 +30,7 @@ async def test_quality_benchmark_gates() -> None:
         if extraction_cases
         else 0.0
     )
-    search_mrr = (
-        sum(r.metrics.get("mrr", 0.0) for r in search_cases) / len(search_cases)
-        if search_cases
-        else 0.0
-    )
+    search_mrr = sum(r.metrics.get("mrr", 0.0) for r in search_cases) / len(search_cases) if search_cases else 0.0
     research_status = (
         sum(r.metrics.get("status_accuracy", 0.0) for r in research_cases) / len(research_cases)
         if research_cases

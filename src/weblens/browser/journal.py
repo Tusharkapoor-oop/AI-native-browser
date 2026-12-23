@@ -151,9 +151,7 @@ class TaskJournal:
             entry["status"] = "uncertain"
             entry["updated_at"] = now
             entry["recovered"] = True
-            entry["error"] = (
-                "interrupted before the outcome was recorded; review and decide again"
-            )
+            entry["error"] = "interrupted before the outcome was recorded; review and decide again"
             self._entries[entry_id] = entry
             self._recovered.append(old | {"entry_id": entry_id})
             changed = True
@@ -170,25 +168,19 @@ class TaskJournal:
     def _compact(self, entries: dict[str, dict[str, Any]] | None = None) -> None:
         with self._lock:
             source = entries if entries is not None else self._entries
-            ordered = sorted(
-                source.values(), key=lambda e: (e.get("updated_at", 0), e.get("entry_id", ""))
-            )
+            ordered = sorted(source.values(), key=lambda e: (e.get("updated_at", 0), e.get("entry_id", "")))
             uncertain = [e for e in ordered if e.get("status") == "uncertain"]
-            active = [
-                e for e in ordered if e.get("status") not in _TERMINAL and e.get("status") != "uncertain"
-            ][-self.max_entries :]
+            active = [e for e in ordered if e.get("status") not in _TERMINAL and e.get("status") != "uncertain"][
+                -self.max_entries :
+            ]
             resolved = [e for e in ordered if e.get("status") in _TERMINAL][-self.max_entries :]
             keep = sorted(
                 uncertain + active + resolved,
                 key=lambda e: (e.get("updated_at", 0), e.get("entry_id", "")),
             )
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_name(
-                f"{self.path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-            )
-            payload = "".join(
-                json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n" for entry in keep
-            )
+            tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+            payload = "".join(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n" for entry in keep)
             try:
                 with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
                     handle.write(payload)

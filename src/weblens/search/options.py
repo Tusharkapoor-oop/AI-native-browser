@@ -58,67 +58,71 @@ _BUCKET_DAYS: dict[FreshnessBucket, int] = {
 
 # Domains whose content is news rather than evergreen reference material. Used
 # only to *prefer* these sources for topic=news; never to exclude others.
-NEWS_HOST_MARKERS: frozenset[str] = frozenset({
-    "reuters.com",
-    "apnews.com",
-    "bbc.co.uk",
-    "bbc.com",
-    "nytimes.com",
-    "theguardian.com",
-    "washingtonpost.com",
-    "bloomberg.com",
-    "ft.com",
-    "wsj.com",
-    "cnbc.com",
-    "aljazeera.com",
-    "npr.org",
-    "economist.com",
-    "forbes.com",
-    "techcrunch.com",
-    "theverge.com",
-    "arstechnica.com",
-    "wired.com",
-    "hindustantimes.com",
-    "thehindu.com",
-    "indianexpress.com",
-    "timesofindia.indiatimes.com",
-    "livemint.com",
-    "moneycontrol.com",
-    "thehindubusinessline.com",
-    "business-standard.com",
-    "ndtv.com",
-    "cnn.com",
-    "msnbc.com",
-    "foxnews.com",
-    "abcnews.go.com",
-    "cbsnews.com",
-    "nbcnews.com",
-    "usatoday.com",
-    "latimes.com",
-    "news.ycombinator.com",
-    "substack.com",
-})
+NEWS_HOST_MARKERS: frozenset[str] = frozenset(
+    {
+        "reuters.com",
+        "apnews.com",
+        "bbc.co.uk",
+        "bbc.com",
+        "nytimes.com",
+        "theguardian.com",
+        "washingtonpost.com",
+        "bloomberg.com",
+        "ft.com",
+        "wsj.com",
+        "cnbc.com",
+        "aljazeera.com",
+        "npr.org",
+        "economist.com",
+        "forbes.com",
+        "techcrunch.com",
+        "theverge.com",
+        "arstechnica.com",
+        "wired.com",
+        "hindustantimes.com",
+        "thehindu.com",
+        "indianexpress.com",
+        "timesofindia.indiatimes.com",
+        "livemint.com",
+        "moneycontrol.com",
+        "thehindubusinessline.com",
+        "business-standard.com",
+        "ndtv.com",
+        "cnn.com",
+        "msnbc.com",
+        "foxnews.com",
+        "abcnews.go.com",
+        "cbsnews.com",
+        "nbcnews.com",
+        "usatoday.com",
+        "latimes.com",
+        "news.ycombinator.com",
+        "substack.com",
+    }
+)
 
 # Hosts that serve exchange/regulator filings and market data. Only consulted
 # when topic=finance, and only as a ranking preference.
-FINANCE_HOST_MARKERS: frozenset[str] = frozenset({
-    "sec.gov",
-    "nseindia.com",
-    "bseindia.com",
-    "rbi.org.in",
-    "sebi.gov.in",
-    "investor.gov",
-    "finance.yahoo.com",
-    "morningstar.com",
-    "bloomberg.com",
-    "reuters.com",
-    "cnbc.com",
-    "ft.com",
-    "wsj.com",
-    "marketwatch.com",
-    "investopedia.com",
-    "tradingview.com",
-})
+FINANCE_HOST_MARKERS: frozenset[str] = frozenset(
+    {
+        "sec.gov",
+        "nseindia.com",
+        "bseindia.com",
+        "rbi.org.in",
+        "sebi.gov.in",
+        "investor.gov",
+        "finance.yahoo.com",
+        "morningstar.com",
+        "bloomberg.com",
+        "reuters.com",
+        "cnbc.com",
+        "ft.com",
+        "wsj.com",
+        "marketwatch.com",
+        "investopedia.com",
+        "tradingview.com",
+    }
+)
 
 
 def _parse_iso_date(value: str, *, name: str) -> date:
@@ -186,8 +190,7 @@ class SearchOptions:
             key = str(time_range).strip().lower()
             if key not in _TIME_RANGE_ALIASES:
                 raise WebLensError(
-                    "time_range must be day, week, month or year (d/w/m/y also accepted), "
-                    f"got {time_range!r}",
+                    f"time_range must be day, week, month or year (d/w/m/y also accepted), got {time_range!r}",
                     code=ErrCode.BAD_INPUT,
                 )
             bucket = _TIME_RANGE_ALIASES[key]
@@ -219,6 +222,10 @@ class SearchOptions:
             start = end - timedelta(days=_BUCKET_DAYS[bucket] - 1)
         elif bucket is not None and explicit:
             warnings.append("time_range_ignored_in_favour_of_explicit_dates")
+            # The warning must be true: the explicit window replaces the coarse
+            # bucket, so do not also forward ``freshness=week`` to providers and
+            # narrow (or contradict) the caller's requested dates.
+            bucket = None
 
         return cls(
             topic=resolved_topic,

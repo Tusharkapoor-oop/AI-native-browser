@@ -130,7 +130,7 @@ class ProxyChain:
             try:
                 async with httpx.AsyncClient(
                     proxy=httpx.Proxy(proxy.url),
-                    timeout=httpx.Timeout(connect=5, read=10),
+                    timeout=httpx.Timeout(10.0, connect=5.0),
                     follow_redirects=False,
                 ) as client:
                     r = await client.get(probe)

@@ -5,7 +5,9 @@ import argparse
 from weblens.cli import (
     _ApiKeyAuth,
     _BearerAuth,
+    _is_public_http_request,
     _RateLimit,
+    _readiness_payload,
     _SecurityHeaders,
     _serve_http,
 )
@@ -215,3 +217,55 @@ def test_non_loopback_http_refuses_without_token(capsys):
     err = capsys.readouterr().err
     assert "refusing to bind" in err
     assert "--token" in err
+
+
+def test_readyz_is_public_and_read_only():
+    assert _is_public_http_request({"method": "GET", "path": "/readyz"})
+    assert _is_public_http_request({"method": "HEAD", "path": "/readyz"})
+    assert not _is_public_http_request({"method": "POST", "path": "/readyz"})
+    assert not _is_public_http_request({"method": "GET", "path": "/readyz/extra"})
+    assert not _is_public_http_request({"method": "GET", "path": "/metrics"})
+
+
+async def test_bearer_middleware_allows_readyz():
+    inner = DummyApp()
+    app = _BearerAuth(inner, "secret-token")
+    messages = await _invoke(app, [], path="/readyz")
+    assert messages[0]["status"] == 200
+    assert inner.calls == 1
+
+
+async def test_readiness_payload_is_ready_when_cache_and_providers_respond():
+    class Cache:
+        async def stats_async(self):
+            return {"backend": "sqlite"}
+
+    class Router:
+        provider_names = ["wikipedia"]
+
+    class Service:
+        cache = Cache()
+        router = Router()
+
+    payload, status = await _readiness_payload(Service())
+    assert status == 200
+    assert payload["status"] == "ready"
+    assert payload["checks"] == {"cache": True, "providers": True}
+
+
+async def test_readiness_payload_is_503_when_a_check_fails():
+    class Cache:
+        def stats(self):
+            raise RuntimeError("cache unavailable")
+
+    class Router:
+        provider_names = []
+
+    class Service:
+        cache = Cache()
+        router = Router()
+
+    payload, status = await _readiness_payload(Service())
+    assert status == 503
+    assert payload["status"] == "not_ready"
+    assert payload["checks"] == {"cache": False, "providers": False}

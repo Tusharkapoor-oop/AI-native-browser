@@ -683,6 +683,8 @@ class SearchRouter:
         if deadline_ms is not None and not 1 <= deadline_ms <= 60_000:
             raise WebLensError("deadline_ms must be between 1 and 60000", code=ErrCode.BAD_INPUT)
         name = budget_class or "thorough"
+        pass_timeout: float | None
+        deadline_s: float
         pass_timeout, deadline_s = presets[name]
         if budget_class is None:
             # No class means legacy soft-fuse coordination. A configured global

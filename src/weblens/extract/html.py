@@ -454,18 +454,25 @@ def _apply_json_ld(html_text: str, out: DocumentMetadata) -> None:
         for item in items:
             if not isinstance(item, dict):
                 continue
-            item_type = (item.get("@type") or "").lower()
-            if "datepublished" in item and not out.published:
-                out.published = str(item["datepublished"])[:300]
-            if "datemodified" in item and not out.updated:
-                out.updated = str(item["datemodified"])[:300]
+            raw_type = item.get("@type") or ""
+            if isinstance(raw_type, str):
+                item_type = raw_type.lower()
+            elif isinstance(raw_type, (list, tuple)):
+                item_type = next((str(t).lower() for t in raw_type if isinstance(t, str)), "")
+            else:
+                item_type = ""
+            # JSON-LD keys are camelCase (``datePublished``); compare lowercased
+            # so both spellings are honoured.
+            lowered = {str(key).lower(): value for key, value in item.items()}
+            if "datepublished" in lowered and not out.published:
+                out.published = str(lowered["datepublished"])[:300]
+            if "datemodified" in lowered and not out.updated:
+                out.updated = str(lowered["datemodified"])[:300]
             if item_type in {"newsarticle", "article", "blogposting"}:
-                if "datepublished" in item and not out.published:
-                    out.published = str(item["datepublished"])[:300]
-                if "datemodified" in item and not out.updated:
-                    out.updated = str(item["datemodified"])[:300]
-                if "author" in item and not out.author:
-                    author = item["author"]
+                if "author" in lowered and not out.author:
+                    author = lowered["author"]
+                    if isinstance(author, list):
+                        author = author[0] if author else ""
                     if isinstance(author, dict):
                         author = author.get("name", "")
                     if isinstance(author, str):

@@ -86,8 +86,8 @@ def _install_tool_metrics(server: MCPServer) -> None:
             # while preserving the cause so the wire handler still sees text.
             text = str(exc)
             prefix = f"Error executing tool {name}: "
-            if text.startswith(prefix) and text[len(prefix):].lstrip().startswith("{"):
-                raise ToolError(text[len(prefix):]) from exc
+            if text.startswith(prefix) and text[len(prefix) :].lstrip().startswith("{"):
+                raise ToolError(text[len(prefix) :]) from exc
             raise
         except Exception:
             status = "error"
@@ -596,9 +596,7 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         sensitive: Annotated[bool, Field(description="Treat the value as a secret and require approval")] = False,
         text_contains: Annotated[str | None, Field(description="Post-condition: page text must contain this")] = None,
         url_contains: Annotated[str | None, Field(description="Post-condition: URL must contain this")] = None,
-        selector_present: Annotated[
-            str | None, Field(description="Post-condition: this selector must exist")
-        ] = None,
+        selector_present: Annotated[str | None, Field(description="Post-condition: this selector must exist")] = None,
         allow_mutation: Annotated[bool, Field(description="Allow an action that changes remote state")] = False,
     ) -> str:
         from .browser.engine import VerificationPredicate
@@ -661,9 +659,7 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
     async def browser_handoff_begin(
         session_id: Annotated[str, Field(description="Session id")],
         lease: Annotated[str, Field(description="Session lease")],
-        reason: Annotated[
-            str, Field(max_length=200, description="Why a person is needed, e.g. login or captcha")
-        ] = "",
+        reason: Annotated[str, Field(max_length=200, description="Why a person is needed, e.g. login or captcha")] = "",
     ) -> str:
         return await _browser_json(runtime.begin_handoff(current_tenant.get(), session_id, lease, reason))
 
@@ -679,9 +675,7 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
     async def browser_handoff_end(
         session_id: Annotated[str, Field(description="Session id")],
         lease: Annotated[str, Field(description="Session lease")],
-        handoff_id: Annotated[
-            str | None, Field(description="handoff_id from browser_handoff_begin")
-        ] = None,
+        handoff_id: Annotated[str | None, Field(description="handoff_id from browser_handoff_begin")] = None,
     ) -> str:
         return await _browser_json(runtime.end_handoff(current_tenant.get(), session_id, lease, handoff_id))
 
@@ -715,11 +709,7 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         if session_id and lease:
             sid, les = session_id, lease
             return await _browser_json(_queue_goal(tenant, sid, les, goal, steps, allow_mutation, close_on_finish))
-        return await _browser_json(
-            _start_goal(
-                tenant, goal, steps, allowed_domains, allow_mutation, close_on_finish
-            )
-        )
+        return await _browser_json(_start_goal(tenant, goal, steps, allowed_domains, allow_mutation, close_on_finish))
 
     async def _start_goal(
         tenant: str,

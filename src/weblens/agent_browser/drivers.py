@@ -256,9 +256,7 @@ class PlaywrightDriver:
     def _on_request_failed(self, req: Any) -> None:
         try:
             url = str(getattr(req, "url", ""))
-            self._requests.append(
-                NetworkEntry(url=url, ok=False, error=str(getattr(req, "failure", "failed"))[:200])
-            )
+            self._requests.append(NetworkEntry(url=url, ok=False, error=str(getattr(req, "failure", "failed"))[:200]))
             del self._requests[:-100]
         except Exception:
             pass
@@ -473,16 +471,16 @@ async def open_driver(
 ) -> BrowserDriver:
     """Pick the best available backend, degrading honestly."""
     if prefer_browser:
-        driver = PlaywrightDriver(settings, policy)
+        playwright_driver = PlaywrightDriver(settings, policy)
         try:
-            await driver.start()
-            return driver
+            await playwright_driver.start()
+            return playwright_driver
         except DriverUnavailable:
             with contextlib.suppress(Exception):
-                await driver.close()
-    driver = HttpDriver(settings, fetcher, policy)
-    await driver.start()
-    return driver
+                await playwright_driver.close()
+    http_driver = HttpDriver(settings, fetcher, policy)
+    await http_driver.start()
+    return http_driver
 
 
 Timeouted = Callable[..., Awaitable[Any]]

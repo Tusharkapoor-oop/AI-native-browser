@@ -147,9 +147,7 @@ async def test_pending_approval_is_listed_without_the_lease() -> None:
     engine = FakeBrowserEngine()
     runtime = BrowserRuntime(_settings(), adapter=engine)
     sid, lease = await _open(runtime)
-    prepared = await runtime.prepare_action(
-        MINE, sid, lease, "type", node="#card", value="4111-secret", sensitive=True
-    )
+    prepared = await runtime.prepare_action(MINE, sid, lease, "type", node="#card", value="4111-secret", sensitive=True)
     rows = await runtime.list_approvals(MINE)
     assert len(rows) == 1
     row = rows[0]
@@ -202,9 +200,7 @@ async def test_screenshot_refused_on_page_with_secret_field() -> None:
     runtime = BrowserRuntime(_settings(), adapter=engine)
     sid, lease = await _open(runtime)
     page = runtime._sessions[(MINE, sid)].page
-    page.elements = [
-        {"ref": "e1", "selector": "#pw", "role": "textbox", "name": "Password", "input_type": "password"}
-    ]
+    page.elements = [{"ref": "e1", "selector": "#pw", "role": "textbox", "name": "Password", "input_type": "password"}]
     with pytest.raises(BrowserActionRejected):
         await runtime.screenshot(MINE, sid, lease)
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -74,8 +76,8 @@ class _Histogram:
             le = "+Inf" if le_value == float("inf") else str(le_value)
             lines.append(f'{self.name}_bucket{{le="{le}"{labels}}} {bucket["count"]}')
         suffix = f"{{{labels.lstrip(',')}}}" if labels else ""
-        lines.append(f'{self.name}_count{suffix} {snap["count"]}')
-        lines.append(f'{self.name}_sum{suffix} {snap["sum"]}')
+        lines.append(f"{self.name}_count{suffix} {snap['count']}")
+        lines.append(f"{self.name}_sum{suffix} {snap['sum']}")
         return "\n".join(lines) + "\n"
 
 
@@ -101,7 +103,7 @@ class _Counter:
         return (
             f"# HELP {self.name} {self.description}\n"
             f"# TYPE {self.name} counter\n"
-            f'{self.name}_total{suffix} {snap["count"]}\n'
+            f"{self.name}_total{suffix} {snap['count']}\n"
         )
 
 
@@ -221,8 +223,9 @@ class MetricsCollector:
             parts.append(counter.prometheus(labels=f',tool="{name}"'))
         return "".join(parts)
 
-    def time_provider(self, provider: str, *, status: str = "ok"):
-        """Context manager / decorator helper for provider calls."""
+    @contextmanager
+    def time_provider(self, provider: str, *, status: str = "ok") -> Iterator[None]:
+        """Context manager that records one provider timing on exit."""
         start = time.perf_counter()
         try:
             yield

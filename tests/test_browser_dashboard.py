@@ -210,27 +210,21 @@ def test_observe_valid(client, runtime: FakeRuntime) -> None:
 
 def test_observe_missing_csrf(client) -> None:
     headers = {"X-API-Key": KEY, "Host": "localhost", "Origin": "http://localhost"}
-    response = client.post(
-        "/browser/api/observe", json={"session_id": "sess1", "lease": "lease1"}, headers=headers
-    )
+    response = client.post("/browser/api/observe", json={"session_id": "sess1", "lease": "lease1"}, headers=headers)
     assert response.status_code == 403
     assert "CSRF" in response.json()["detail"]
 
 
 def test_observe_invalid_host(client) -> None:
     headers = {"X-API-Key": KEY, "X-WebLens-CSRF": "1", "Host": "evil.com", "Origin": "http://localhost"}
-    response = client.post(
-        "/browser/api/observe", json={"session_id": "sess1", "lease": "lease1"}, headers=headers
-    )
+    response = client.post("/browser/api/observe", json={"session_id": "sess1", "lease": "lease1"}, headers=headers)
     assert response.status_code == 403
     assert "Host not allowed" in response.json()["detail"]
 
 
 def test_observe_invalid_origin(client) -> None:
     headers = {"X-API-Key": KEY, "X-WebLens-CSRF": "1", "Host": "localhost", "Origin": "http://evil.com"}
-    response = client.post(
-        "/browser/api/observe", json={"session_id": "sess1", "lease": "lease1"}, headers=headers
-    )
+    response = client.post("/browser/api/observe", json={"session_id": "sess1", "lease": "lease1"}, headers=headers)
     assert response.status_code == 403
     assert "Origin not allowed" in response.json()["detail"]
 
@@ -355,9 +349,7 @@ def test_screenshot_returns_png(client) -> None:
 
 def test_screenshot_never_accepts_a_query_token(client, runtime: FakeRuntime) -> None:
     """A lease in the URL lands in logs and history; the old GET route is gone."""
-    response = client.get(
-        "/browser/api/screenshot/sess1", params={"lease": "lease1"}, headers=HEADERS
-    )
+    response = client.get("/browser/api/screenshot/sess1", params={"lease": "lease1"}, headers=HEADERS)
     assert response.status_code in {404, 405}
     assert runtime.calls == []
 

@@ -46,7 +46,7 @@ _DEFINITION_WORDS = frozenset(
         "grammar",
     }
 )
-_AUTHORITY_SUFFIXES = (".gov", ".edu", ".mil")
+_AUTHORITY_SUFFIX = re.compile(r"(?:^|\.)(?:gov|edu|mil|int)(?:\.[a-z]{2})?$")
 _HOST_PART = re.compile(r"[a-z0-9]+")
 _PROPER = re.compile(r"\b[A-Z][A-Za-z0-9]*\b")
 
@@ -71,22 +71,51 @@ def _host_stems(host: str) -> set[str]:
     return out
 
 
-def _entity_stems(query: str) -> set[str]:
-    """Capitalized entity/identifier stems from the query (Apple, NVIDIA, SEC)."""
+def query_entity_stems(query: str) -> set[str]:
+    """Capitalized entity/identifier stems from the query (Apple, NVIDIA, SEC).
+
+    Two-letter tokens are kept only when they are written as an acronym
+    (``AI``, ``EU``, ``US``); ordinary capitalized words are at least three
+    characters. This keeps host matching precise without losing named entities.
+    """
     entities: set[str] = set()
     for raw in _PROPER.findall(query):
         token = normalize_token(raw)
-        if token and token not in STOPWORDS and len(token) >= 2:
-            entities |= _stems(token)
+        if not token or token in STOPWORDS:
+            continue
+        if len(token) < 3 and not raw.isupper():
+            continue
+        entities |= _stems(token)
     return entities
+
+
+def host_matches_entities(host: str, entities: set[str]) -> bool:
+    """True when a host label carries one of the query's entity stems."""
+    if not host or not entities:
+        return False
+    return bool(_host_stems(host.lower()) & entities)
+
+
+def _entity_stems(query: str) -> set[str]:
+    return query_entity_stems(query)
+
+
+def is_official_host(host: str) -> bool:
+    """True for .gov/.edu/.mil/.int (optionally with a two-letter ccTLD) hosts.
+
+    Suffix matching avoids treating lookalikes such as ``foo.gov.example.com``
+    as authoritative.
+    """
+    host = (host or "").lower().strip(".")
+    return bool(host) and bool(_AUTHORITY_SUFFIX.search(host))
 
 
 def _is_authority(host: str, entities: set[str]) -> bool:
     if not host:
         return False
-    if host.endswith(_AUTHORITY_SUFFIXES):
+    if is_official_host(host):
         return True
-    return bool(_host_stems(host) & entities)
+    return host_matches_entities(host, entities)
 
 
 def _is_reference_site(host: str) -> bool:

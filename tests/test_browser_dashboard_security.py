@@ -161,9 +161,7 @@ def test_allowed_hosts_still_work(client) -> None:
 
 def test_post_without_csrf_header_is_rejected(client) -> None:
     body = {"session_id": "s", "lease": "l", "action_hash": "h"}
-    response = client.post(
-        "/browser/api/execute", json=body, headers={"X-API-Key": KEY, "Host": "localhost"}
-    )
+    response = client.post("/browser/api/execute", json=body, headers={"X-API-Key": KEY, "Host": "localhost"})
     assert response.status_code == 403
     assert response.json()["detail"] == "missing CSRF header"
 
@@ -325,9 +323,7 @@ async def test_adapter_that_lands_off_allowlist_is_caught() -> None:
 async def test_adapter_that_lands_on_an_allowed_host_is_fine() -> None:
     runtime = _runtime(_RedirectingAdapter())
     created = await runtime.create_session(MINE, allowed_domains=["example.com"])
-    observed = await runtime.navigate(
-        MINE, created["session_id"], created["lease"], "https://example.com/x"
-    )
+    observed = await runtime.navigate(MINE, created["session_id"], created["lease"], "https://example.com/x")
     assert observed.url.startswith("https://docs.example.com/")
 
 
@@ -386,9 +382,7 @@ async def test_homograph_navigation_is_blocked() -> None:
     runtime = _runtime(FakeBrowserEngine())
     created = await runtime.create_session(MINE, allowed_domains=["example.com"])
     with pytest.raises(BrowserDomainBlocked):
-        await runtime.navigate(
-            MINE, created["session_id"], created["lease"], "https://ex\u0430mple.com/x"
-        )
+        await runtime.navigate(MINE, created["session_id"], created["lease"], "https://ex\u0430mple.com/x")
 
 
 # ============================ error contract ==================================

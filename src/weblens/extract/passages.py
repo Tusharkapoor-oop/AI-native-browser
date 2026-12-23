@@ -237,7 +237,7 @@ def _sentence_dedupe(text: str, *, threshold: float = 0.85) -> str:
     raw_sentences: list[str] = []
     pos = 0
     for m in pattern.finditer(text):
-        raw_sentences.append(text[pos:m.start()])
+        raw_sentences.append(text[pos : m.start()])
         pos = m.end()
     if pos < len(text):
         raw_sentences.append(text[pos:])

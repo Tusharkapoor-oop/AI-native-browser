@@ -298,6 +298,9 @@ See [.env.example](.env.example).
 # offline suite (fake engine, adversarial contracts, fuzz, injection, recovery, decision loop)
 pytest tests
 
+# coverage gate used by CI/local validation
+pytest tests --cov=weblens --cov-report=term-missing --cov-fail-under=90
+
 # real headless Chromium (needs `playwright install chromium`)
 WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
     tests/test_browser_live_security.py tests/test_browser_hostile_live.py
@@ -307,7 +310,9 @@ The suite covers the real engine against a stub Playwright (proxy wiring, contex
 hardening, route handler, action dispatch), contract tests for approvals,
 replay/rebinding/expiry, DOM drift, lease fencing, tenant isolation, redaction,
 injection boundaries, handoff, crash/restart recovery, the provider-neutral
-decision loop, the MCP surface, dashboard auth, and hypothesis fuzzing.
+decision loop, the OpenAI-compatible provider adapter (malformed output, strict
+field types, credential isolation, bounded retries against a mock transport),
+readiness diagnostics, the MCP surface, dashboard auth, and hypothesis fuzzing.
 `test_browser_hostile_live.py` runs a local fixture server in real Chromium and
 covers delayed verification, navigation invalidation, DOM drift, challenge
 `blocked`, injection labelling, secret-field redaction with screenshot refusal,
@@ -361,6 +366,8 @@ without replaying it. No comparative leadership claim is made.
 | `src/weblens/browser/jobs.py` | Background goal runner; stops on `awaiting_approval`/blocked/unverified. |
 | `src/weblens/browser/journal.py` | Secret-free JSONL task journal and uncertain-effect recovery report. |
 | `src/weblens/browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
+| `src/weblens/browser/providers.py` | OpenAI-compatible decision provider adapter (strict JSON, bounded retries, credential isolation). |
+| `src/weblens/browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `weblens doctor`. |
 | `src/weblens/browser/dashboard.py` | Authenticated Starlette watch/approve/handoff surface. |
 | `src/weblens/browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `src/weblens/mcp_server.py` | `_install_browser_tools` — opt-in MCP registration. |
@@ -378,23 +385,35 @@ out of scope for this package.
 
 ## Status and known limits
 
-This is a working v0.1 implementation, not a claim of comparative leadership.
+This is a working v0.2 implementation, not a claim of comparative leadership.
 
 - Core runtime, egress hardening, approval binding, goal runner, handoff,
   dashboard, redaction, MCP surface, secret-free crash recovery journal,
-  provider-neutral bounded decision loop, and the offline + live Chromium
-  suites (including the hostile-fixture suite) are implemented.
+  provider-neutral bounded decision loop, OpenAI-compatible decision provider
+  (`weblens.browser.providers`), readiness diagnostics
+  (`weblens.browser.readiness`, surfaced by `weblens doctor`), and the offline
+  + live Chromium suites (including independent adversarial and hostile-fixture
+  suites) are implemented.
+- `weblens doctor` reports a `browser_readiness` block (status, missing
+  dependencies with install hints, journal/temp-dir writability, dashboard
+  mountability) without launching a browser or creating directories.
 - The decision loop is a Python API; background goals still take an explicit
-  ordered step plan. Local-model adapters implement the same `DecisionProvider`
-  protocol.
+  ordered step plan. Any OpenAI-compatible endpoint (hosted or local: Ollama,
+  vLLM, LM Studio, llama.cpp) can drive it via `OpenAICompatibleProvider`; no
+  specific model is bundled or required. `examples/provider_openai.py` is a
+  runnable script.
 - A seeded deterministic local benchmark (`benchmarks/browser_benchmark.py`,
   30 runs per scenario per arm) is published in `benchmarks/results/` and
   compared against a direct Playwright script whose drift and recovery arms are
   designed mechanism checks (no drift check, no journal, scripted rerun), so
   those rows are not a general capability comparison. External evaluations
-  (BrowserGym/WebArena-style) have not been run, so treat cross-system speed or
-  success-rate comparisons as unmeasured. `benchmarks/browser_smoke.py` is a
-  smoke harness, not a comparative benchmark.
+  (BrowserGym/WebArena-style, real hosted/local LLM end-to-end, OSWorld) have
+  not been run, so treat cross-system speed or success-rate comparisons as
+  unmeasured. `benchmarks/browser_smoke.py` is a smoke harness, not a
+  comparative benchmark.
+- Production validation evidence (lint, types, static security analysis,
+  coverage gate, offline + live suites, wheel build and fresh-venv install) is
+  recorded in `docs/PRODUCTION.md`. Limits that remain open are listed there.
 
 ## License
 

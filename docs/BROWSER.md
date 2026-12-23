@@ -37,52 +37,85 @@ weblens serve --http --profile full
 Playwright is an optional extra:
 
 ```bash
-pip install 'weblens[browser]'
+pip install 'ai-native-browser[browser]'    # or `pip install -e ".[dev,browser]"` from this repo
 playwright install chromium
 ```
 
-Without it, the browser tools still register and the `FakeBrowserEngine` path is
-used — useful for wiring and for CI, never for real work.
+Without a usable Playwright Chromium build, the browser tools still register
+(the tool surface does not change at runtime), but opening a page fails with
+the Playwright import/launch error rather than silently falling back to a
+non-JavaScript fetcher. `weblens doctor` reports
+`browser_agent.playwright_installed`, `browser_agent.chromium_available` and a
+`browser_readiness` block with the install hints. The deterministic
+`FakeBrowserEngine` is a test seam only and is never selected for real
+sessions.
 
 ## Safety model
 
-Six boundaries, all enforced inside `BrowserRuntime`. A caller cannot disable
-any of them from a tool argument.
+Twelve boundaries, all enforced inside `BrowserRuntime` (or the engine/proxy
+where noted). A caller cannot disable any of them from a tool argument.
 
 1. **Tenant** — a session belongs to the authenticated tenant. The tenant is
-   read from the API key, never from the request body.
+   read from the API key / MCP auth context, never from the request body.
 2. **Lease** — every session hands out a 256-bit lease. Every call must present
-   it. A leaked `session_id` alone is useless.
+   it. A leaked `session_id` alone is useless; `browser_session_list` never
+   returns leases.
 3. **Domain allowlist** — a session is pinned to the domains it was created
    with. `docs.example.com` matches `example.com`; `notexample.com` does not.
    An empty allowlist means *any public host*, never any host: the egress policy
    below still applies.
-4. **Budgets** — navigations, actions, typed bytes and page text are each
+4. **Egress** — Chromium is pointed at the in-process `BrowserEgressProxy`, so
+   every hostname is resolved and validated once by `DestinationPolicy` before a
+   socket opens. Chromium never resolves a destination itself, which closes the
+   DNS-rebinding gap. Alternative IPv4 spellings that the WHATWG parser accepts
+   (`2130706433`, `0x7f000001`, `017700000001`, `127.1`) are normalised to
+   dotted-quad before the IP rules run. `localhost.`, credentials in the URL and
+   backslashes in the authority are refused. A navigation that *lands* on a host
+   the caller never named — a redirect, or an adapter that reports a different
+   document — is re-checked in the runtime and fails as `browser_domain_blocked`
+   without consuming the step budget. Images, media, fonts and stylesheets are
+   aborted; service workers and downloads are disabled; `ignore_https_errors`
+   stays `false`; TLS is never intercepted.
+5. **Budgets** — navigations, actions, typed bytes and page text are each
    capped. Typed bytes are measured in UTF-8 bytes, not characters, so multi-byte
    text cannot overflow a 4-byte-per-character budget. Exhaustion is a hard
    error, never a silent truncation.
-5. **Approval** — a sensitive or consequential action is *prepared*, hashed and
-   held. It only runs when the exact `approval_id` is presented, and that
-   approval expires (`WEBLENS_BROWSER_ACTION_TTL_S`, default 60s). A snapshot ref
-   such as `e3` is resolved against the live document before classification, so
-   a ref cannot smuggle a "Buy now" click past the mutation gate.
-6. **Freshness** — a prepared action is bound to the document generation it was
-   prepared against. Navigating away turns it into a `browser_stale_element`
-   error rather than a click on the wrong page.
-
-Egress is the same boundary the rest of the engine uses: Chromium is pointed at
-the in-process `BrowserEgressProxy`, so every hostname is resolved and validated
-once by `DestinationPolicy` before a socket opens. Chromium never resolves a
-destination itself, which closes the DNS-rebinding gap. Alternative IPv4
-spellings that the WHATWG parser accepts (`2130706433`, `0x7f000001`,
-`017700000001`, `127.1`) are normalised to dotted-quad before the IP rules run,
-so a browser-accepted form cannot slip past a Python-only check. `localhost.`,
-credentials in the URL, and backslashes in the authority are refused. A
-navigation that *lands* on a host the caller never named — a redirect, or an
-adapter that reports a different document — is re-checked in the runtime and
-fails as `browser_domain_blocked` without consuming the step budget. Images,
-media, fonts and stylesheets are aborted; downloads are disabled;
-`ignore_https_errors` stays `false`.
+6. **Approval** — every click, submit, and sensitive typing operation requires a
+   one-use, expiring approval, whatever its label says. A field detected as
+   secret (password, one-time code, token input, etc.) is automatically marked
+   sensitive, gated and redacted even when the caller did not set
+   `"sensitive": true`. A snapshot ref such as `e3` is resolved against the live
+   document before classification, so a ref cannot smuggle a "Buy now" click
+   past the mutation gate.
+7. **Binding** — an approval binds tenant, session, lease, lease epoch, action
+   hash, document/frame/node identity, origin, payload and verification hashes,
+   and expiry. It is consumed atomically *before* dispatch, compared in constant
+   time, and rejected after replay, rebinding, expiry, navigation, DOM drift,
+   epoch change, recovery or close.
+8. **Freshness** — a prepared action is bound to the document generation it was
+   prepared against. Navigating away or replacing the element turns it into a
+   `browser_stale_element` error rather than a click on the wrong page.
+9. **Verification** — transport dispatch is never semantic success. A
+   consequential action needs a deterministic URL/text/selector post-condition;
+   an unobserved outcome is `unverified`. A challenge page is `blocked` and is
+   not worked around.
+10. **Redaction** — secret field values, cookies, local storage, response bodies
+    and screenshots of sensitive pages are not exposed. URL query/fragment
+    secrets are redacted at the observation, snapshot and journal-error
+    boundaries; sensitive typing returns only `value_length`. Provider
+    credentials never enter browser environments, observations, evidence, logs
+    or generated HTML.
+11. **Injection boundary** — page text and model output are data, never
+    authority. Injection findings are advisory warnings and cannot grant
+    approval or invoke tools.
+12. **Dashboard and recovery** — the dashboard is loopback-oriented, separately
+    enabled, mounted only when the agent flag, dashboard flag and an API-key
+    registry all exist, and requires bearer/`X-API-Key` auth plus Host, Origin,
+    `X-WebLens-CSRF` and JSON content-type gates on mutations. The optional task
+    journal stores only secret-free metadata; a restart fences prior leases and
+    approvals and marks unfinished effects/jobs `uncertain`, never replaying
+    them. If the journal is enabled but unwritable, dispatch is refused rather
+    than run untracked.
 
 The full adversarial suite and its findings are in
 [BROWSER_SECURITY_AUDIT.md](BROWSER_SECURITY_AUDIT.md).
@@ -221,9 +254,18 @@ page text, and URLs are redacted before they are written. A sensitive action's
 hash is omitted because it is derived from the secret value.
 
 - An effect is journaled as `intent` before dispatch, then `dispatched` and a
-  terminal outcome (`ok`, `unverified`, `blocked`, `failed`, `uncertain`).
+  terminal outcome (`ok`, `unverified`, `blocked`, `failed`). `uncertain` is
+  deliberately **not** terminal: it marks an ambiguous mid/post-dispatch failure
+  or cancellation and stays open for recovery.
+- Local pre-dispatch validation errors (`BrowserStaleElement`,
+  `BrowserActionRejected`, `ValueError`, `TypeError`, …) are journaled as
+  `failed, dispatched=false` and do not count as uncertain effects. Only
+  ambiguous mid/post-dispatch failures or cancellation become
+  `uncertain, dispatched=true`.
 - If the journal is enabled but cannot be written before dispatch, the action is
-  refused rather than executed untracked.
+  refused rather than executed untracked. An unreadable journal path fails at
+  runtime construction; `recovery_report` then exposes `journal_enabled: true`
+  and a non-empty `journal_error` instead of silently disabling recovery.
 - On the next start, any effect or job left in flight is marked `uncertain` and
   reported by `BrowserRuntime.recovery_report(tenant)`. There is **no automatic
   replay**: a new semantic decision is required.
@@ -261,7 +303,56 @@ observations, evidence or logs. The loop:
   uncertain effect or interrupted job for the tenant, until the caller reviews
   it and passes `review_acknowledged=True`;
 - is capped by `max_decisions` (`budget_exhausted`) and respects
-  `browser_max_steps`.
+  `browser_max_steps`;
+- closes the session on normal completion only when `close_on_finish=True`;
+  paused, human-held, uncertain or handoff sessions stay open.
+
+### Built-in OpenAI-compatible provider
+
+`weblens.browser.providers.OpenAICompatibleProvider` adapts any
+`/chat/completions`-shaped endpoint (OpenAI-compatible hosted APIs, vLLM, LM
+Studio, llama.cpp server, Ollama's OpenAI compatibility layer):
+
+```python
+from weblens.browser.providers import OpenAICompatibleProvider
+
+provider = OpenAICompatibleProvider(
+    base_url="http://127.0.0.1:11434/v1",  # local Ollama: no key needed
+    model="qwen2.5:7b",
+    max_retries=2,
+)
+result = await run_decision_loop(runtime, tenant, sid, lease, "find the price", provider)
+await provider.aclose()
+
+# or configure from the environment:
+provider = OpenAICompatibleProvider.from_env("WEBLENS_LLM_")
+# WEBLENS_LLM_BASE_URL, WEBLENS_LLM_MODEL, WEBLENS_LLM_API_KEY, WEBLENS_LLM_TIMEOUT_S
+```
+
+Contract details:
+
+- Model output must be one JSON object (a single ```json fence is accepted);
+  malformed output raises `ProviderError` and is never retried, so a parse
+  failure cannot become a duplicated browser effect.
+- Only known decision fields are copied out; extra keys such as `"approved":
+  true` or `"lease"` are ignored, and known fields are strictly type-checked
+  (`"allow_mutation": "false"` is rejected rather than treated as truthy).
+- Only transport failures, timeouts, 408/409/425/429 and 5xx are retried, with
+  bounded exponential backoff (`max_retries`, default 2). 4xx authorization
+  errors fail immediately.
+- The prompt contains only the goal, step number, runtime-redacted observation
+  (bounded text/elements), trimmed step history and last result — never leases,
+  session ids, typed secrets or the API key.
+- The API key is sent only in the `Authorization` header (or taken from custom
+  headers), is hidden from `repr`, excluded from every error message, and is
+  never placed in the browser environment. `base_url` with embedded credentials
+  is rejected.
+- The adapter owns its `httpx.AsyncClient` unless one is injected; call
+  `aclose()` (or use `async with`). An injectable `httpx` transport makes it
+  testable without a network.
+
+See `examples/provider_openai.py` for a runnable end-to-end script; local-model
+support requires only an OpenAI-compatible endpoint (no model-specific code).
 
 ## Configuration
 
@@ -284,6 +375,23 @@ observations, evidence or logs. The loop:
 | `WEBLENS_BROWSER_JOURNAL_ENABLED` | `false` | Write secret-free crash/restart recovery metadata. |
 | `WEBLENS_BROWSER_JOURNAL_PATH` | `<cache_dir>/browser_journal.jsonl` | Journal location when enabled. |
 | `WEBLENS_BROWSER_JOURNAL_MAX_ENTRIES` | `500` | Retention cap for resolved entries. |
+| `WEBLENS_BROWSER_TEMP_DIR` | empty (system temp) | Writable directory for throwaway Chromium profiles; set when a sandbox denies `mkdtemp`. |
+
+## Operator checks
+
+- `weblens doctor` prints a `browser_agent` block (`enabled`, `dashboard_enabled`,
+  `playwright_installed`, `chromium_available`, `handoff_enabled`) plus
+  `browser_readiness`: status (`disabled` / `ready` / `degraded`), issues and
+  hints, Playwright version, Chromium search roots/`PLAYWRIGHT_BROWSERS_PATH`,
+  journal path writability, temp dir writability, dashboard mountability (agent
+  flag + dashboard flag + API key registry) and handoff/visible/background-job
+  flags. The readiness probe creates no directories and launches no browser; it
+  only writes and removes a zero-byte probe file in configured directories when
+  the browser is enabled. It never touches the network without `--live`.
+- `weblens doctor` also prints the router's provider-cooldown snapshot and the
+  HTTP auth/rate-limit summary.
+- `GET /healthz` answers liveness; `GET /readyz` returns 503 when the cache
+  backend cannot be read or no provider is composed.
 
 ## What it will not do
 
@@ -338,8 +446,11 @@ without replaying it. No comparative leadership claim is made.
 | `browser/jobs.py` | Background goal runner; stops on `awaiting_approval`/blocked/unverified. |
 | `browser/journal.py` | Secret-free JSONL task journal and uncertain-effect recovery report. |
 | `browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
+| `browser/providers.py` | OpenAI-compatible decision provider adapter (strict JSON, bounded retries, credential isolation). |
+| `browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `doctor`. |
 | `browser/dashboard.py` | Authenticated Starlette watch/approve surface. |
 | `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
+| `net/browser_proxy.py` | Loopback egress proxy used by Chromium (pinned DNS/SSRF validation). |
 | `mcp_server.py` | `_install_browser_tools` — opt-in registration. |
 | `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
 
@@ -372,5 +483,7 @@ refusal, download rejection, blocked subresources and expired approvals.
 
 The Logfare adversarial suite is in `tests/test_browser_logfare.py`; crash and
 restart tests are in `tests/test_browser_recovery.py`; the independent Stage-5
-adversarial suite is in `tests/test_browser_adversarial_s5.py`; provider-loop contracts
-are in `tests/test_browser_decision.py`.
+adversarial suite is in `tests/test_browser_adversarial_s5.py`; provider-loop
+contracts are in `tests/test_browser_decision.py`; the OpenAI-compatible
+provider adapter tests are in `tests/test_browser_providers.py`; readiness
+diagnostics tests are in `tests/test_browser_readiness.py`.

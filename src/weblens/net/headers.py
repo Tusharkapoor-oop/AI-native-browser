@@ -7,10 +7,27 @@ requests do not look like a naive bot mixing headers from different browsers.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 from dataclasses import dataclass
 from typing import Literal
 
 BrowserFamily = Literal["chrome", "firefox", "safari"]
+
+
+def _brotli_available() -> bool:
+    """Whether the installed HTTP stack can decode Brotli bodies.
+
+    httpx only registers a Brotli decoder when ``brotli`` or ``brotlicffi`` is
+    importable. Advertising ``br`` without one makes servers send compressed
+    bytes that the transport cannot decode, so every parser sees binary garbage
+    and silently returns zero results (Bing, Yahoo and DDG Lite all do this).
+    """
+    return importlib.util.find_spec("brotli") is not None or importlib.util.find_spec("brotlicffi") is not None
+
+
+def accept_encoding() -> str:
+    """Content encodings this client can actually decode, most preferred first."""
+    return "gzip, deflate, br" if _brotli_available() else "gzip, deflate"
 
 
 @dataclass(frozen=True)
@@ -134,7 +151,7 @@ class HeaderRotator:
             "User-Agent": prof.user_agent,
             "Accept-Language": self.accept_language,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-            "Accept-Encoding": "gzip, deflate, br",
+            "Accept-Encoding": accept_encoding(),
             "DNT": "1",
             "Sec-Fetch-Dest": "document",
             "Sec-Fetch-Mode": "navigate",

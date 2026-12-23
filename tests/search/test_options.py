@@ -89,11 +89,10 @@ def test_today_is_allowed_as_end_date():
 
 
 def test_explicit_dates_win_over_time_range_with_a_warning():
-    o = SearchOptions.build(
-        time_range="week", start_date="2026-01-01", end_date="2026-01-31", today=TODAY
-    )
+    o = SearchOptions.build(time_range="week", start_date="2026-01-01", end_date="2026-01-31", today=TODAY)
     assert o.start == date(2026, 1, 1)
     assert o.end == date(2026, 1, 31)
+    assert o.bucket is None and o.freshness is None
     assert "time_range_ignored_in_favour_of_explicit_dates" in o.warnings
 
 

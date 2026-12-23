@@ -715,10 +715,7 @@ def is_mutating(
     if elements and re.fullmatch(r"e\d+", ref):
         for item in elements:
             if item.get("ref") == ref:
-                probes.extend(
-                    str(item.get(key) or "")
-                    for key in ("name", "href", "placeholder", "input_type", "role")
-                )
+                probes.extend(str(item.get(key) or "") for key in ("name", "href", "placeholder", "input_type", "role"))
                 # An element that is itself a submit control is consequential
                 # regardless of what it is called.
                 if str(item.get("input_type") or "").lower() in {"submit", "image"}:

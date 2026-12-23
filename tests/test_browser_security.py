@@ -463,23 +463,17 @@ async def test_private_network_opt_in_still_blocks_metadata() -> None:
 
 async def test_execute_without_approval_is_rejected(runtime: BrowserRuntime) -> None:
     created = await _session(runtime)
-    prepared = await runtime.prepare_action(
-        TENANT, created["session_id"], created["lease"], "click", node="Buy now"
-    )
+    prepared = await runtime.prepare_action(TENANT, created["session_id"], created["lease"], "click", node="Buy now")
     with pytest.raises(BrowserActionRejected):
         await runtime.execute_action(TENANT, created["session_id"], created["lease"], None, prepared.action_hash)
 
 
 async def test_forged_approval_id_is_rejected(runtime: BrowserRuntime) -> None:
     created = await _session(runtime)
-    prepared = await runtime.prepare_action(
-        TENANT, created["session_id"], created["lease"], "click", node="Buy now"
-    )
+    prepared = await runtime.prepare_action(TENANT, created["session_id"], created["lease"], "click", node="Buy now")
     for forged in ("", "ap_" + "0" * 24, prepared.approval_id + "x", prepared.approval_id.upper()):
         with pytest.raises(BrowserActionRejected):
-            await runtime.execute_action(
-                TENANT, created["session_id"], created["lease"], forged, prepared.action_hash
-            )
+            await runtime.execute_action(TENANT, created["session_id"], created["lease"], forged, prepared.action_hash)
 
 
 async def test_approval_from_other_action_is_rejected(runtime: BrowserRuntime) -> None:
@@ -613,9 +607,7 @@ async def test_ref_bypass_is_closed(runtime: BrowserRuntime) -> None:
     """The hole: passing ``e3`` instead of the label skipped mutation detection."""
     created = await _session(runtime)
     session = runtime._sessions[(TENANT, created["session_id"])]
-    session.page.elements = [
-        {"ref": "e3", "selector": "#buy", "name": "Buy now", "role": "button", "input_type": None}
-    ]
+    session.page.elements = [{"ref": "e3", "selector": "#buy", "name": "Buy now", "role": "button", "input_type": None}]
     prepared = await runtime.prepare_action(TENANT, created["session_id"], created["lease"], "click", node="e3")
     assert prepared.requires_approval is True
     assert prepared.preview["mutating"] is True
@@ -753,6 +745,8 @@ async def test_node_string_is_data_not_a_command(runtime: BrowserRuntime, node: 
     assert prepared.status in {"prepared", "waiting_approval"}
     # The string round-trips unchanged and is never interpreted.
     assert prepared.node == node
+
+
 async def test_job_step_kind_cannot_smuggle_an_action() -> None:
     spec = StepSpec.from_dict({"kind": "navigate", "url": "https://example.com"})
     assert spec.kind == "navigate"
@@ -908,11 +902,7 @@ def test_snapshot_builder_redacts_a_named_secret_field() -> None:
     """A secret field is recognised by its name even when the type says text."""
     from weblens.agent_browser.snapshot import build_snapshot
 
-    html = (
-        "<html><body><form>"
-        '<input type="text" name="api_key" value="sk-live-abc123">'
-        "</form></body></html>"
-    )
+    html = '<html><body><form><input type="text" name="api_key" value="sk-live-abc123"></form></body></html>'
     snap = build_snapshot(html, "https://example.com/settings")
     assert "sk-live-abc123" not in json.dumps([e.model_dump() for e in snap.elements])
 
@@ -927,9 +917,7 @@ def test_snapshot_builder_redacts_a_named_secret_field() -> None:
         ("bad_domain", "browser_domain_blocked"),
     ],
 )
-async def test_errors_carry_stable_machine_codes(
-    runtime: BrowserRuntime, trigger: str, expected: str
-) -> None:
+async def test_errors_carry_stable_machine_codes(runtime: BrowserRuntime, trigger: str, expected: str) -> None:
     created = await _session(runtime, allowed_domains=["example.com"])
     with pytest.raises(Exception) as excinfo:
         if trigger == "bad_lease":
@@ -947,24 +935,21 @@ async def test_error_payload_never_echoes_the_lease(runtime: BrowserRuntime) -> 
         await runtime.observe(TENANT, created["session_id"], "guess-guess-guess")
     assert "guess-guess-guess" not in json.dumps(excinfo.value.as_dict())
 
+
 # ============================ lifecycle races =================================
 
 
 async def test_concurrent_observe_on_one_session_is_serialised(runtime: BrowserRuntime) -> None:
     created = await _session(runtime)
     sid, lease = created["session_id"], created["lease"]
-    results = await asyncio.gather(
-        *(runtime.observe(TENANT, sid, lease) for _ in range(20)), return_exceptions=True
-    )
+    results = await asyncio.gather(*(runtime.observe(TENANT, sid, lease) for _ in range(20)), return_exceptions=True)
     assert all(not isinstance(r, Exception) for r in results)
 
 
 async def test_concurrent_close_is_idempotent(runtime: BrowserRuntime) -> None:
     created = await _session(runtime)
     sid, lease = created["session_id"], created["lease"]
-    results = await asyncio.gather(
-        *(runtime.close(TENANT, sid, lease) for _ in range(5)), return_exceptions=True
-    )
+    results = await asyncio.gather(*(runtime.close(TENANT, sid, lease) for _ in range(5)), return_exceptions=True)
     ok = [r for r in results if not isinstance(r, Exception)]
     assert len(ok) >= 1
 
@@ -987,9 +972,7 @@ async def test_idle_session_is_reclaimed(settings: Settings, clock: Clock, runti
 async def test_disabled_runtime_refuses_everything(clock: Clock) -> None:
     from weblens.errors import BrowserDisabled
 
-    runtime = BrowserRuntime(
-        Settings(browser_agent_enabled=False), adapter=FakeBrowserEngine(), clock=clock
-    )
+    runtime = BrowserRuntime(Settings(browser_agent_enabled=False), adapter=FakeBrowserEngine(), clock=clock)
     with pytest.raises(BrowserDisabled):
         await runtime.create_session(TENANT)
     with pytest.raises(BrowserDisabled):

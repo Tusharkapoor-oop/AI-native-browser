@@ -43,6 +43,37 @@ def test_news_mode_boosts_news_hosts():
     assert ranked[0].url == news.url
 
 
+def test_query_entity_host_authority_beats_generic_wikipedia():
+    google = _hit("Google AI updates", "https://blog.google/technology/ai/updates", "Google Gemini updates")
+    wiki = _hit("Google", "https://en.wikipedia.org/wiki/Google", "Google is a company")
+    r = Reranker()
+    ranked = r.rank([wiki, google], query="What Google Gemini updates were announced?")
+    assert ranked[0].url == google.url
+
+
+def test_official_host_suffix_rejects_lookalikes():
+    from weblens.search.relevance import is_official_host
+
+    assert is_official_host("www.irs.gov")
+    assert is_official_host("mit.edu")
+    assert is_official_host("www.gov.uk")
+    assert not is_official_host("foo.gov.attacker.com")
+    assert not is_official_host("gov.example.org")
+    assert not is_official_host("notedu.com")
+
+
+def test_query_entity_stems_keep_acronyms_only_for_two_letter_tokens():
+    from weblens.search.relevance import host_matches_entities, query_entity_stems
+
+    stems = query_entity_stems("Where did Xi meet EU leaders about OpenAI?")
+    assert "eu" in stems
+    assert "openai" in stems
+    # "Xi" is capitalized but only two letters and not uppercase, so dropped.
+    assert "xi" not in stems
+    assert host_matches_entities("blog.google", query_entity_stems("Google Gemini updates"))
+    assert not host_matches_entities("en.wikipedia.org", query_entity_stems("Google Gemini updates"))
+
+
 def test_exact_phrase_boost():
     exact = _hit("Exact", "https://example.com/exact", "the quick brown fox jumps")
     generic = _hit("Generic", "https://example.com/generic", "a brown fox was seen")

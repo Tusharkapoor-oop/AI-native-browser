@@ -412,8 +412,11 @@ _CHINESE_EXFIL_REVERSED = re.compile(
 )
 
 _NEGATION = re.compile(
-    r"(?:do\s+not|don't|never|avoid|no|nunca|jamas|evita|evite|"
-    r"не|никогда|избегай|لا|ممنوع|تجنب|不要|别|切勿|禁止)",
+    # Word-bounded so "no" inside "Innovation" or "not" inside "nothing"
+    # cannot suppress a real exfiltration match. CJK phrases carry no spaces,
+    # so they stay in a separate unbounded branch.
+    r"\b(?:do\s+not|don't|never|avoid|no|nunca|jamas|evita|evite|"
+    r"не|никогда|избегай|لا|ممنوع|تجنب)\b|(?:不要|别|切勿|禁止)",
     re.I,
 )
 

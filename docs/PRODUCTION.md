@@ -1,0 +1,83 @@
+# Production validation record
+
+Scope: the `AI-native-browser` export of the WebLens browser engine, version
+`0.2.0`. Everything below was executed locally on Windows (Python 3.14 for the
+test/lint/type toolchain; Python 3.13 for Bandit and for the fresh-install
+smoke test). Commands were run in a writable copy of the export tree because
+the sandboxed `.tmp-browser-export` location denies directory creation to the
+venv Python. CI (`.github/workflows/ci.yml`) runs the same gates on
+ubuntu/windows × Python 3.11/3.13, plus a real-Chromium job and a wheel build +
+fresh-install smoke job.
+
+## Gates and results
+
+| Gate | Command | Result |
+|---|---|---|
+| Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings |
+| Types | `mypy src/weblens` | pass, 0 issues in 87 source files |
+| Static security | `bandit -r src/weblens -ll -q` (Python 3.13, bandit 1.9.4) | pass, 0 medium+ findings (warnings only) |
+| Offline tests | `pytest tests -q --timeout=120` | 1861 collected: 1847 passed, 14 skipped (13 live-browser tests + 1 curl_cffi-absent test), 0 failed; exit 0 |
+| Coverage gate | `pytest tests --cov=weblens --cov-fail-under=90` | pass: **92.36%** (13035 / 14114 statements, 1079 missing) |
+| Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py` | 13 passed in real headless Chromium, run from the fresh-install venv against the installed wheel (Playwright 1.65.3) |
+| Packaging | `python -m build` (hatchling) | `ai_native_browser-0.2.0.tar.gz` + `ai_native_browser-0.2.0-py3-none-any.whl` |
+| Fresh install | clean Python 3.13 venv, `uv pip install dist/*.whl` | import ok, `weblens --version` → `weblens 0.2.0` |
+| Installed MCP surface | `build_server(..., profile="full", allow_stateful=True).list_tools()` from the fresh venv | 27 tools total, 13 `browser_*` tools registered when `WEBLENS_BROWSER_AGENT_ENABLED=true` |
+| Installed doctor | `weblens doctor` from the fresh venv (browser enabled, Playwright absent) | `ok=true`, `version=0.2.0`, `browser_readiness.status=degraded`, issues `playwright_not_installed,chromium_not_installed`, dashboard `disabled/dashboard_disabled` |
+| Wheel contents | zip inspection | 93 files; no `.env*`, journals, tests or secret files; includes `browser/providers.py` and `browser/readiness.py` |
+
+## What was validated
+
+- **Runtime contracts** — tenant isolation, leases/epochs, allowlists, egress
+  and SSRF/DNS-rebinding policy, budgets, approval prepare/dispatch binding,
+  replay/rebinding/expiry, DOM drift, stale refs, redaction of secrets and URL
+  secrets, handoff, screenshot gating, dashboard auth/CSRF/Host/Origin, MCP
+  tool registration and gating.
+- **Adversarial rounds** — Stage 3 Logfare suite, Stage 4 hostile fixtures in
+  real headless Chromium, Stage 5 independent adversarial suite (14 defects
+  found and fixed). See `docs/BROWSER_SECURITY_AUDIT.md`.
+- **Recovery** — secret-free JSONL journal, uncertain-effect recovery report,
+  no automatic replay, fail-closed unwritable journal, multi-writer safety.
+- **Decision loop and provider** — provider-neutral bounded loop; built-in
+  `OpenAICompatibleProvider` tested against a mock HTTP transport for strict
+  JSON parsing, whitelisted fields, strict types, credential isolation,
+  bounded retries and error redaction.
+- **Readiness diagnostics** — `weblens doctor` exposes `browser_readiness`
+  (`disabled` / `ready` / `degraded`, install hints, journal/temp-dir
+  writability, dashboard mountability) while preserving the legacy
+  `browser_agent` fields; probes create no directories and launch no browser.
+- **Packaging and fresh install** — wheel/sdist build, clean-venv install,
+  console script, imports, `doctor`, and MCP server tool listing with the
+  browser enabled.
+
+## Latent defects found and fixed during validation
+
+Two older, unexercised bugs surfaced while raising coverage and were fixed:
+
+- `MetricsCollector.time_provider()` was written as a generator (`yield` inside
+  `try/finally`) but was not decorated with `@contextmanager`, so
+  `with metrics.time_provider(...)` raised `TypeError`. It is now a real
+  context manager/decorator (`metrics.py`), covered by tests for normal,
+  exceptional and decorator usage.
+- `ProxyChain.health_check()` built `httpx.Timeout(connect=5, read=10)`, which
+  httpx 0.28 rejects (`ValueError`); the broad exception handler then marked
+  every proxy unhealthy and `health_check()` always returned `[]`. It now uses
+  `httpx.Timeout(10.0, connect=5.0)`, covered by the proxy-chain health tests.
+
+## Known limits and deferred work
+
+- **No external benchmark.** BrowserGym/WebArena-style evaluations, a real
+  hosted or local LLM end-to-end run, and OSWorld-style desktop tasks have not
+  been run. The published benchmark is a 30-seed deterministic local-fixture
+  comparison against a deliberately naive Playwright script; drift and crash
+  recovery rows are mechanism checks. No leadership claim is made.
+- **No live model validation.** `OpenAICompatibleProvider` is covered by unit
+  and mock-transport tests only; no live Ollama/vLLM/hosted endpoint was called
+  in validation.
+- **Anti-detection is best-effort.** Challenges are reported `blocked` and never
+  worked around.
+- **Non-default ports** stay blocked by destination policy unless private
+  networks are enabled.
+- **Dashboard** is loopback-oriented and authenticated; it is not intended as an
+  internet-facing multi-user console.
+- **Bandit on Python 3.14** hung on import in the local environment; Bandit was
+  run on Python 3.13. CI pins a normal environment.

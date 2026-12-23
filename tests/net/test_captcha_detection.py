@@ -62,9 +62,7 @@ def test_cloudflare_detected_from_cf_ray_header():
 
 
 def test_cloudflare_detected_from_server_header():
-    blocked, kind = BotBlockDetector().detect(
-        response=_response(503, "<html>busy</html>", server="cloudflare")
-    )
+    blocked, kind = BotBlockDetector().detect(response=_response(503, "<html>busy</html>", server="cloudflare"))
     assert blocked is True
     assert kind == "cloudflare"
 

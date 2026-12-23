@@ -28,7 +28,7 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - name: Install package and test dependencies
-        run: python -m pip install -e ".[dev,browser]" mypy bandit
+        run: python -m pip install -e ".[dev,browser]"
 
       - name: Lint
         run: ruff check src tests benchmarks
@@ -39,8 +39,8 @@ jobs:
       - name: Static security analysis (fail on medium+)
         run: bandit -r src/weblens -ll -q
 
-      - name: Offline test suite
-        run: pytest tests -q --timeout=120
+      - name: Offline test suite (coverage gate 90%)
+        run: pytest tests -q --timeout=120 --cov=weblens --cov-report=term --cov-fail-under=90
 
   live-browser:
     name: Real Chromium (ubuntu)
@@ -61,3 +61,32 @@ jobs:
           pytest tests/test_browser_optional.py
           tests/test_browser_live_security.py
           tests/test_browser_hostile_live.py -q --timeout=180
+
+  package:
+    name: Build wheel, fresh install, smoke test (ubuntu / Python 3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install build
+          python -m build
+
+      - name: Install built wheel into a clean virtual environment
+        run: |
+          python -m venv smoke-venv
+          smoke-venv/bin/python -m pip install --upgrade pip
+          smoke-venv/bin/python -m pip install dist/*.whl
+
+      - name: Verify console script, imports and doctor
+        env:
+          WEBLENS_CACHE_ENABLED: "false"
+        run: |
+          smoke-venv/bin/weblens --version
+          smoke-venv/bin/python -c "import weblens, weblens.browser.providers, weblens.browser.readiness, weblens.browser.dashboard, weblens.mcp_server; print('import ok', weblens.__version__)"
+          smoke-venv/bin/weblens doctor
+          smoke-venv/bin/weblens --help > /dev/null

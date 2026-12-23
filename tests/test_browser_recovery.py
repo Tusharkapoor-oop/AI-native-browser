@@ -175,9 +175,7 @@ async def test_sensitive_dispatch_journal_contains_no_secret_or_approval(tmp_pat
         await runtime.navigate(TENANT, sid, lease, base)
         engine.pages[0].text = PAGE_MARKER
 
-        prepared = await runtime.prepare_action(
-            TENANT, sid, lease, "type", node="#pass", value=SECRET, sensitive=True
-        )
+        prepared = await runtime.prepare_action(TENANT, sid, lease, "type", node="#pass", value=SECRET, sensitive=True)
         assert prepared.requires_approval and prepared.approval_id
         result = await runtime.execute_action(
             TENANT,

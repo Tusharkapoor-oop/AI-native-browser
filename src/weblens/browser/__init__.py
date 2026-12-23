@@ -11,6 +11,8 @@ from .decision import (
 )
 from .engine import ActionKind, BrowserEngine, FakeBrowserEngine, VerificationPredicate
 from .journal import TaskJournal
+from .providers import OpenAICompatibleProvider, build_decision_messages, parse_decision_json
+from .readiness import collect_browser_readiness
 from .redaction import REDACTED, is_secret_element, redact_url
 from .runtime import ActionResult, BrowserRuntime, PreparedAction
 
@@ -25,14 +27,18 @@ __all__ = [
     "DecisionContext",
     "DecisionProvider",
     "FakeBrowserEngine",
+    "OpenAICompatibleProvider",
     "PreparedAction",
     "ScriptedProvider",
     "TaskJournal",
     "VerificationPredicate",
+    "build_decision_messages",
+    "collect_browser_readiness",
     "create_dashboard",
     "create_test_dashboard",
     "dashboard_routes",
     "is_secret_element",
+    "parse_decision_json",
     "redact_url",
     "run_decision_loop",
 ]

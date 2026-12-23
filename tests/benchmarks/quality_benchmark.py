@@ -145,7 +145,19 @@ def _host_of(url: str) -> str:
 def _contains_all(texts: list[str], expected: str) -> bool:
     expected_norm = _normalize(expected)
     etoks = set(expected_norm.split()) - {
-        "a", "an", "the", "to", "of", "is", "are", "does", "what", "how", "in", "for", "on"
+        "a",
+        "an",
+        "the",
+        "to",
+        "of",
+        "is",
+        "are",
+        "does",
+        "what",
+        "how",
+        "in",
+        "for",
+        "on",
     }
     if not etoks:
         return False
@@ -400,15 +412,11 @@ def _build_aggregate(results: list[BenchmarkResult]) -> dict[str, Any]:
     research = [r for r in results if r.category == "research"]
     agg: dict[str, Any] = {"total": len(results), "passed": sum(1 for r in results if r.passed)}
     if extraction:
-        agg["extraction_token_f1"] = (
-            sum(r.metrics.get("token_f1", 0.0) for r in extraction) / len(extraction)
-        )
+        agg["extraction_token_f1"] = sum(r.metrics.get("token_f1", 0.0) for r in extraction) / len(extraction)
     if search:
         agg["search_mrr"] = sum(r.metrics.get("mrr", 0.0) for r in search) / len(search)
     if research:
-        agg["research_status"] = sum(
-            r.metrics.get("status_accuracy", 0.0) for r in research
-        ) / len(research)
+        agg["research_status"] = sum(r.metrics.get("status_accuracy", 0.0) for r in research) / len(research)
     return agg
 
 

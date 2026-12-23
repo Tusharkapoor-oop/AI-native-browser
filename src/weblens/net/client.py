@@ -125,11 +125,7 @@ def _cacheable_response(headers: dict[str, str]) -> bool:
     # from the cache key. Accept-Encoding is normalized by the HTTP transport.
     unsupported_vary = any(item.strip().lower() not in {"", "accept-encoding"} for item in vary.split(","))
     has_cookies = any(key.lower() == "set-cookie" for key in headers)
-    return (
-        not directives.intersection({"private", "no-store", "no-cache"})
-        and not unsupported_vary
-        and not has_cookies
-    )
+    return not directives.intersection({"private", "no-store", "no-cache"}) and not unsupported_vary and not has_cookies
 
 
 # Header names that carry caller credentials and must never cross an origin
@@ -328,15 +324,19 @@ class SafeFetcher:
 
     def _new_client(self, settings: Settings, limits: httpx.Limits, *, http2: bool) -> httpx.AsyncClient:
         proxy = self._proxy()
-        transport = impersonate_transport(
-            proxy=proxy,
-            verify=True,
-            http2=http2,
-            impersonate=settings.tls_profile or "chrome131",
-        ) if settings.tls_impersonate else httpx.AsyncHTTPTransport(
-            proxy=proxy,
-            http2=http2,
-            retries=0,
+        transport = (
+            impersonate_transport(
+                proxy=proxy,
+                verify=True,
+                http2=http2,
+                impersonate=settings.tls_profile or "chrome131",
+            )
+            if settings.tls_impersonate
+            else httpx.AsyncHTTPTransport(
+                proxy=proxy,
+                http2=http2,
+                retries=0,
+            )
         )
         client = httpx.AsyncClient(
             follow_redirects=False,
@@ -359,7 +359,8 @@ class SafeFetcher:
 
     async def close(self) -> None:
         await asyncio.gather(
-            self._client.aclose(), self._client_h1.aclose(),
+            self._client.aclose(),
+            self._client_h1.aclose(),
             return_exceptions=True,
         )
 

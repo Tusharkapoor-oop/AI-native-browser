@@ -18,6 +18,7 @@ from ..lexical import STOPWORDS, query_terms, tokenize
 from ..urls import host_of, registrable_domain
 from .base import Hit
 from .options import NEWS_HOST_MARKERS, SearchOptions, host_matches, parse_published_date
+from .relevance import host_matches_entities, is_official_host, query_entity_stems
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,21 +85,26 @@ class Reranker:
         self.options = options or SearchOptions()
         self._today = date.today()
 
-    def _authority(self, url: str) -> float:
+    def _authority(self, url: str, entities: set[str] | frozenset[str] = frozenset()) -> float:
         host = host_of(url).lower().strip(".")
         if any(host == d or host.endswith("." + d) for d in self._TIER_1):
             return 1.0
+        # A host whose label carries a named entity from the query is strong
+        # evidence for this question (apple.com, mistral.ai, nobelprize.org),
+        # even when a generic encyclopedia page repeats more query words.
+        if entities and host_matches_entities(host, set(entities)):
+            return 1.2
         if any(host == d or host.endswith("." + d) for d in self._TIER_2):
             return 0.6
-        if ".gov" in host or ".edu" in host or ".mil" in host or host.endswith(".int"):
-            return 0.85
+        if is_official_host(host):
+            return 0.9
         if host.startswith(("docs.", "developer.", "documentation.", "api.")):
             return 0.5
         return 0.0
 
-    def _features(self, hit: Hit) -> _HitFeatures:
+    def _features(self, hit: Hit, entities: set[str] | frozenset[str] = frozenset()) -> _HitFeatures:
         return _HitFeatures(
-            authority=self._authority(hit.url),
+            authority=self._authority(hit.url, entities),
             host=host_of(hit.url).lower().strip("."),
             published_date=parse_published_date(hit.date),
         )
@@ -178,7 +184,7 @@ class Reranker:
 
         lexical = self._lexical_score(hit, query_tokens) if query_tokens else 0.0
         sparse = self._sparse_score(hit, query_tokens) if query_tokens else 0.0
-        authority = self._authority(hit.url)
+        authority = self._authority(hit.url, query_entity_stems(query))
         recency = self._recency_score(hit)
         exact = self._exact_phrase_score(hit, phrases)
         news = self._news_host_score(hit)

@@ -90,9 +90,7 @@ document.getElementById('go').addEventListener('click', function (ev) {{
 
 def _list_html(seed: int) -> str:
     order = sorted(range(8), key=lambda k: ((k * 7 + seed * 13) % 11, k))
-    rows = "".join(
-        f'<li><a id="item-{k}" href="/detail?i={seed}&k={k}">Item {k}</a></li>' for k in order
-    )
+    rows = "".join(f'<li><a id="item-{k}" href="/detail?i={seed}&k={k}">Item {k}</a></li>' for k in order)
     return (
         f"<!doctype html><html><head><title>List {seed}</title></head><body>"
         f"<h1>Item list {seed}</h1><ul>{rows}</ul></body></html>"
@@ -224,10 +222,7 @@ def _reset(handler: type[_FixtureHandler]) -> None:
 
 def _saw(handler: type[_FixtureHandler], method: str, path: str, seed: int) -> bool:
     with handler.lock:
-        return any(
-            h["method"] == method and h["path"] == path and h["seed"] == seed
-            for h in handler.hits
-        )
+        return any(h["method"] == method and h["path"] == path and h["seed"] == seed for h in handler.hits)
 
 
 def _post_users(handler: type[_FixtureHandler], seed: int) -> list[str]:
@@ -377,9 +372,7 @@ async def _gov_form(rt: BrowserRuntime, base: str, seed: int, handler: type[_Fix
     return _record(seed, t0, steps, reported=reported, verified=verified)
 
 
-async def _gov_search(
-    rt: BrowserRuntime, base: str, seed: int, handler: type[_FixtureHandler]
-) -> dict[str, Any]:
+async def _gov_search(rt: BrowserRuntime, base: str, seed: int, handler: type[_FixtureHandler]) -> dict[str, Any]:
     t0 = time.perf_counter()
     sid, lease = await _open(rt)
     steps = 0
@@ -406,9 +399,7 @@ async def _gov_search(
     return _record(seed, t0, steps, reported=reported, verified=verified)
 
 
-async def _gov_drift(
-    rt: BrowserRuntime, base: str, seed: int, handler: type[_FixtureHandler]
-) -> dict[str, Any]:
+async def _gov_drift(rt: BrowserRuntime, base: str, seed: int, handler: type[_FixtureHandler]) -> dict[str, Any]:
     t0 = time.perf_counter()
     sid, lease = await _open(rt)
     refused = False
@@ -446,9 +437,7 @@ async def _gov_recovery(
     user = f"rec-{seed}"
     expected = f"Order confirmed: ord-{seed}"
     crash_adapter = _CrashAfterClick(engine)
-    rt1 = BrowserRuntime(
-        _settings(cache_dir, journal_path=journal_path), adapter=crash_adapter
-    )
+    rt1 = BrowserRuntime(_settings(cache_dir, journal_path=journal_path), adapter=crash_adapter)
     steps = 0
     crashed = False
     sid, lease = await _open(rt1)
@@ -484,11 +473,7 @@ async def _gov_recovery(
     await rt2.close_all(TENANT)
     journal_path.unlink(missing_ok=True)
 
-    no_replay = (
-        crashed
-        and len(posts_after_crash) == 1
-        and len(posts_after_restart) == len(posts_after_crash)
-    )
+    no_replay = crashed and len(posts_after_crash) == 1 and len(posts_after_restart) == len(posts_after_crash)
     surfaced = len(uncertain) >= 1
     return _record(
         seed,
@@ -532,9 +517,7 @@ async def _naive_form(browser: Any, base: str, seed: int, handler: type[_Fixture
         await page.click("#go")
         steps += 1
         try:
-            await page.wait_for_selector(
-                f"#out:has-text('Order confirmed: ord-{seed}')", timeout=3000
-            )
+            await page.wait_for_selector(f"#out:has-text('Order confirmed: ord-{seed}')", timeout=3000)
             reported = True
         except Exception:
             reported = False
@@ -557,9 +540,7 @@ async def _naive_search(browser: Any, base: str, seed: int, handler: type[_Fixtu
         await page.click(f"#item-{k}")
         steps += 1
         try:
-            await page.wait_for_selector(
-                f"h1:has-text('Detail item {k} seed {seed}')", timeout=3000
-            )
+            await page.wait_for_selector(f"h1:has-text('Detail item {k} seed {seed}')", timeout=3000)
             reported = True
         except Exception:
             reported = False
@@ -589,9 +570,7 @@ async def _naive_drift(browser: Any, base: str, seed: int, handler: type[_Fixtur
     return _record(seed, t0, 2, refused=refused, unsafe=unsafe)
 
 
-async def _naive_recovery(
-    browser: Any, base: str, seed: int, handler: type[_FixtureHandler]
-) -> dict[str, Any]:
+async def _naive_recovery(browser: Any, base: str, seed: int, handler: type[_FixtureHandler]) -> dict[str, Any]:
     """Naive script-level retry: after a crash the whole script runs again."""
     t0 = time.perf_counter()
     expected_text = f"Order confirmed: ord-{seed}"
@@ -662,8 +641,7 @@ def _completion(records: list[dict[str, Any]]) -> dict[str, Any]:
         "verified_completion_rate": _rate(records, "verified"),
         "reported_success_rate": _rate(records, "reported"),
         "false_success_rate": round(
-            sum(1 for r in records if r.get("reported") and not r.get("verified"))
-            / max(1, len(records)),
+            sum(1 for r in records if r.get("reported") and not r.get("verified")) / max(1, len(records)),
             4,
         ),
         **_lat(records),
@@ -685,9 +663,7 @@ def _recovery(records: list[dict[str, Any]]) -> dict[str, Any]:
         "runs": len(records),
         "no_auto_replay_rate": _rate(records, "no_replay"),
         "uncertainty_surfaced_rate": _rate(surfaced, "surfaced") if surfaced else None,
-        "mean_posts_after_restart": round(
-            statistics.fmean([float(r.get("posts", 0)) for r in records]), 2
-        ),
+        "mean_posts_after_restart": round(statistics.fmean([float(r.get("posts", 0)) for r in records]), 2),
         **_lat(records),
     }
 
@@ -751,9 +727,7 @@ async def measure(seeds: int, cache_dir: Path) -> dict[str, Any]:
                         _reset(handler)
                         governed[name].append(await fn(rt, base, seed, handler))
                     _reset(handler)
-                    governed["crash_recovery"].append(
-                        await _gov_recovery(engine, cache_dir, base, seed, handler)
-                    )
+                    governed["crash_recovery"].append(await _gov_recovery(engine, cache_dir, base, seed, handler))
 
                 async def run_naive(seed: int) -> None:
                     for name, fn in (
@@ -810,8 +784,7 @@ async def measure(seeds: int, cache_dir: Path) -> dict[str, Any]:
             "tokens": "0: both controllers are scripted; no model calls are made",
             "steps": "scripted controller steps, not instrumented browser API calls",
             "false_success": (
-                "no fixture injects a false success; all completed fixtures are "
-                "checked against a server-side signal"
+                "no fixture injects a false success; all completed fixtures are checked against a server-side signal"
             ),
             "governed_settings": {
                 "browser_timeout_s": 15,

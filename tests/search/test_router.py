@@ -969,6 +969,54 @@ async def test_search_result_cache_avoids_repeat_provider_calls(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_search_cache_key_includes_topic(tmp_path):
+    from weblens.cache import Cache
+    from weblens.search.options import SearchOptions
+
+    settings = Settings(
+        cache_dir=tmp_path / "cache",
+        cache_enabled=True,
+        allow_browser=False,
+        search_providers="bing",
+        supplement_providers="",
+        search_mode="fallback",
+        use_official_source_hints=False,
+        search_cache_ttl_s=60,
+    )
+    cache = Cache(settings)
+
+    class CacheFetcher:
+        def __init__(self, cache):
+            self.cache = cache
+
+    provider = FakeProvider(
+        "bing",
+        [
+            hit(
+                "Example Domain",
+                "https://example.com/",
+                "example domain reference page",
+                provider="bing",
+            )
+        ],
+    )
+    router = SearchRouter(settings, CacheFetcher(cache))  # type: ignore[arg-type]
+    router._providers = [provider]
+    try:
+        general = SearchOptions.build(topic="general")
+        news = SearchOptions.build(topic="news")
+        first = await router.search("example domain", k=5, options=general)
+        second = await router.search("example domain", k=5, options=news)
+        # Different topics must not share one cache entry: news mode changes
+        # provider selection and ranking.
+        assert provider.calls == 2
+        assert "search_cache_hit" not in second.warnings
+        assert [h.url for h in second.hits] == [h.url for h in first.hits]
+    finally:
+        cache.close()
+
+
+@pytest.mark.asyncio
 async def test_complete_empty_search_uses_short_lived_negative_cache(tmp_path):
     from weblens.cache import Cache
 
