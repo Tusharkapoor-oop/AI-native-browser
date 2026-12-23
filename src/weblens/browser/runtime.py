@@ -1,0 +1,1101 @@
+"""Governed interactive browser runtime.
+
+One ``BrowserRuntime`` owns every live browsing session for the process. It is
+the only component allowed to touch an adapter, and it enforces the whole
+policy surface in one place:
+
+* **tenancy** - a session belongs to exactly one tenant; a caller never passes a
+  tenant id, it is resolved from the authenticated context by the caller layer
+* **lease** - every session hands out an unguessable lease; every operation must
+  present it, so a leaked ``session_id`` alone is useless
+* **domain allowlist** - a session is pinned to the domains it was created for
+* **budgets** - navigation steps, dispatched actions, typed bytes and page text
+  are all capped; exhaustion is a hard error, never a silent truncation
+* **approval** - anything sensitive or consequential is prepared, hashed and
+  held until an explicit approval id is presented, and that approval expires
+* **freshness** - a prepared action is bound to the document generation it was
+  prepared against; navigating away invalidates it as a stale element
+* **verification** - an action is only ``ok`` when a post-condition was observed.
+  Unobserved success is ``unverified``; a bot wall is ``blocked``.
+
+The runtime never imports Playwright. It talks to a :class:`BrowserAdapter`, so
+the entire lifecycle above is exercised deterministically by
+``FakeBrowserEngine`` without a browser installed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import secrets
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit
+
+from ..config import Settings
+from ..errors import (
+    BrowserActionExpired,
+    BrowserActionRejected,
+    BrowserBudgetExceeded,
+    BrowserDisabled,
+    BrowserDomainBlocked,
+    BrowserInvalidLease,
+    BrowserSessionClosed,
+    BrowserStaleElement,
+)
+from ..net.ssrf import DestinationPolicy
+from ..security.injection import scan_injection
+from .engine import (
+    ALWAYS_APPROVAL_ACTIONS,
+    READ_ONLY_ACTIONS,
+    ActionKind,
+    BrowserAdapter,
+    BrowserEngine,
+    FakeBrowserEngine,
+    PageObservation,
+    VerificationPredicate,
+    is_mutating,
+)
+from .redaction import is_secret_element, redact_url
+
+__all__ = [
+    "ActionResult",
+    "BrowserRuntime",
+    "FakeBrowserEngine",
+    "PreparedAction",
+]
+
+
+# --- results -------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class PreparedAction:
+    """What ``prepare_action`` returns. ``action_hash`` is the only key that
+    authorises dispatch; ``approval_id`` is required when the action is
+    sensitive or consequential."""
+
+    status: str
+    action_hash: str
+    kind: str
+    node: str
+    approval_id: str | None = None
+    expiry: float | None = None
+    preview: dict[str, Any] = field(default_factory=dict)
+    requires_approval: bool = False
+    document_id: str = ""
+    generation: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "action_hash": self.action_hash,
+            "kind": self.kind,
+            "node": self.node,
+            "approval_id": self.approval_id,
+            "expiry": self.expiry,
+            "preview": dict(self.preview),
+            "requires_approval": self.requires_approval,
+            "document_id": self.document_id,
+            "generation": self.generation,
+            "warnings": list(self.warnings),
+        }
+
+
+@dataclass(slots=True)
+class ActionResult:
+    """What ``execute_action`` returns. ``semantic_status`` is the honest state:
+    ``ok`` (post-condition observed), ``unverified`` (dispatched, nothing
+    proved) or ``blocked`` (bot wall / challenge)."""
+
+    dispatched: bool
+    verified: bool
+    semantic_status: str
+    kind: str = ""
+    node: str = ""
+    url: str = ""
+    title: str = ""
+    evidence: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    # Prompt-injection signals seen on the document after dispatch. The action
+    # itself may have succeeded (`ok`) while the page it landed on is trying to
+    # hijack the agent reading the result - two different facts, both reported.
+    injection: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "dispatched": self.dispatched,
+            "verified": self.verified,
+            "semantic_status": self.semantic_status,
+            "kind": self.kind,
+            "node": self.node,
+            "url": self.url,
+            "title": self.title,
+            "evidence": list(self.evidence),
+            "warnings": list(self.warnings),
+            "injection": list(self.injection),
+        }
+
+
+# --- session -------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class _Prepared:
+    """Server-side record of a prepared action. Never leaves the process."""
+
+    action_hash: str
+    kind: ActionKind
+    node: str
+    value: str
+    sensitive: bool
+    requires_approval: bool
+    document_id: str
+    generation: int
+    approval_id: str | None
+    expiry: float | None
+    verification: VerificationPredicate | None
+    created_at: float
+    # The approval binding. Every field here is fixed at prepare time and
+    # re-checked at execute time, so a ticket cannot be carried to another
+    # page, another owner, another origin, or another expected outcome.
+    lease_epoch: int = 0
+    origin: str = ""
+    verification_hash: str = ""
+    # Content digest of the document the action was prepared against. A
+    # generation counter only advances on navigation; a page that rewrites
+    # its own DOM (a re-rendered form, a swapped button) keeps the same
+    # document id and generation while meaning something different. Comparing
+    # this digest before dispatch is what makes DOM drift stale.
+    dom_hash: str = ""
+
+
+@dataclass(slots=True)
+class _Session:
+    session_id: str
+    tenant: str
+    lease: str
+    epoch: int
+    page: Any
+    allowed_domains: list[str]
+    label: str = ""
+    created_at: float = 0.0
+    last_used: float = 0.0
+    steps: int = 0
+    actions: int = 0
+    typed_bytes: int = 0
+    pending: dict[str, _Prepared] = field(default_factory=dict)
+    pending_approval: dict[str, Any] | None = None
+    closed: bool = False
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+def _byte_len(value: str) -> int:
+    """Typed-bytes cost of a string.
+
+    Measured in UTF-8 bytes, not code points: a 4096-character cap on emoji or
+    CJK text is up to 16 KB of actual payload, and the budget exists to bound
+    what crosses the wire.
+    """
+    return len((value or "").encode("utf-8", "surrogatepass"))
+
+
+def _token_matches(expected: str, candidate: object) -> bool:
+    """Constant-time string comparison that cannot raise.
+
+    ``hmac.compare_digest`` raises ``TypeError`` when either argument is a
+    ``str`` containing a non-ASCII character. Lease and approval tokens come
+    straight from the caller, so one non-ASCII byte would turn a clean
+    ``browser_lease_invalid`` rejection into an uncaught exception that the MCP
+    layer then rewraps as a text error - losing the machine code and telling the
+    attacker they hit an unexpected path. Comparing UTF-8 bytes keeps the
+    comparison constant-time in content and makes it total.
+    """
+    left = str(expected or "").encode("utf-8", "surrogatepass")
+    right = str(candidate or "").encode("utf-8", "surrogatepass")
+    return hmac.compare_digest(left, right)
+
+
+def _host_allowed(host: str, allowed: list[str]) -> bool:
+    if not allowed:
+        return True
+    host = (host or "").lower().rstrip(".")
+    for entry in allowed:
+        entry = entry.lower().strip().lstrip(".").rstrip(".")
+        if not entry:
+            continue
+        if host == entry or host.endswith("." + entry):
+            return True
+    return False
+
+
+def _digest(*parts: str) -> str:
+    return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
+
+
+def _origin_of(url: str) -> str:
+    """The scheme+host+port an action is bound to.
+
+    An approval that is only tied to a document can be replayed against a
+    different origin that happens to reuse the same node labels, so the
+    origin travels with the ticket. A URL that cannot be parsed yields the
+    empty string, which then fails to match at execute time and is rejected
+    rather than silently accepted.
+    """
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return ""
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not parts.scheme or not host:
+        return ""
+    port = parts.port
+    if port and port != (443 if parts.scheme == "https" else 80):
+        return f"{parts.scheme}://{host}:{port}"
+    return f"{parts.scheme}://{host}"
+
+
+def _verification_hash(predicate: VerificationPredicate | None) -> str:
+    """Hash of the expected post-condition.
+
+    The predicate is part of the promise the approver is consenting to, so it
+    is bound into the action hash. Changing what "success" means after the
+    fact would otherwise be a way to turn a narrow consent into a broad one.
+    """
+    if predicate is None or predicate.is_empty():
+        return ""
+    return _digest(
+        predicate.text_contains or "",
+        predicate.url_contains or "",
+        predicate.selector_present or "",
+    )
+
+
+class BrowserRuntime:
+    """Owns live sessions and enforces every browser policy boundary."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        adapter: BrowserAdapter | None = None,
+        clock: Callable[[], float] | None = None,
+    ):
+        self.s = settings
+        self.adapter = adapter if adapter is not None else BrowserEngine(settings)
+        self._clock = clock or time.time
+        # Every navigation passes this gate in the runtime itself. An adapter is
+        # allowed to be naive; the runtime is not.
+        self._policy = DestinationPolicy(settings)
+        self._sessions: dict[tuple[str, str], _Session] = {}
+        self._lock = asyncio.Lock()
+        self._closed = False
+
+    # -- internals ---------------------------------------------------------
+
+    def _require_enabled(self) -> None:
+        if not getattr(self.s, "browser_agent_enabled", False):
+            raise BrowserDisabled(
+                "interactive browsing is disabled; set WEBLENS_BROWSER_AGENT_ENABLED=true",
+                code=None,
+            )
+
+    def _max_sessions(self) -> int:
+        value = getattr(self.s, "browser_max_sessions_per_tenant", None)
+        if value is None:
+            value = getattr(self.s, "browser_max_sessions", 4)
+        return int(value)
+
+    def _idle_s(self) -> float:
+        return float(getattr(self.s, "browser_session_idle_s", 600.0))
+
+    def _max_steps(self) -> int:
+        return int(getattr(self.s, "browser_max_steps", 40))
+
+    def _max_actions(self) -> int:
+        # Actions are bounded separately from navigations: a page can need many
+        # clicks without many loads, and vice versa. Both are hard caps.
+        return max(4, self._max_steps() * 4)
+
+    def _max_typed(self) -> int:
+        return int(getattr(self.s, "browser_max_typed_bytes", 4096))
+
+    def _max_text(self) -> int:
+        return int(getattr(self.s, "browser_max_text_chars", 8000))
+
+    def _ttl(self) -> float:
+        return float(getattr(self.s, "browser_action_ttl_s", 60.0))
+
+    def _verify_timeout(self) -> float:
+        return max(0.0, float(getattr(self.s, "browser_verify_timeout_s", 1.0)))
+
+    async def _resolve(self, tenant: str, session_id: str, lease: str) -> _Session:
+        """Fetch a live session, enforcing lease, closure and idle expiry.
+
+        The lock is held only for the dictionary read; the idle-close path
+        re-enters it after releasing, so a slow adapter call can never block
+        every other tenant.
+        """
+        self._require_enabled()
+        async with self._lock:
+            session = self._sessions.get((tenant, session_id))
+        if session is None or session.closed:
+            raise BrowserSessionClosed(
+                f"browser session {session_id!r} is not open for tenant {tenant!r}",
+                code=None,
+            )
+        if not _token_matches(session.lease, lease):
+            raise BrowserInvalidLease(
+                "lease does not match this session; create a new session or reuse the lease returned with it",
+                code=None,
+            )
+        now = self._clock()
+        if now - session.last_used > self._idle_s():
+            await self._discard(session)
+            raise BrowserSessionClosed(
+                f"browser session {session_id!r} expired after {self._idle_s():.0f}s idle",
+                code=None,
+            )
+        session.last_used = now
+        return session
+
+    async def _discard(self, session: _Session) -> None:
+        session.closed = True
+        session.pending.clear()
+        session.pending_approval = None
+        async with self._lock:
+            self._sessions.pop((session.tenant, session.session_id), None)
+        try:
+            await self.adapter.close_page(session.page)
+        except Exception:
+            pass
+
+    def _annotate(self, observation: PageObservation) -> PageObservation:
+        """Attach prompt-injection signals to an observation and redact secrets.
+
+        The browser is a content-ingestion path like ``extract_url`` and
+        ``crawl_site``, and every one of those scans what it returns. Doing it
+        here - once, at the single point where a page becomes a value the agent
+        reads - means a new adapter, a new tool, or a future background job
+        cannot forget it and reopen the data/instruction boundary.
+
+        Redaction happens here for the same reason. An observation reaches the
+        model, the dashboard, the evidence list and the logs. A URL that
+        carries a session token or a signed parameter is a credential that a
+        page chose to put in the address bar, and it must not be carried
+        onward just because the agent happened to observe it.
+
+        This only *labels* the content. Nothing is stripped or rewritten: a
+        caller must still see exactly what the page said, because silently
+        editing retrieved text is its own correctness bug.
+        """
+        try:
+            observation.injection = scan_injection(f"{observation.title}\n{observation.text}")
+        except Exception:
+            # The scanner is a warning signal, never a gate. A crash in it must
+            # not take down observation of a legitimate page.
+            observation.injection = ["scanner_error"]
+        observation.url = redact_url(observation.url)
+        # Copy each element before touching it: a fake adapter (and possibly a
+        # real one) hands back the same dicts its page owns, so mutating in
+        # place would rewrite the page state the next prepare depends on.
+        redacted_elements: list[dict[str, Any]] = []
+        for item in observation.elements:
+            if not isinstance(item, dict):
+                redacted_elements.append(item)
+                continue
+            copy = dict(item)
+            href = copy.get("href")
+            if isinstance(href, str) and href:
+                copy["href"] = redact_url(href)
+            if is_secret_element(copy):
+                # The snapshot builder already redacts fields it recognises as
+                # secret. Doing it again here - against the element's own
+                # input type - means an adapter that skipped that step cannot
+                # leak a password into an observation.
+                copy["value"] = "REDACTED" if copy.get("value") else None
+            redacted_elements.append(copy)
+        observation.elements = redacted_elements
+        return observation
+
+    async def _snapshot(self, session: _Session) -> PageObservation | None:
+        """Fresh adapter observation, or ``None`` when the page is unreadable.
+
+        Used only to see what a prepared node actually is and whether the DOM
+        moved under an approval. A failure here must never block a prepare:
+        the conservative fallbacks (``sensitive``, ``allow_mutation``, an
+        explicit predicate) still apply and a missing digest simply disables
+        the extra drift comparison rather than rejecting everything.
+        """
+        try:
+            return await self.adapter.observe(session.page, max_chars=self._max_text())
+        except Exception:
+            return None
+
+    async def _purge_idle(self, tenant: str) -> None:
+        now = self._clock()
+        stale: list[_Session] = []
+        async with self._lock:
+            for (owner, _sid), session in list(self._sessions.items()):
+                if owner == tenant and now - session.last_used > self._idle_s():
+                    stale.append(session)
+        for session in stale:
+            await self._discard(session)
+
+    def _new_lease(self) -> str:
+        return secrets.token_urlsafe(32)
+
+    def _check_domain(self, session: _Session, url: str, *, redirected: bool = False) -> None:
+        try:
+            parts = urlsplit(url)
+            scheme = parts.scheme
+            netloc = parts.netloc
+            hostname = parts.hostname or ""
+        except ValueError as exc:
+            # ``urlsplit`` raises on malformed bracket syntax ("A://[",
+            # "http://[::1") and on a malformed port. This is a URL gate: a
+            # hostile string must produce a typed rejection, not an uncaught
+            # ValueError that the MCP layer rewraps into a text error.
+            raise BrowserDomainBlocked(
+                f"URL could not be parsed and is therefore refused: {exc}",
+                code=None,
+            ) from exc
+        if scheme not in {"http", "https"}:
+            where = "navigation landed on" if redirected else "only http(s) navigation is permitted, got"
+            raise BrowserDomainBlocked(
+                f"{where} a {scheme or 'schemeless'} URL; refusing it",
+                code=None,
+            )
+        # Chromium normalises a backslash to a slash before parsing, so
+        # ``https://evil.com\@example.com`` reaches evil.com while urlsplit
+        # reports the host as example.com. A backslash in the authority is
+        # therefore never a legitimate URL, and userinfo is refused outright:
+        # it is a classic way to make a hostile host look like a trusted one.
+        if "\\" in url:
+            raise BrowserDomainBlocked(
+                "backslashes are not permitted in a URL; the browser would rewrite them and change the host",
+                code=None,
+            )
+        if "@" in (netloc or ""):
+            raise BrowserDomainBlocked(
+                "credentials-in-URL is not permitted; the visible host is not the requested host",
+                code=None,
+            )
+        # The session allowlist is only half the boundary. An empty allowlist
+        # means "any public host", not "any host": without this call the runtime
+        # would happily navigate a session to 169.254.169.254 or 127.0.0.1 and
+        # rely on the adapter to refuse, which no adapter is required to do.
+        try:
+            self._policy.check_url(url)
+        except Exception as exc:
+            raise BrowserDomainBlocked(
+                f"destination refused by egress policy: {exc}",
+                code=None,
+            ) from exc
+        if not _host_allowed(hostname, session.allowed_domains):
+            allowed = ", ".join(session.allowed_domains) or "(none)"
+            raise BrowserDomainBlocked(
+                f"host {hostname!r} is outside this session's allowlist: {allowed}",
+                code=None,
+            )
+
+    # -- public API --------------------------------------------------------
+
+    async def create_session(
+        self,
+        tenant: str,
+        allowed_domains: list[str] | None = None,
+        *,
+        label: str = "",
+    ) -> dict[str, Any]:
+        """Open a background session. Returns the lease; store it, it is not
+        recoverable from the session id."""
+        self._require_enabled()
+        await self._purge_idle(tenant)
+        domains = [d.strip().lower() for d in (allowed_domains or []) if d and d.strip()]
+        async with self._lock:
+            live = [s for (owner, _), s in self._sessions.items() if owner == tenant and not s.closed]
+            if len(live) >= self._max_sessions():
+                raise BrowserBudgetExceeded(
+                    f"tenant {tenant!r} already holds {len(live)} browser sessions "
+                    f"(limit {self._max_sessions()}); close one first",
+                    code=None,
+                )
+        page = await self.adapter.new_page(allowed_domains=domains)
+        now = self._clock()
+        session = _Session(
+            session_id="bs_" + secrets.token_hex(12),
+            tenant=tenant,
+            lease=self._new_lease(),
+            epoch=1,
+            page=page,
+            allowed_domains=domains,
+            label=label,
+            created_at=now,
+            last_used=now,
+        )
+        async with self._lock:
+            self._sessions[(tenant, session.session_id)] = session
+        return {
+            "session_id": session.session_id,
+            "lease": session.lease,
+            "epoch": session.epoch,
+            "headless": True,
+            "allowed_domains": list(domains),
+            "label": label,
+            "max_steps": self._max_steps(),
+            "max_typed_bytes": self._max_typed(),
+            "action_ttl_s": self._ttl(),
+            "adapter": getattr(self.adapter, "name", "unknown"),
+        }
+
+    async def list_sessions(self, tenant: str) -> list[dict[str, Any]]:
+        self._require_enabled()
+        await self._purge_idle(tenant)
+        async with self._lock:
+            live = [s for (owner, _), s in self._sessions.items() if owner == tenant and not s.closed]
+        out: list[dict[str, Any]] = []
+        for session in sorted(live, key=lambda s: s.created_at):
+            url = getattr(session.page, "url", "")
+            raw_title = getattr(session.page, "title", "")
+            out.append(
+                {
+                    "session_id": session.session_id,
+                    # The lease is deliberately omitted. It is the only
+                    # credential that authorises operations on a session, and
+                    # this listing is a read: a caller who can list sessions
+                    # (an operator dashboard, a log scrape) must not thereby
+                    # gain the power to drive them. It is returned once, by
+                    # ``create_session``, to the caller that created it.
+                    "has_lease": bool(session.lease),
+                    "epoch": session.epoch,
+                    # Same redaction rule as observations: a query parameter
+                    # can carry a token the page put in the address bar.
+                    "url": redact_url(url or ""),
+                    "title": raw_title if isinstance(raw_title, str) else "",
+                    "label": session.label,
+                    "steps": session.steps,
+                    "steps_remaining": max(0, self._max_steps() - session.steps),
+                    "actions": session.actions,
+                    "typed_bytes": session.typed_bytes,
+                    "pending_approval": (session.pending_approval or {}).get("approval_id"),
+                }
+            )
+        return out
+
+    async def list_approvals(self, tenant: str) -> list[dict[str, Any]]:
+        """Pending, unexpired approvals for a tenant.
+
+        This is the approver's queue: it names what would run and the tickets
+        needed to dispatch it, but never the lease, the sensitive value, or the
+        typed payload. A listed approval is still unusable without the live
+        session's lease and is rejected after expiry, navigation or DOM drift.
+        """
+        self._require_enabled()
+        await self._purge_idle(tenant)
+        now = self._clock()
+        async with self._lock:
+            live = [s for (owner, _), s in self._sessions.items() if owner == tenant and not s.closed]
+        rows: list[dict[str, Any]] = []
+        for session in sorted(live, key=lambda s: s.created_at):
+            pending = session.pending_approval
+            if not pending:
+                continue
+            prepared = session.pending.get(str(pending.get("action_hash") or ""))
+            if prepared is None or not prepared.requires_approval:
+                continue
+            if prepared.expiry is not None and now > prepared.expiry:
+                continue
+            rows.append(
+                {
+                    "session_id": session.session_id,
+                    "label": session.label,
+                    "approval_id": prepared.approval_id,
+                    "action_hash": prepared.action_hash,
+                    "kind": prepared.kind.value,
+                    "node": prepared.node,
+                    "sensitive": prepared.sensitive,
+                    "expiry": prepared.expiry,
+                    "url": redact_url(str(getattr(session.page, "url", "") or "")),
+                    "document_id": prepared.document_id,
+                    "origin": prepared.origin,
+                }
+            )
+        return rows
+
+    async def navigate(self, tenant: str, session_id: str, lease: str, url: str) -> PageObservation:
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            self._check_domain(session, url)
+            if session.steps >= self._max_steps():
+                raise BrowserBudgetExceeded(
+                    f"navigation budget exhausted ({self._max_steps()} steps); close the session or raise "
+                    "WEBLENS_BROWSER_MAX_STEPS",
+                    code=None,
+                )
+            session.steps += 1
+            # Prepared actions are deliberately *not* cleared here. The
+            # generation check in execute_action turns them into
+            # BrowserStaleElement, which tells the caller to observe and
+            # re-prepare; silently forgetting them would surface as a generic
+            # rejection instead.
+            await self.adapter.navigate(session.page, url)
+            session.epoch += 1
+            session.last_used = self._clock()
+            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            # The engine checks where it landed, but the runtime must not depend
+            # on the adapter doing so: an adapter that follows a redirect, or a
+            # future adapter, or a compromised one must not be the only thing
+            # between this session's allowlist and the open internet. Verify the
+            # document actually reached before returning it to the caller.
+            final_url = str(getattr(observation, "url", "") or "")
+            if final_url and final_url != url:
+                try:
+                    self._check_domain(session, final_url, redirected=True)
+                except BrowserDomainBlocked:
+                    # A refused landing is not a navigation this session took:
+                    # nothing was read from the offending document, so it must
+                    # not count against the caller's step budget.
+                    session.steps -= 1
+                    session.epoch -= 1
+                    raise
+            return self._annotate(observation)
+
+    async def observe(self, tenant: str, session_id: str, lease: str) -> PageObservation:
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            session.last_used = self._clock()
+            return self._annotate(await self.adapter.observe(session.page, max_chars=self._max_text()))
+
+    async def screenshot(self, tenant: str, session_id: str, lease: str) -> bytes | None:
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            session.last_used = self._clock()
+            # A screenshot is pixels of whatever is on screen, so it can carry
+            # a password or token that observation redaction deliberately
+            # strips. Refuse it on any document that contains a secret field.
+            snap = await self._snapshot(session)
+            if snap is not None and any(is_secret_element(el) for el in snap.elements):
+                raise BrowserActionRejected(
+                    "screenshots are not available for pages containing secret fields",
+                    code=None,
+                )
+            if session.pending_approval:
+                prepared = session.pending.get(str(session.pending_approval.get("action_hash") or ""))
+                if prepared is not None and prepared.sensitive:
+                    raise BrowserActionRejected(
+                        "screenshots are not available while a sensitive action is pending approval",
+                        code=None,
+                    )
+            shot = getattr(self.adapter, "screenshot", None)
+            if shot is None:
+                return None
+            return await shot(session.page)
+
+    async def prepare_action(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        kind: ActionKind | str,
+        *,
+        node: str = "",
+        value: str = "",
+        sensitive: bool = False,
+        verification: VerificationPredicate | None = None,
+        allow_mutation: bool = False,
+    ) -> PreparedAction:
+        """Stage an action. Nothing touches the page here.
+
+        A mutating or sensitive action comes back ``waiting_approval`` with an
+        ``approval_id`` and an ``expiry``; read-only actions come back
+        ``prepared`` and can be executed with the hash alone.
+        """
+        session = await self._resolve(tenant, session_id, lease)
+        try:
+            action = ActionKind(str(kind))
+        except ValueError as exc:
+            raise BrowserActionRejected(
+                f"unsupported action {kind!r}; allowed: {', '.join(k.value for k in ActionKind)}",
+                code=None,
+            ) from exc
+
+        async with session.lock:
+            if action is ActionKind.NAVIGATE:
+                raise BrowserActionRejected(
+                    "use browser_navigate for navigation; it carries the step budget",
+                    code=None,
+                )
+            if action is ActionKind.CLOSE:
+                raise BrowserActionRejected(
+                    "use browser_session_close to end a session",
+                    code=None,
+                )
+
+            warnings: list[str] = []
+            # Resolve refs against the live document before deciding whether the
+            # action is consequential. Judging the literal string "e3" would
+            # let a "Buy now" button through as a read-only click.
+            snap = await self._snapshot(session)
+            elements: list[dict[str, Any]] = list(snap.elements) if snap is not None else []
+            mutating = is_mutating(node, kind=action, elements=elements)
+            if action in ALWAYS_APPROVAL_ACTIONS:
+                # Every click and every submit is approval-gated. The label
+                # list only classifies the action for the operator; it never
+                # decides whether one is gated.
+                mutating = True
+            elif action not in READ_ONLY_ACTIONS and not mutating and not sensitive:
+                # An action that is not read-only and not obviously mutating is
+                # still gated when the caller explicitly asks to allow it.
+                mutating = allow_mutation
+            requires_approval = bool(sensitive or mutating or verification is not None)
+            if sensitive:
+                warnings.append("value is held server-side and never echoed back")
+
+            if action is ActionKind.TYPE and value:
+                if session.typed_bytes + _byte_len(value) > self._max_typed():
+                    raise BrowserBudgetExceeded(
+                        f"typed-bytes budget exhausted ({session.typed_bytes}/{self._max_typed()}); "
+                        "this action would add "
+                        f"{_byte_len(value)} bytes",
+                        code=None,
+                    )
+            if session.actions >= self._max_actions():
+                raise BrowserBudgetExceeded(
+                    f"action budget exhausted ({self._max_actions()}); start a new session",
+                    code=None,
+                )
+
+            document_id = str(getattr(session.page, "document_id", "") or "")
+            generation = int(getattr(session.page, "generation", 0) or 0)
+            origin = _origin_of(str(getattr(session.page, "url", "") or ""))
+            verification_hash = _verification_hash(verification)
+            snap_hash = getattr(snap, "dom_hash", "") if snap is not None else ""
+            dom_hash = str(snap_hash or getattr(session.page, "dom_hash", "") or "")
+            action_hash = _digest(
+                tenant,
+                session.session_id,
+                action.value,
+                node,
+                value if not sensitive else hashlib.sha256(value.encode()).hexdigest(),
+                document_id,
+                str(generation),
+                str(session.epoch),
+                origin,
+                verification_hash,
+                dom_hash,
+            )
+            approval_id = None
+            expiry = None
+            if requires_approval:
+                approval_id = "ap_" + secrets.token_hex(12)
+                expiry = self._clock() + self._ttl()
+                session.pending_approval = {
+                    "approval_id": approval_id,
+                    "action_hash": action_hash,
+                    "expiry": expiry,
+                    "kind": action.value,
+                    "node": node,
+                }
+
+            session.pending[action_hash] = _Prepared(
+                action_hash=action_hash,
+                kind=action,
+                node=node,
+                value=value,
+                sensitive=sensitive,
+                requires_approval=requires_approval,
+                document_id=document_id,
+                generation=generation,
+                approval_id=approval_id,
+                expiry=expiry,
+                verification=verification,
+                created_at=self._clock(),
+                lease_epoch=session.epoch,
+                origin=origin,
+                verification_hash=verification_hash,
+                dom_hash=dom_hash,
+            )
+
+            preview: dict[str, Any] = {
+                "kind": action.value,
+                "node": node,
+                "value_length": len(value),
+                "sensitive": sensitive,
+                "mutating": mutating,
+                "url": getattr(session.page, "url", ""),
+            }
+            if not sensitive and value:
+                preview["value"] = value
+            if verification is not None:
+                preview["verification"] = verification.to_dict()
+
+            return PreparedAction(
+                status="waiting_approval" if requires_approval else "prepared",
+                action_hash=action_hash,
+                kind=action.value,
+                node=node,
+                approval_id=approval_id,
+                expiry=expiry,
+                preview=preview,
+                requires_approval=requires_approval,
+                document_id=document_id,
+                generation=generation,
+                warnings=warnings,
+            )
+
+    async def execute_action(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        approval_id: str | None = None,
+        action_hash: str | None = None,
+    ) -> ActionResult:
+        """Dispatch a previously prepared action and verify its post-condition.
+
+        Order matters and is part of the contract: lease, freshness, hash,
+        approval, expiry. A stale hash must report a stale element rather than
+        a generic rejection, because the caller's fix is different.
+        """
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            if not action_hash:
+                raise BrowserActionRejected(
+                    "action_hash is required; call browser_action_prepare first",
+                    code=None,
+                )
+            prepared = session.pending.get(action_hash)
+            if prepared is None:
+                raise BrowserActionRejected(
+                    "unknown action_hash for this session; prepare the action again",
+                    code=None,
+                )
+
+            generation = int(getattr(session.page, "generation", 0) or 0)
+            document_id = str(getattr(session.page, "document_id", "") or "")
+            if prepared.generation != generation or prepared.document_id != document_id:
+                session.pending.pop(action_hash, None)
+                raise BrowserStaleElement(
+                    "the page changed after this action was prepared; observe and prepare it again",
+                    code=None,
+                )
+
+            # The ticket is bound to the owner generation and the origin it was
+            # consented against. A lease rotation or a navigation to another
+            # origin must invalidate it, otherwise the consent outlives the
+            # thing the approver actually looked at.
+            if prepared.lease_epoch != session.epoch:
+                session.pending.pop(action_hash, None)
+                session.pending_approval = None
+                raise BrowserActionRejected(
+                    "the session ownership epoch changed after this action was prepared; prepare it again",
+                    code=None,
+                )
+            current_origin = _origin_of(str(getattr(session.page, "url", "") or ""))
+            if prepared.origin != current_origin:
+                session.pending.pop(action_hash, None)
+                session.pending_approval = None
+                raise BrowserActionRejected(
+                    "the page origin changed after this action was prepared; prepare it again",
+                    code=None,
+                )
+            if prepared.verification_hash != _verification_hash(prepared.verification):
+                session.pending.pop(action_hash, None)
+                session.pending_approval = None
+                raise BrowserActionRejected(
+                    "the verification predicate changed after this action was prepared; prepare it again",
+                    code=None,
+                )
+            if prepared.dom_hash:
+                # Same document, same generation, different DOM: the node the
+                # approver consented to is not guaranteed to be the one that
+                # would receive the click any more.
+                live = await self._snapshot(session)
+                live_hash = str(getattr(live, "dom_hash", "") or "") if live is not None else ""
+                if live is not None and live_hash and live_hash != prepared.dom_hash:
+                    session.pending.pop(action_hash, None)
+                    session.pending_approval = None
+                    raise BrowserStaleElement(
+                        "the page content changed after this action was prepared; observe and prepare it again",
+                        code=None,
+                    )
+
+            if prepared.requires_approval:
+                approval = session.pending_approval or {}
+                if not approval_id:
+                    raise BrowserActionRejected(
+                        "this action requires approval; pass the approval_id returned by prepare",
+                        code=None,
+                    )
+                if not _token_matches(str(approval.get("approval_id", "")), approval_id):
+                    raise BrowserActionRejected(
+                        "approval_id does not match the pending approval for this action",
+                        code=None,
+                    )
+                if not _token_matches(str(approval.get("action_hash", "")), action_hash):
+                    raise BrowserActionRejected(
+                        "approval_id was issued for a different action",
+                        code=None,
+                    )
+                if prepared.expiry is not None and self._clock() > prepared.expiry:
+                    raise BrowserActionExpired(
+                        f"approval expired after {self._ttl():.0f}s; prepare the action again",
+                        code=None,
+                    )
+
+            if prepared.kind is ActionKind.TYPE and prepared.value:
+                if session.typed_bytes + _byte_len(prepared.value) > self._max_typed():
+                    raise BrowserBudgetExceeded(
+                        "typed-bytes budget exhausted before dispatch",
+                        code=None,
+                    )
+            # The action cap has to be enforced at dispatch, not only at
+            # prepare. Prepare does not increment the counter, so a caller who
+            # prepared while under the cap can otherwise queue an unbounded
+            # number of actions and dispatch them all afterwards.
+            if session.actions >= self._max_actions():
+                raise BrowserBudgetExceeded(
+                    f"action budget exhausted ({self._max_actions()}); start a new session",
+                    code=None,
+                )
+
+            session.actions += 1
+            if prepared.kind is ActionKind.TYPE:
+                session.typed_bytes += _byte_len(prepared.value)
+            session.pending.pop(action_hash, None)
+            if prepared.requires_approval:
+                session.pending_approval = None
+
+            await self.adapter.act(session.page, prepared.kind, node=prepared.node, value=prepared.value)
+            session.last_used = self._clock()
+            observation = self._annotate(
+                await self.adapter.observe(session.page, max_chars=self._max_text())
+            )
+
+            # A click can start a fetch that swaps the page a few hundred
+            # milliseconds later. Polling a bounded window for the predicate is
+            # the difference between observing a delayed effect and calling a
+            # completed action unverified because it was read too early.
+            if (
+                observation.challenge
+                or prepared.verification is None
+                or prepared.verification.is_empty()
+                or self._verify(prepared.verification, observation)[0]
+            ):
+                pass
+            else:
+                deadline = time.monotonic() + self._verify_timeout()
+                while time.monotonic() < deadline:
+                    await asyncio.sleep(0.1)
+                    observation = self._annotate(
+                        await self.adapter.observe(session.page, max_chars=self._max_text())
+                    )
+                    if observation.challenge or self._verify(prepared.verification, observation)[0]:
+                        break
+
+            evidence = [
+                f"action={prepared.kind.value}",
+                f"node={prepared.node or '(none)'}",
+                f"url={observation.url}",
+                f"document={observation.document_id}",
+                f"generation={observation.generation}",
+            ]
+            if observation.challenge:
+                return ActionResult(
+                    dispatched=True,
+                    verified=False,
+                    semantic_status="blocked",
+                    kind=prepared.kind.value,
+                    node=prepared.node,
+                    url=observation.url,
+                    title=observation.title,
+                    evidence=evidence + ["challenge=detected"],
+                    warnings=["a bot wall or challenge was detected; the action did not prove success"]
+                    + list(observation.warnings),
+                    injection=list(observation.injection),
+                )
+
+            verified, reason = self._verify(prepared.verification, observation)
+            if prepared.verification is None:
+                warnings = ["no verification predicate supplied; dispatch is unverified"]
+            elif verified:
+                warnings = []
+            else:
+                warnings = [f"post-condition not observed: {reason}"]
+            return ActionResult(
+                dispatched=True,
+                verified=verified,
+                semantic_status="ok" if verified else "unverified",
+                kind=prepared.kind.value,
+                node=prepared.node,
+                url=observation.url,
+                title=observation.title,
+                evidence=evidence + ([f"verified={reason}"] if verified else []),
+                warnings=warnings + list(observation.warnings),
+                injection=list(observation.injection),
+            )
+
+    @staticmethod
+    def _verify(
+        predicate: VerificationPredicate | None,
+        observation: PageObservation,
+    ) -> tuple[bool, str]:
+        if predicate is None or predicate.is_empty():
+            return False, "no predicate"
+        checks: list[tuple[str, bool]] = []
+        if predicate.text_contains:
+            checks.append(
+                (f"text_contains={predicate.text_contains!r}", predicate.text_contains in (observation.text or ""))
+            )
+        if predicate.url_contains:
+            checks.append(
+                (f"url_contains={predicate.url_contains!r}", predicate.url_contains in (observation.url or ""))
+            )
+        if predicate.selector_present:
+            found = any(
+                (item.get("selector") == predicate.selector_present)
+                or (item.get("ref") == predicate.selector_present)
+                for item in observation.elements
+            )
+            checks.append((f"selector_present={predicate.selector_present!r}", found))
+        if not checks:
+            return False, "empty predicate"
+        passed = all(ok for _, ok in checks)
+        summary = ", ".join(f"{name}={'hit' if ok else 'miss'}" for name, ok in checks)
+        return passed, summary
+
+    async def close(self, tenant: str, session_id: str, lease: str) -> dict[str, Any]:
+        session = await self._resolve(tenant, session_id, lease)
+        await self._discard(session)
+        return {"status": "closed", "session_id": session_id, "released": True}
+
+    async def close_all(self, tenant: str) -> dict[str, Any]:
+        async with self._lock:
+            live = [s for (owner, _), s in self._sessions.items() if owner == tenant]
+        for session in live:
+            await self._discard(session)
+        return {"status": "closed", "closed": len(live)}
+
+    async def shutdown(self) -> None:
+        """Close every session and the shared browser process."""
+        async with self._lock:
+            sessions = list(self._sessions.values())
+            self._sessions.clear()
+        for session in sessions:
+            session.closed = True
+            try:
+                await self.adapter.close_page(session.page)
+            except Exception:
+                pass
+        try:
+            await self.adapter.close()
+        except Exception:
+            pass
+        self._closed = True
+
+

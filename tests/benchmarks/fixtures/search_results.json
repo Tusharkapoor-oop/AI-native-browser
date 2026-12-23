@@ -1,0 +1,80 @@
+{
+  "python asyncio tutorial": [
+    {"title": "asyncio — Asynchronous I/O - Python 3.12 documentation", "url": "https://docs.python.org/3/library/asyncio.html", "snippet": "asyncio is a library to write concurrent code using the async/await syntax.", "provider": "ddg", "rank": 1},
+    {"title": "Async IO in Python: A Complete Walkthrough – Real Python", "url": "https://realpython.com/async-io-python-tutorial/", "snippet": "A comprehensive tutorial on asyncio in Python.", "provider": "ddg", "rank": 2}
+  ],
+  "asyncio": [
+    {"title": "asyncio — Asynchronous I/O - Python 3.12 documentation", "url": "https://docs.python.org/3/library/asyncio.html", "snippet": "asyncio is a library to write concurrent code using the async/await syntax.", "provider": "ddg", "rank": 1}
+  ],
+  "run an asyncio program": [
+    {"title": "asyncio — Asynchronous I/O - Python 3.12 documentation", "url": "https://docs.python.org/3/library/asyncio.html", "snippet": "Use asyncio.run(main()) to execute the top-level entry point coroutine.", "provider": "ddg", "rank": 1}
+  ],
+  "HTTP 429 status meaning": [
+    {"title": "429 Too Many Requests - HTTP | MDN", "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429", "snippet": "The HTTP 429 Too Many Requests response status code indicates the user has sent too many requests.", "provider": "ddg", "rank": 1}
+  ],
+  "status code means too many requests": [
+    {"title": "429 Too Many Requests - HTTP | MDN", "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429", "snippet": "The HTTP 429 Too Many Requests response status code indicates the user has sent too many requests.", "provider": "ddg", "rank": 1}
+  ],
+  "429": [
+    {"title": "429 Too Many Requests - HTTP | MDN", "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429", "snippet": "The HTTP 429 Too Many Requests response status code indicates the user has sent too many requests.", "provider": "ddg", "rank": 1}
+  ],
+  "git rebase documentation": [
+    {"title": "git-rebase Documentation", "url": "https://git-scm.com/docs/git-rebase", "snippet": "Reapply commits on top of another base tip.", "provider": "ddg", "rank": 1},
+    {"title": "Git Rebase | Atlassian Git Tutorial", "url": "https://www.atlassian.com/git/tutorials/rewriting-history/git-rebase", "snippet": "Rebasing is the process of moving or combining a sequence of commits to a new base commit.", "provider": "ddg", "rank": 2}
+  ],
+  "git rebase": [
+    {"title": "git-rebase Documentation", "url": "https://git-scm.com/docs/git-rebase", "snippet": "Reapply commits on top of another base tip.", "provider": "ddg", "rank": 1}
+  ],
+  "FastAPI dependencies": [
+    {"title": "Dependencies - FastAPI", "url": "https://fastapi.tiangolo.com/tutorial/dependencies/", "snippet": "FastAPI has a very powerful but intuitive Dependency Injection system.", "provider": "ddg", "rank": 1}
+  ],
+  "fastapi": [
+    {"title": "Dependencies - FastAPI", "url": "https://fastapi.tiangolo.com/tutorial/dependencies/", "snippet": "FastAPI has a very powerful but intuitive Dependency Injection system.", "provider": "ddg", "rank": 1}
+  ],
+  "openai tiktoken tokenizer": [
+    {"title": "openai/tiktoken: tiktoken is a fast BPE tokeniser for use with OpenAI's models.", "url": "https://github.com/openai/tiktoken", "snippet": "tiktoken is a fast BPE tokeniser for use with OpenAI's models.", "provider": "ddg", "rank": 1}
+  ],
+  "tiktoken": [
+    {"title": "openai/tiktoken: tiktoken is a fast BPE tokeniser for use with OpenAI's models.", "url": "https://github.com/openai/tiktoken", "snippet": "tiktoken is a fast BPE tokeniser for use with OpenAI's models.", "provider": "ddg", "rank": 1}
+  ],
+  "BM25 scoring explained": [
+    {"title": "Okapi BM25 - Wikipedia", "url": "https://en.wikipedia.org/wiki/Okapi_BM25", "snippet": "BM25 is a ranking function used by search engines to estimate the relevance of documents.", "provider": "ddg", "rank": 1}
+  ],
+  "BM25": [
+    {"title": "Okapi BM25 - Wikipedia", "url": "https://en.wikipedia.org/wiki/Okapi_BM25", "snippet": "BM25 is a ranking function used by search engines to estimate the relevance of documents.", "provider": "ddg", "rank": 1}
+  ],
+  "SQLite WAL mode concurrency": [
+    {"title": "Write-Ahead Logging - SQLite", "url": "https://sqlite.org/wal.html", "snippet": "Write-Ahead Logging (WAL) is a mode SQLite can use to provide more concurrency.", "provider": "ddg", "rank": 1}
+  ],
+  "wal mode sqlite": [
+    {"title": "Write-Ahead Logging - SQLite", "url": "https://sqlite.org/wal.html", "snippet": "WAL mode is activated using the SQL pragma: PRAGMA journal_mode=WAL.", "provider": "ddg", "rank": 1}
+  ],
+  "sqlite wal": [
+    {"title": "Write-Ahead Logging - SQLite", "url": "https://sqlite.org/wal.html", "snippet": "WAL mode is activated using the SQL pragma: PRAGMA journal_mode=WAL.", "provider": "ddg", "rank": 1}
+  ],
+  "What status code means too many requests": [
+    {"title": "429 Too Many Requests - HTTP | MDN", "url": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429", "snippet": "The HTTP 429 Too Many Requests response status code indicates the user has sent too many requests.", "provider": "ddg", "rank": 1}
+  ],
+  "How do I run an asyncio program": [
+    {"title": "asyncio — Asynchronous I/O - Python 3.12 documentation", "url": "https://docs.python.org/3/library/asyncio.html", "snippet": "Use asyncio.run(main()) to execute the top-level entry point coroutine.", "provider": "ddg", "rank": 1}
+  ],
+  "What is git rebase": [
+    {"title": "git-rebase Documentation", "url": "https://git-scm.com/docs/git-rebase", "snippet": "Reapply commits on top of another base tip.", "provider": "ddg", "rank": 1}
+  ],
+  "What is tiktoken": [
+    {"title": "openai/tiktoken: tiktoken is a fast BPE tokeniser for use with OpenAI's models.", "url": "https://github.com/openai/tiktoken", "snippet": "tiktoken is a fast BPE tokeniser for use with OpenAI's models.", "provider": "ddg", "rank": 1}
+  ],
+  "What does BM25 stand for": [
+    {"title": "Okapi BM25 - Wikipedia", "url": "https://en.wikipedia.org/wiki/Okapi_BM25", "snippet": "The name stands for Best Match 25.", "provider": "ddg", "rank": 1}
+  ],
+  "BM25 stand": [
+    {"title": "Okapi BM25 - Wikipedia", "url": "https://en.wikipedia.org/wiki/Okapi_BM25", "snippet": "The name stands for Best Match 25.", "provider": "ddg", "rank": 1}
+  ],
+  "What pragma enables WAL mode in SQLite": [
+    {"title": "Write-Ahead Logging - SQLite", "url": "https://sqlite.org/wal.html", "snippet": "WAL mode is activated using the SQL pragma: PRAGMA journal_mode=WAL.", "provider": "ddg", "rank": 1}
+  ],
+  "pragma enables WAL mode in SQLite": [
+    {"title": "Write-Ahead Logging - SQLite", "url": "https://sqlite.org/wal.html", "snippet": "WAL mode is activated using the SQL pragma: PRAGMA journal_mode=WAL.", "provider": "ddg", "rank": 1}
+  ],
+  "Who won the 2099 US presidential election": []
+}

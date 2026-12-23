@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>asyncio — Asynchronous I/O - Python 3.12 documentation</title>
+    <meta name="description" content="asyncio is a library to write concurrent code using the async/await syntax.">
+</head>
+<body>
+<article>
+    <h1>asyncio — Asynchronous I/O</h1>
+    <p>asyncio is a library to write concurrent code using the async/await syntax.</p>
+    <h2>Running an asyncio program</h2>
+    <p>Use asyncio.run(main()) to execute the top-level entry point coroutine. The event loop is managed automatically and is closed when the program completes.</p>
+    <p>asyncio.run(coroutine(), *, debug=False, loop_factory=None) runs a coroutine, taking care of managing the asyncio event loop, finalizing asynchronous generators, and closing the executor.</p>
+    <h2>Coroutines and Tasks</h2>
+    <p>asyncio uses coroutines defined with async def and schedules them as Tasks with asyncio.create_task. Coroutines declared with the async/await syntax are the preferred way to write asyncio applications.</p>
+    <p>asyncio.create_task(coro, *, name=None, context=None) wraps the coroutine coro into a Task and schedule its execution.</p>
+    <h2>Streams</h2>
+    <p>High-level APIs for working with network IO streams are provided by asyncio.StreamReader and asyncio.StreamWriter.</p>
+</article>
+</body>
+</html>

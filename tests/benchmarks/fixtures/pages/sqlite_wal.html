@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Write-Ahead Logging - SQLite</title>
+    <meta name="description" content="WAL mode provides more concurrency as readers do not block writers.">
+</head>
+<body>
+<article>
+    <h1>Write-Ahead Logging</h1>
+    <p>Write-Ahead Logging (WAL) is a mode SQLite can use to provide more concurrency. WAL mode is persistent, meaning it stays enabled across database connections.</p>
+    <h2>Activation</h2>
+    <p>WAL mode is activated using the SQL pragma: PRAGMA journal_mode=WAL.</p>
+    <p>When the journal mode is changed to WAL, SQLite begins writing changes into the write-ahead log file.</p>
+    <h2>Concurrency</h2>
+    <p>Readers do not block writers and a writer does not block readers in WAL mode. The traditional rollback-journal mode blocks readers while writes are committed.</p>
+</article>
+</body>
+</html>

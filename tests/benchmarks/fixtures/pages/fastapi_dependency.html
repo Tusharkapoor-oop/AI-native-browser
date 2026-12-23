@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Dependencies - FastAPI</title>
+    <meta name="description" content="FastAPI injects dependencies using Python type hints.">
+</head>
+<body>
+<article>
+    <h1>Dependencies</h1>
+    <p>FastAPI has a very powerful but intuitive Dependency Injection system.</p>
+    <h2>First Steps</h2>
+    <p>You can create dependencies as functions. You just declare a function as a parameter of a path operation function, and FastAPI will inject the dependency automatically.</p>
+    <p>FastAPI declares the dependency in the path operation function parameters and uses the type annotation to know what to inject.</p>
+    <h2>Classes as Dependencies</h2>
+    <p>Any callable, including classes, can be used as a dependency. FastAPI resolves the dependency using the type annotation in the path operation.</p>
+    <p>For example, a class dependency can store common parameters and compute things based on them.</p>
+</article>
+</body>
+</html>

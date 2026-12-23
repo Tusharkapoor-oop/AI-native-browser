@@ -1,0 +1,60 @@
+name: AI-native-browser CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ai-native-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install package and test dependencies
+        run: python -m pip install -e ".[dev,browser]" mypy bandit
+
+      - name: Lint
+        run: ruff check src tests benchmarks
+
+      - name: Type check
+        run: mypy src/weblens
+
+      - name: Static security analysis (fail on medium+)
+        run: bandit -r src/weblens -ll -q
+
+      - name: Offline test suite
+        run: pytest tests -q --timeout=120
+
+  live-browser:
+    name: Real Chromium (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and Chromium
+        run: |
+          python -m pip install -e ".[dev,browser]"
+          python -m playwright install --with-deps chromium
+      - name: Live browser security tests
+        env:
+          WEBLENS_LIVE_BROWSER: "1"
+        run: pytest tests/test_browser_live_security.py -q --timeout=180
