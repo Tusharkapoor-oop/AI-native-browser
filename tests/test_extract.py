@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from weblens.extract.html import (
     ExtractedDoc,
     age_days,
@@ -81,7 +83,7 @@ def test_extract_plain_sets_title_and_sha():
 
 
 def test_extract_pdf_uses_installed_pymupdf():
-    import pymupdf
+    pymupdf = pytest.importorskip("pymupdf")
 
     pdf = pymupdf.open()
     page = pdf.new_page()

@@ -2,8 +2,8 @@
 
 Scope: the `AI-native-browser` export of the WebLens browser engine, version
 `0.2.0`. Everything below was executed locally on Windows (Python 3.14 for the
-test/lint/type toolchain; Python 3.13 for Bandit and for the fresh-install
-smoke test). Commands were run in a writable copy of the export tree because
+test/lint/type toolchain; Python 3.13 for Bandit, the offline suite and the
+fresh-install smoke test). Commands were run in a writable copy of the export tree because
 the sandboxed `.tmp-browser-export` location denies directory creation to the
 venv Python. CI (`.github/workflows/ci.yml`) runs the same gates on
 ubuntu/windows × Python 3.11/3.13, plus a real-Chromium job and a wheel build +
@@ -16,8 +16,8 @@ fresh-install smoke job.
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings |
 | Types | `mypy src/weblens` | pass, 0 issues in 87 source files |
 | Static security | `bandit -r src/weblens -ll -q` (Python 3.13, bandit 1.9.4) | pass, 0 medium+ findings (warnings only) |
-| Offline tests | `pytest tests -q --timeout=120` | 1861 collected: 1847 passed, 14 skipped (13 live-browser tests + 1 curl_cffi-absent test), 0 failed; exit 0 |
-| Coverage gate | `pytest tests --cov=weblens --cov-fail-under=90` | pass: **92.36%** (13035 / 14114 statements, 1079 missing) |
+| Offline tests | `pytest tests -q --timeout=120` | 1861 collected, 0 failed, exit 0: Python 3.14 → 1847 passed, 14 skipped; Python 3.13 → 1844 passed, 17 skipped (skips are live-Chromium tests plus optional-dependency/platform guards) |
+| Coverage gate | `pytest tests --cov=weblens --cov-fail-under=90` | pass on Python 3.14: **92.36%** (13035 / 14114 statements, 1079 missing); pass on Python 3.13: **92.03%** (12989 / 14114, 1125 missing) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py` | 13 passed in real headless Chromium, run from the fresh-install venv against the installed wheel (Playwright 1.65.3) |
 | Packaging | `python -m build` (hatchling) | `ai_native_browser-0.2.0.tar.gz` + `ai_native_browser-0.2.0-py3-none-any.whl` |
 | Fresh install | clean Python 3.13 venv, `uv pip install dist/*.whl` | import ok, `weblens --version` → `weblens 0.2.0` |
@@ -62,6 +62,11 @@ Two older, unexercised bugs surfaced while raising coverage and were fixed:
   httpx 0.28 rejects (`ValueError`); the broad exception handler then marked
   every proxy unhealthy and `health_check()` always returned `[]`. It now uses
   `httpx.Timeout(10.0, connect=5.0)`, covered by the proxy-chain health tests.
+- `test_extract_pdf_uses_installed_pymupdf` imported the optional `pymupdf`
+  extra unconditionally, so every CI matrix job failed at the offline test step
+  (CI installed only `.[dev,browser]`). The test now calls
+  `pytest.importorskip("pymupdf")`, and CI installs `.[dev,browser,pdf]` so the
+  PDF extraction path is still exercised.
 
 ## Known limits and deferred work
 
