@@ -10,6 +10,8 @@ import sys
 from typing import Any
 from urllib.parse import parse_qs
 
+from pydantic import ValidationError
+
 from . import __version__
 from .config import Settings, get_settings
 from .ratelimit import TenantRateLimiter, rate_limit_key, trusted_client_ip
@@ -54,7 +56,12 @@ def _emit(payload: dict[str, Any], pretty: bool) -> None:
 
 
 def _is_public_http_request(scope: dict[str, Any]) -> bool:
-    """Allow only passive health/demo views to bypass auth and rate limits."""
+    """Allow only passive health views to bypass auth and rate limits.
+
+    The demo handler treats a missing or blank ``action`` as ``search``, so this
+    check must apply the same default. Otherwise ``GET /?q=...`` would skip the
+    key check and the limiter while still running a search.
+    """
     if scope.get("method", "GET").upper() not in {"GET", "HEAD"}:
         return False
     path = scope.get("path")
@@ -64,8 +71,29 @@ def _is_public_http_request(scope: dict[str, Any]) -> bool:
         return False
     raw_query = scope.get("query_string") or b""
     query = raw_query.decode("latin-1") if isinstance(raw_query, bytes) else str(raw_query)
-    action = (parse_qs(query).get("action") or [""])[0].strip().lower()
+    params = parse_qs(query)
+    action = ((params.get("action") or [""])[0]).strip().lower()
+    if not action:
+        # The demo handler defaults a blank action to "search" and only runs a
+        # search when ``q`` is non-empty. Keep the landing page public, but a
+        # query with no action is a search and must not skip auth/limits.
+        return not ((params.get("q") or [""])[0]).strip()
     return action not in {"search", "extract", "research"}
+
+
+def _format_validation_error(exc: ValidationError) -> str:
+    """Summarise a settings ValidationError without echoing raw input values.
+
+    Pydantic includes ``input_value`` by default, which for a malformed
+    ``WEBLENS_API_KEYS`` value means every configured key printed to stderr.
+    Keep only field locations and messages.
+    """
+    parts: list[str] = []
+    for item in exc.errors():
+        loc = ".".join(str(part) for part in item.get("loc", ()) or ())
+        message = str(item.get("msg", "invalid"))
+        parts.append(f"{loc}: {message}" if loc else message)
+    return "; ".join(parts) or "invalid configuration"
 
 
 async def _call(service: WebLens, args: argparse.Namespace) -> dict[str, Any]:
@@ -283,6 +311,78 @@ class _BearerAuth:
 
     async def __call__(self, scope, receive, send):
         return await self.app(scope, receive, send)
+
+
+class _RequestBodyTooLarge(Exception):
+    """Internal signal that a streamed request body exceeded the configured cap."""
+
+
+class _RequestBodyLimit:
+    """Cap HTTP request bodies on every route, not only the MCP transport.
+
+    The SDK's own limit protects ``/mcp``; the dashboard POST handlers read
+    JSON from the outer app, so an authenticated caller could otherwise stream
+    an arbitrary-size body into memory. The check runs inside auth/rate-limit
+    middleware so an unauthenticated ``/mcp`` request still gets 401 first.
+    """
+
+    def __init__(self, app, *, max_bytes: int = 1_048_576):
+        self.app = app
+        self.max_bytes = max(0, int(max_bytes))
+
+    @staticmethod
+    async def _reject(send) -> None:
+        body = b'{"error":"request_too_large"}'
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self.app(scope, receive, send)
+        headers = {name.lower(): value for name, value in scope.get("headers") or []}
+        declared = headers.get(b"content-length")
+        if declared is not None:
+            try:
+                if int(declared) > self.max_bytes:
+                    await self._reject(send)
+                    return
+            except ValueError:
+                pass  # malformed lengths are rejected by the server/app
+        received = 0
+        started = False
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message.get("type") == "http.request":
+                body = message.get("body") or b""
+                received += len(body)
+                if received > self.max_bytes:
+                    raise _RequestBodyTooLarge
+            return message
+
+        async def tracked_send(message):
+            nonlocal started
+            if message.get("type") == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _RequestBodyTooLarge:
+            if not started:
+                await self._reject(send)
+            else:  # pragma: no cover - body reads happen before a response starts
+                raise
 
 
 class _SecurityHeaders:
@@ -539,7 +639,11 @@ def _serve_http(args: argparse.Namespace) -> int:
 
     from .mcp_server import build_server
 
-    settings = Settings()
+    try:
+        settings = Settings()
+    except ValidationError as exc:
+        print(f"invalid configuration: {_format_validation_error(exc)}", file=sys.stderr)
+        return 2
     log_level = getattr(args, "log_level", None) or getattr(settings, "log_level", None)
     host = args.host or settings.http_host
     port = args.port or settings.http_port
@@ -631,6 +735,11 @@ def _serve_http(args: argparse.Namespace) -> int:
     # add_middleware inserts at the front and Starlette builds in reverse, so
     # the last added middleware is outermost. Auth must run before the limiter
     # so the limiter can key on the authenticated tenant rather than only an IP.
+    # The body cap is added first (innermost) so 401/421/429 still win over 413.
+    app.add_middleware(
+        _RequestBodyLimit,
+        max_bytes=getattr(settings, "http_max_request_body_bytes", 1_048_576),
+    )
     app.add_middleware(
         _RateLimit,
         limit=settings.http_rate_limit_per_minute,
@@ -1000,20 +1109,24 @@ def _transport_security_settings(settings: Settings):
 def main(argv: list[str] | None = None) -> int:
     _configure_stdout()
     args = _build_parser().parse_args(argv)
-    if args.command == "serve":
-        if args.http:
-            return _serve_http(args)
-        asyncio.run(_serve_stdio(args))
-        return 0
-    if args.command == "cache":
-        return asyncio.run(_run_cache(args))
-    if args.command == "tokens":
-        report = asyncio.run(_schema_report())
-        _emit(report, args.pretty)
-        return 0
-    if args.command == "app":
-        return asyncio.run(_run_app(args))
-    return asyncio.run(_run_command(args))
+    try:
+        if args.command == "serve":
+            if args.http:
+                return _serve_http(args)
+            asyncio.run(_serve_stdio(args))
+            return 0
+        if args.command == "cache":
+            return asyncio.run(_run_cache(args))
+        if args.command == "tokens":
+            report = asyncio.run(_schema_report())
+            _emit(report, args.pretty)
+            return 0
+        if args.command == "app":
+            return asyncio.run(_run_app(args))
+        return asyncio.run(_run_command(args))
+    except ValidationError as exc:
+        print(f"invalid configuration: {_format_validation_error(exc)}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

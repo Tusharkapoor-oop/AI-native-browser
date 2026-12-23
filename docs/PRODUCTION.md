@@ -16,8 +16,8 @@ fresh-install smoke job.
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings |
 | Types | `mypy src/weblens` | pass, 0 issues in 88 source files |
 | Static security | `bandit -r src/weblens -ll -q` (Python 3.13, bandit 1.9.4) | pass, 0 medium+ findings (warnings only) |
-| Offline tests | `pytest tests -q --timeout=120` | 1885 collected, 0 failed, exit 0: Python 3.14 → 1869 passed, 16 skipped (skips are live-Chromium tests plus optional-dependency/platform guards) |
-| Coverage gate | `pytest tests --cov=weblens --cov-fail-under=90` | pass on Python 3.14: **92.39%** (13152 / 14236 statements, 1084 missing) |
+| Offline tests | `pytest tests -q --timeout=120` | 1893 collected, 0 failed, exit 0: Python 3.14 → 1877 passed, 16 skipped (skips are live-Chromium tests plus optional-dependency/platform guards) |
+| Coverage gate | `pytest tests --cov=weblens --cov-fail-under=90` | pass on Python 3.14: **92.29%** (13220 / 14324 statements, 1104 missing) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py` | 13 passed in real headless Chromium, run from the fresh-install venv against the installed wheel (Playwright 1.65.3) |
 | Packaging | `python -m build` (hatchling) | `ai_native_browser-0.3.0.tar.gz` + `ai_native_browser-0.3.0-py3-none-any.whl` |
 | Fresh install | clean Python 3.13 venv, `uv pip install dist/*.whl` | import ok, `weblens --version` → `weblens 0.3.0` |

@@ -452,6 +452,23 @@ async def test_route_handler_adblock_respects_additions_and_allowlist(tmp_path, 
     assert allowed.aborted is False
 
 
+async def test_route_handler_enforces_the_session_allowlist(settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page(allowed_domains=["example.com"])
+    handler = page.routes[0][1]
+
+    blocked = StubRoute("https://evil.example.net/collect", resource_type="fetch")
+    await handler(blocked)
+    assert blocked.aborted is True
+    assert blocked.continued is False
+
+    allowed = StubRoute("https://docs.example.com/page")
+    await handler(allowed)
+    assert allowed.continued is True
+    assert allowed.aborted is False
+
+
 async def test_route_handler_adblock_can_be_disabled(tmp_path, stub_playwright) -> None:
     recorder, holder = stub_playwright()
     disabled = Settings(

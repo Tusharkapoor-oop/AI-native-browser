@@ -227,6 +227,65 @@ def test_request_body_cap_is_bounded_by_default():
         Settings(http_max_request_body_bytes=512)
 
 
+def test_request_body_limit_middleware_rejects_declared_oversize():
+    import asyncio
+
+    from weblens.cli import _RequestBodyLimit
+
+    app_calls: list[str] = []
+    sent: list[dict] = []
+
+    async def inner(scope, receive, send):
+        app_calls.append(scope.get("path", ""))
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/browser/api/observe",
+        "headers": [(b"content-length", b"9999999")],
+    }
+    asyncio.run(_RequestBodyLimit(inner, max_bytes=1024)(scope, receive, send))
+    assert not app_calls
+    assert sent[0]["status"] == 413
+
+
+def test_request_body_limit_middleware_caps_chunked_bodies():
+    import asyncio
+
+    from weblens.cli import _RequestBodyLimit
+
+    chunks = [b"a" * 600, b"b" * 600]
+    index = 0
+    sent: list[dict] = []
+
+    async def receive():
+        nonlocal index
+        if index < len(chunks):
+            chunk = chunks[index]
+            index += 1
+            return {"type": "http.request", "body": chunk, "more_body": index < len(chunks)}
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def inner(scope, receive, send):
+        while True:
+            message = await receive()
+            if not message.get("more_body"):
+                break
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/browser/api/observe", "headers": []}
+    asyncio.run(_RequestBodyLimit(inner, max_bytes=1024)(scope, receive, send))
+    assert sent[0]["status"] == 413
+
+
 def test_serve_http_passes_request_body_cap_to_transport(monkeypatch):
     import uvicorn
     from starlette.applications import Starlette

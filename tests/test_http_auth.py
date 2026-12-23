@@ -2,15 +2,20 @@ from __future__ import annotations
 
 import argparse
 
+import pytest
+from pydantic import ValidationError
+
 from weblens.cli import (
     _ApiKeyAuth,
     _BearerAuth,
+    _format_validation_error,
     _is_public_http_request,
     _RateLimit,
     _readiness_payload,
     _SecurityHeaders,
     _serve_http,
 )
+from weblens.config import Settings
 from weblens.tenancy import ApiKeyRegistry, current_tenant
 
 
@@ -225,6 +230,29 @@ def test_readyz_is_public_and_read_only():
     assert not _is_public_http_request({"method": "POST", "path": "/readyz"})
     assert not _is_public_http_request({"method": "GET", "path": "/readyz/extra"})
     assert not _is_public_http_request({"method": "GET", "path": "/metrics"})
+
+
+def test_root_action_defaulting_to_search_is_not_public():
+    # The demo handler defaults a missing/blank action to "search", so a bare
+    # ``q`` with no action runs a search and must not bypass auth/limits. The
+    # empty landing page stays public.
+    assert _is_public_http_request({"method": "GET", "path": "/"})
+    assert _is_public_http_request({"method": "GET", "path": "/", "query_string": b"action=about"})
+    assert not _is_public_http_request({"method": "GET", "path": "/", "query_string": b"q=secret"})
+    assert not _is_public_http_request(
+        {"method": "GET", "path": "/", "query_string": b"action=&q=secret"}
+    )
+    assert not _is_public_http_request(
+        {"method": "GET", "path": "/", "query_string": b"action=search&q=secret"}
+    )
+
+
+def test_validation_error_summary_never_echoes_api_keys():
+    with pytest.raises(ValidationError) as info:
+        Settings(api_keys='{"me": "super-secret-key", broken')
+    summary = _format_validation_error(info.value)
+    assert "super-secret-key" not in summary
+    assert "api_keys" in summary
 
 
 async def test_bearer_middleware_allows_readyz():

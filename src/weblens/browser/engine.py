@@ -530,44 +530,68 @@ class BrowserEngine:
             viewport={"width": 1366, "height": 900},
             **self.headers.browser_context_kwargs("default", locale="en-US"),
         )
-        page = await context.new_page()
-        page.set_default_timeout(self.s.browser_timeout_s * 1000)
-        with contextlib.suppress(Exception):
-            await context.add_init_script(_STEALTH_INIT)
-        if self.adblock_enabled and self.adblock_cosmetic:
+        try:
+            page = await context.new_page()
+            page.set_default_timeout(self.s.browser_timeout_s * 1000)
             with contextlib.suppress(Exception):
-                await context.add_init_script(cosmetic_init_script())
-        page._weblens_state = {
-            "generation": 0,
-            "document_id": "doc-1",
-            "allowed": list(allowed_domains or []),
-            "url": str(getattr(page, "url", "") or ""),
-        }
+                await context.add_init_script(_STEALTH_INIT)
+            if self.adblock_enabled and self.adblock_cosmetic:
+                with contextlib.suppress(Exception):
+                    await context.add_init_script(cosmetic_init_script())
+            page._weblens_state = {
+                "generation": 0,
+                "document_id": "doc-1",
+                "allowed": list(allowed_domains or []),
+                "url": str(getattr(page, "url", "") or ""),
+            }
 
-        async def route_handler(route: Any) -> None:
-            try:
-                request = route.request
-                parts = urlsplit(request.url)
-                if parts.scheme not in {"http", "https"} or parts.username or parts.password:
+            async def route_handler(route: Any) -> None:
+                try:
+                    request = route.request
+                    parts = urlsplit(request.url)
+                    if parts.scheme not in {"http", "https"} or parts.username or parts.password:
+                        await route.abort()
+                        return
+                    self.policy.check_hostname(parts.hostname or "")
+                    self.policy.check_port(parts.port or (443 if parts.scheme == "https" else 80))
+                    # The session allowlist is not only checked before
+                    # ``navigate``: a click, form post or script redirect can
+                    # issue a request the runtime never sees. Abort it here, so
+                    # the allowlist is a network boundary rather than advice.
+                    state = getattr(page, "_weblens_state", None)
+                    allowed = list(state.get("allowed") or []) if isinstance(state, dict) else []
+                    if not host_allowed(parts.hostname or "", allowed):
+                        await route.abort()
+                        return
+                    if request.resource_type in {"image", "media", "font", "stylesheet"}:
+                        await route.abort()
+                        return
+                    if self.adblocker is not None and self.adblocker.blocks_url(request.url):
+                        await route.abort()
+                        return
+                    await route.continue_()
+                except Exception:
                     await route.abort()
-                    return
-                self.policy.check_hostname(parts.hostname or "")
-                self.policy.check_port(parts.port or (443 if parts.scheme == "https" else 80))
-                if request.resource_type in {"image", "media", "font", "stylesheet"}:
-                    await route.abort()
-                    return
-                if self.adblocker is not None and self.adblocker.blocks_url(request.url):
-                    await route.abort()
-                    return
-                await route.continue_()
-            except Exception:
-                await route.abort()
 
-        await page.route("**/*", route_handler)
-        return page
+            await page.route("**/*", route_handler)
+            return page
+        except Exception:
+            # A failure after ``new_context`` would otherwise leak the context
+            # (and its process/storage state) until the entire engine stops.
+            with contextlib.suppress(Exception):
+                await context.close()
+            raise
 
     async def close_page(self, page: Any) -> None:
-        await page.close()
+        context = getattr(page, "context", None)
+        try:
+            await page.close()
+        finally:
+            # Each page owns a fresh browser context (profile/storage); closing
+            # only the page would keep the context alive until process exit.
+            if context is not None:
+                with contextlib.suppress(Exception):
+                    await context.close()
 
     async def navigate(self, page: Any, url: str) -> None:
         self.policy.check_url(url)

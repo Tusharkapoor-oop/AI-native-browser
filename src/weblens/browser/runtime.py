@@ -997,6 +997,16 @@ class BrowserRuntime:
             snap = await self._snapshot(session)
             elements: list[dict[str, Any]] = list(snap.elements) if snap is not None else []
             mutating = is_mutating(node, kind=action, elements=elements)
+            # ``press`` with Enter (the default key) submits a focused form just
+            # like ``submit``. Gate the submit-like keys instead of every key so
+            # harmless presses such as Tab or Escape stay read-only.
+            if action is ActionKind.PRESS and (value or "Enter").strip().lower() in {
+                "enter",
+                "return",
+                "numpadenter",
+                "space",
+            }:
+                mutating = True
             # Typing into a password/token field is sensitive even when the
             # caller did not set the flag: the value must be held server-side,
             # gated by approval, and never echoed in the preview.

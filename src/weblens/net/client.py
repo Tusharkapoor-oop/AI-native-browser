@@ -564,7 +564,7 @@ class SafeFetcher:
             raise FetchError(f"circuit open for {host}", code=ErrCode.HTTP, retryable=True)
         await self.rate_limiter.wait_slot(host)
         max_attempts = self.s.request_max_attempts
-        span = self.telemetry.start(url=url, method=method, host=host)
+        span = self.telemetry.start(url=redact_url(url), method=method, host=host)
         # Rotate headers per host (and per attempt via jitter) and remember the
         # profile for telemetry + browser context reuse.
         attempt = 1

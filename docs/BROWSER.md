@@ -37,7 +37,7 @@ weblens serve --http --profile full
 Playwright is an optional extra:
 
 ```bash
-pip install 'weblens[browser]'
+pip install 'ai-native-browser[browser]'
 playwright install chromium
 ```
 
@@ -245,6 +245,8 @@ unverified step is how an agent submits a form twice. Final status is one of:
 |---|---|
 | `ok` | Every step dispatched and every post-condition was observed. |
 | `partial` | Every step dispatched; at least one post-condition was not observed. |
+| `awaiting_approval` | A step needs human approval; the job paused before dispatch. |
+| `awaiting_human` | The operator took the page over manually; the job paused without closing the session. |
 | `blocked` | A bot wall stopped the run. |
 | `failed` | A step raised; the job stopped there. |
 | `cancelled` | Cancelled by the caller, or the session died mid-run. |
@@ -434,13 +436,13 @@ is reported as `blocked`; it is never worked around.
 
 ## Seeded local benchmark
 
-`weblens/benchmarks/browser_benchmark.py` runs 30 seeded deterministic
+`benchmarks/browser_benchmark.py` runs 30 seeded deterministic
 local-fixture tasks per scenario per arm against one `127.0.0.1` origin: the
 governed runtime versus a direct Playwright script. Both controllers are
 scripted (tokens = 0), the browser is warm, one warm-up round is discarded, and
 the arms run in alternating order by seed to avoid a simple time-order
 confound. Environment: Python 3.14.0, Windows-11-10.0.26300-SP0, Playwright
-1.65.3. Results: `weblens/benchmarks/results/browser_benchmark.{json,md}`.
+1.65.3. Results: `benchmarks/results/browser_benchmark.{json,md}`.
 
 | scenario | metric | governed | naive Playwright |
 | --- | --- | --- | --- |
@@ -456,7 +458,6 @@ confound. Environment: Python 3.14.0, Windows-11-10.0.26300-SP0, Playwright
 | crash_recovery | interrupted effect surfaced | 100% | n/a (no journal) |
 
 ```bash
-cd weblens
 python benchmarks/browser_benchmark.py --seeds 30
 ```
 
@@ -486,25 +487,25 @@ without replaying it. No comparative leadership claim is made.
 | `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `net/browser_proxy.py` | Loopback egress proxy used by Chromium (pinned DNS/SSRF validation). |
 | `mcp_server.py` | `_install_browser_tools` — opt-in registration. |
-| `weblens/benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
+| `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
 
 ## Tests
 
 ```bash
-pytest weblens/tests/test_browser_engine.py \
-       weblens/tests/test_browser_runtime.py \
-       weblens/tests/test_browser_jobs.py \
-       weblens/tests/test_browser_handoff.py \
-       weblens/tests/test_browser_recovery.py \
-       weblens/tests/test_browser_decision.py \
-       weblens/tests/test_browser_dashboard.py \
-       weblens/tests/test_browser_mcp.py
+pytest tests/test_browser_engine.py \
+       tests/test_browser_runtime.py \
+       tests/test_browser_jobs.py \
+       tests/test_browser_handoff.py \
+       tests/test_browser_recovery.py \
+       tests/test_browser_decision.py \
+       tests/test_browser_dashboard.py \
+       tests/test_browser_mcp.py
 
 # live Chromium suites (real browser binary required; set PLAYWRIGHT_BROWSERS_PATH
 # when Chromium lives in a non-default cache)
-WEBLENS_LIVE_BROWSER=1 pytest weblens/tests/test_browser_optional.py \
-       weblens/tests/test_browser_live_security.py \
-       weblens/tests/test_browser_hostile_live.py
+WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
+       tests/test_browser_live_security.py \
+       tests/test_browser_hostile_live.py
 ```
 
 `test_browser_engine.py` runs the real engine against a stub Playwright, so the

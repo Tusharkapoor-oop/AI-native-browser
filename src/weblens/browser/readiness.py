@@ -201,7 +201,7 @@ def collect_browser_readiness(
     if enabled:
         if not has_playwright:
             issues.append("playwright_not_installed")
-            hints.append("install with: pip install 'ai-native-browser[browser]' (or weblens[browser])")
+            hints.append("install with: pip install 'ai-native-browser[browser]'")
         if not has_chromium:
             issues.append("chromium_not_installed")
             hints.append(

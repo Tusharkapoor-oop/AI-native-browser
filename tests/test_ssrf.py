@@ -83,6 +83,12 @@ def test_blocked_port_raises_blocked_url_error_not_valueerror(settings):
         p.check_url("http://x:99999/")
 
 
+def test_negative_dotted_host_is_rejected_as_a_typed_error(policy):
+    # "1.2.3.-1" used to reach IPv4Address(-1) and raise AddressValueError.
+    with pytest.raises(BlockedURLError, match="invalid hostname"):
+        policy.check_hostname("1.2.3.-1")
+
+
 def test_check_hostname_blocks_private_ip_literals(policy):
     with pytest.raises(BlockedURLError):
         policy.check_hostname("127.0.0.1")

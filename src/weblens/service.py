@@ -203,6 +203,11 @@ class WebLens:
         return runner
 
     async def close(self) -> None:
+        runner = getattr(self, "_browser_runner", None)
+        if runner is not None:
+            shutdown = getattr(runner, "shutdown", None)
+            if shutdown is not None:
+                await shutdown()
         browser = getattr(self, "_browser_runtime", None)
         if browser is not None:
             await browser.shutdown()
@@ -727,7 +732,7 @@ class WebLens:
         }
         if self.s.browser_agent_enabled and not (has_playwright and chromium_ready):
             browser_agent["hint"] = (
-                "install with: pip install 'weblens[browser]' then: playwright install chromium "
+                "install with: pip install 'ai-native-browser[browser]' then: playwright install chromium "
                 "(or point PLAYWRIGHT_BROWSERS_PATH at an existing browser cache)"
             )
         from .browser.readiness import collect_browser_readiness

@@ -35,12 +35,13 @@ pip install -e ".[dev,browser]"
 playwright install chromium
 
 # 2. Enable the browser tools (and optionally the watch UI)
+#    PowerShell: use $env:NAME="value" instead of export.
 export WEBLENS_BROWSER_AGENT_ENABLED=true
 export WEBLENS_BROWSER_DASHBOARD_ENABLED=true
 export WEBLENS_API_KEYS='{"me":"a-long-api-key"}'
 
-# 3. Run the MCP server (stdio by default)
-weblens serve --profile full
+# 3. Run the HTTP server (MCP at /mcp, watch UI at /browser with X-API-Key)
+weblens serve --http --profile full
 ```
 
 Without Playwright the tools still register, but opening a page fails with a
@@ -204,6 +205,7 @@ an unverified step is how an agent submits a form twice.
 | `ok` | Every step dispatched and every post-condition was observed. |
 | `partial` | Every step dispatched; at least one post-condition was not observed. |
 | `awaiting_approval` | A step needs human approval; the job paused before dispatch. |
+| `awaiting_human` | The operator took the page over manually; the job paused without closing the session. |
 | `blocked` | A bot wall or challenge stopped the run. |
 | `failed` | A step raised; the job stopped there. |
 | `cancelled` | Cancelled by the caller, or the session died mid-run. |
@@ -392,7 +394,7 @@ out of scope for this package.
 
 ## Status and known limits
 
-This is a working v0.2 implementation, not a claim of comparative leadership.
+This is a working v0.3.0 implementation, not a claim of comparative leadership.
 
 - Core runtime, egress hardening, approval binding, goal runner, handoff,
   dashboard, redaction, MCP surface, secret-free crash recovery journal,

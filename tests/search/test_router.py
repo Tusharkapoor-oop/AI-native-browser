@@ -756,6 +756,41 @@ async def test_provider_timeout_before_request_deadline_still_trips_cooldown(tmp
 
 
 @pytest.mark.asyncio
+async def test_provider_raised_timeout_under_a_deadline_cap_is_a_real_failure(tmp_path):
+    # The deadline clamps the provider-local wait_for timeout (remaining 5s is
+    # below the 6s provider timeout), but a provider that raises TimeoutError
+    # on its own is unhealthy, not a request-imposed cut. Only cancellation of
+    # the inner task by wait_for proves the deadline cut it.
+    settings = Settings(
+        cache_dir=tmp_path / "cache",
+        cache_enabled=False,
+        search_providers="ddg",
+        supplement_providers="",
+        search_mode="fuse",
+        search_deadline_s=5.0,
+        use_official_source_hints=False,
+    )
+    router = SearchRouter(settings, fetcher=None)  # type: ignore[arg-type]
+
+    class InstantTimeoutProvider(FakeProvider):
+        async def search(self, query: str, **kwargs):
+            self.calls += 1
+            raise TimeoutError("provider-local timeout")
+
+    slow = InstantTimeoutProvider("slow", [])
+    good = FakeProvider(
+        "good",
+        [hit("Python asyncio", "https://docs.python.org/3/library/asyncio.html", "python asyncio")],
+    )
+    router._providers = [slow, good]
+
+    out = await router.search("python asyncio", k=5)
+    assert out.failures["slow"] == "timeout"
+    assert not any(w.startswith("deadline_cut:") for w in out.warnings)
+    assert router._provider_failures.get("slow") == 1
+
+
+@pytest.mark.asyncio
 async def test_router_does_not_mark_good_results_partial_for_one_failed_provider(tmp_path):
     settings = Settings(
         cache_dir=tmp_path / "cache",

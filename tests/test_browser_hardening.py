@@ -83,6 +83,24 @@ async def _open(runtime: BrowserRuntime) -> tuple[str, str]:
     return created["session_id"], created["lease"]
 
 
+# ==================== submit-like key presses =================================
+
+
+async def test_press_enter_requires_approval_but_tab_does_not() -> None:
+    runtime = BrowserRuntime(_settings(), adapter=FakeBrowserEngine())
+    sid, lease = await _open(runtime)
+
+    enter = await runtime.prepare_action(MINE, sid, lease, "press", node="e1", value="Enter")
+    assert enter.approval_id is not None
+
+    # A blank value defaults to Enter in the engine, so it submits too.
+    defaulted = await runtime.prepare_action(MINE, sid, lease, "press", node="e1")
+    assert defaulted.approval_id is not None
+
+    tab = await runtime.prepare_action(MINE, sid, lease, "press", node="e1", value="Tab")
+    assert tab.approval_id is None
+
+
 # ==================== DOM drift ===============================================
 
 

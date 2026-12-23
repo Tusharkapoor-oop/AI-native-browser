@@ -81,6 +81,10 @@ def _numeric_ipv4(host: str) -> str | None:
         except ValueError:
             # Not numeric: this is an ordinary DNS name such as "example.com".
             return None
+        if value < 0:
+            # "-1" is not a valid IPv4 part; without this guard it reaches
+            # IPv4Address() and raises an uncaught AddressValueError.
+            return None
         values.append(value)
     if len(values) < 2:
         # A bare integer is a whole address ("2130706433").
@@ -144,6 +148,8 @@ class DestinationPolicy:
             return
         if h in BLOCKED_HOSTNAMES or any(h.endswith(sfx) for sfx in BLOCKED_SUFFIXES):
             raise BlockedURLError(f"blocked hostname: {h}")
+        if any(not label or label.startswith("-") or label.endswith("-") for label in h.split(".")):
+            raise BlockedURLError(f"invalid hostname: {h}")
         # Literal IPs bypass DNS; validate them here as well as at connect time
         # so browser routing (which cannot use our httpcore backend) is covered.
         try:

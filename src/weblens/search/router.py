@@ -1400,17 +1400,17 @@ class SearchRouter:
                 remaining = max(0.001, limit_at - time.monotonic())
                 deadline_limited = remaining <= timeout
                 timeout = min(timeout, remaining)
-            try:
-                raw = await asyncio.wait_for(
-                    p.search(  # type: ignore[attr-defined]
-                        q,
-                        k=max(k, 8),
-                        freshness=freshness,
-                        domains=domains,
-                        exclude_domains=exclude_domains,
-                    ),
-                    timeout=timeout,
+            inner = asyncio.ensure_future(
+                p.search(  # type: ignore[attr-defined]
+                    q,
+                    k=max(k, 8),
+                    freshness=freshness,
+                    domains=domains,
+                    exclude_domains=exclude_domains,
                 )
+            )
+            try:
+                raw = await asyncio.wait_for(inner, timeout=timeout)
                 duration = (time.perf_counter() - p_start) * 1000
                 METRICS.record_provider_timing(name, duration, status="ok")
                 return name, accept(raw), None, duration
@@ -1421,11 +1421,17 @@ class SearchRouter:
                     and deadline_limited
                     and isinstance(e, TimeoutError)
                     and deadline is not None
-                    and time.monotonic() >= deadline
+                    and inner.cancelled()
                 ):
-                    # The provider-local wait_for can finish at the same instant
-                    # as the shared wait, leaving no pending task to cancel. Mark
-                    # this task too: a timed-out partial pool must not be cached.
+                    # ``wait_for`` cancels the inner task when its own timer
+                    # fires. That is true even on Windows/Python 3.11 where the
+                    # loop timer may fire a fraction of a millisecond before
+                    # ``time.monotonic()`` reaches ``deadline``; checking the
+                    # cancellation rather than the wall clock keeps a
+                    # request-imposed cut from being recorded as a provider
+                    # failure (which would poison the shared circuit breaker).
+                    # A provider that raises TimeoutError on its own leaves
+                    # ``inner`` finished, not cancelled, and still trips cooldown.
                     timed_out.add(asyncio.current_task())
                 status = (
                     "timeout"
@@ -1513,8 +1519,11 @@ class SearchRouter:
                         outcome.warnings.append("early_stop:" + ",".join(cancelled))
                 elif hard_pass:
                     # A total budget is hard: no fresh clock for a thin pool.
-                    timed_out = set(pending)
-                    cancelled = sorted(tasks[task] for task in timed_out)
+                    # ``update`` rather than rebinding: ``one()`` records a
+                    # deadline-limited inner timeout against the same set, and
+                    # replacing it here would discard that already-finished cut.
+                    timed_out.update(pending)
+                    cancelled = sorted(tasks[task] for task in pending)
                     for task in timed_out:
                         task.cancel()
                     await asyncio.gather(*timed_out, return_exceptions=True)
