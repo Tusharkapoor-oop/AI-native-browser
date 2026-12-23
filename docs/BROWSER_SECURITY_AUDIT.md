@@ -1,7 +1,7 @@
 # Browser Stack Adversarial Audit
 
 Run date: 2026-12-05
-Suite: `weblens/tests/test_browser_security.py`, `weblens/tests/test_browser_dashboard_security.py`
+Suite: `tests/test_browser_security.py`, `tests/test_browser_dashboard_security.py`
 Result: **243 attacks executed, 243 pass. 5 real vulnerabilities found and fixed.**
 
 Everything below is what the test suite proves, not what the design intends. Each
@@ -58,7 +58,7 @@ WHATWG URL parser — and glibc's resolver, on Linux — accepts all of them as
 yes. On Windows, `getaddrinfo` happens to fail, so the hole was latent on the
 development host and live in production on Linux.
 
-**Fix.** Added `_numeric_ipv4()` to `weblens/net/ssrf.py`: a WHATWG-compatible
+**Fix.** Added `_numeric_ipv4()` to `src/weblens/net/ssrf.py`: a WHATWG-compatible
 parser that folds hex, octal, dotted-short and bare-integer forms to a
 dotted-quad, then hands the result to the existing `check_ip`. Applied in
 `check_hostname` before any DNS name comparison. Covered by
@@ -203,8 +203,8 @@ These were attacked and did not break; they are locked in as regression tests.
 ## Reproduce
 
 ```powershell
-cd "C:\Users\ACER\Downloads\Broswer for ai agnets\weblens"
-.\.venv\Scripts\python.exe -m pytest tests/test_browser_security.py tests/test_browser_dashboard_security.py -v
+# From the repository root, after: pip install -e ".[dev,browser]"
+python -m pytest tests/test_browser_security.py tests/test_browser_dashboard_security.py -v
 ```
 
 At the first-pass snapshot: full suite `1559 passed, 2 skipped`. Coverage on
@@ -288,7 +288,7 @@ Fourteen defects were found and fixed in `net/client.py`, `browser/redaction.py`
 
 ## Stage 6 — Benchmark validity audit
 
-The local fixture benchmark (`weblens/benchmarks/browser_benchmark.py`) was
+The local fixture benchmark (`benchmarks/browser_benchmark.py`) was
 reviewed and corrected before publishing numbers: 30 seeds per scenario per arm,
 warm browser, one discarded warm-up, arms interleaved by seed, server-side
 completion signal, and a drift fixture that replaces the pay button with the

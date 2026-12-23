@@ -323,7 +323,10 @@ class WebLens:
             return {
                 "status": "error",
                 "err": str(ErrCode.INTERNAL),
-                "msg": f"{type(e).__name__}: {str(e)[:180]}",
+                # Never echo str(exc) to the caller: it can embed internal URLs,
+                # filesystem paths or provider configuration. The full error is
+                # already logged server-side.
+                "msg": f"{type(e).__name__}: internal error",
                 "retry": False,
             }
 
@@ -742,15 +745,23 @@ class WebLens:
             playwright_available=has_playwright,
             chromium_ready=chromium_ready,
         )
+        browser_available = bool(has_playwright and chromium_ready and self.s.allow_browser)
+        browser_agent_ok = not self.s.browser_agent_enabled or bool(has_playwright and chromium_ready)
+        browser_ok = not self.s.allow_browser or bool(has_playwright and chromium_ready)
         info: dict[str, Any] = {
-            "ok": True,
+            "ok": (
+                bool(self.router.provider_names)
+                and isinstance(cache_stats, dict)
+                and browser_agent_ok
+                and browser_ok
+            ),
             "version": __version__,
             "python": platform.python_version(),
             "platform": f"{platform.system()} {platform.release()}",
             "providers": self.router.provider_names,
             "provider_health": _provider_health(self.router),
             "unavailable": self.router.unavailable,
-            "browser": has_playwright and self.s.allow_browser,
+            "browser": browser_available,
             "browser_agent": browser_agent,
             "browser_readiness": browser_readiness,
             "http": {
@@ -780,4 +791,6 @@ class WebLens:
                 "providers": res.get("prov", []),
                 "error": res.get("err"),
             }
+            if res.get("status") == "error":
+                info["ok"] = False
         return info

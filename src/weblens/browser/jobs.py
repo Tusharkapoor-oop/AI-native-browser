@@ -409,6 +409,11 @@ class GoalRunner:
         except Exception:
             pass
         if close_on_finish:
+            # Never close a session whose returned approval ticket or manual
+            # takeover is still waiting on a human: closing deletes it and
+            # invalidates the ticket or discards the takeover's state.
+            if job.status in {"awaiting_approval", "awaiting_human"}:
+                return
             try:
                 # Never close a session a human is currently driving: that
                 # would discard the state their manual takeover is building.

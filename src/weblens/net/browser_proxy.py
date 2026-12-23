@@ -103,7 +103,7 @@ class BrowserEgressProxy:
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.debug("browser proxy rejected a request", exc_info=True)
+            log.debug("browser proxy rejected a request")
             await self._send_error(writer, 400, "Bad Request")
         finally:
             if task is not None:
@@ -174,7 +174,7 @@ class BrowserEgressProxy:
             raise
         except Exception:
             if not established:
-                log.debug("browser proxy CONNECT failed", exc_info=True)
+                log.debug("browser proxy CONNECT failed")
                 await self._send_error(writer, 502, "Bad Gateway")
         finally:
             if upstream is not None:

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from pydantic import ValidationError
 
 from . import __version__
-from .config import Settings, get_settings
+from .config import _DEFAULT_ALLOWED_HOSTS, Settings, get_settings
 from .ratelimit import TenantRateLimiter, rate_limit_key, trusted_client_ip
 from .service import WebLens
 from .tenancy import ApiKeyRegistry, current_tenant
@@ -72,12 +72,20 @@ def _is_public_http_request(scope: dict[str, Any]) -> bool:
     raw_query = scope.get("query_string") or b""
     query = raw_query.decode("latin-1") if isinstance(raw_query, bytes) else str(raw_query)
     params = parse_qs(query)
-    action = ((params.get("action") or [""])[0]).strip().lower()
+
+    def _last(name: str) -> str:
+        # Starlette's request.query_params.get() returns the *last* duplicate
+        # value. Matching the first value let ``?action=about&action=search``
+        # look public here while the demo handler ran a search.
+        values = params.get(name) or [""]
+        return str(values[-1]).strip().lower()
+
+    action = _last("action")
     if not action:
         # The demo handler defaults a blank action to "search" and only runs a
         # search when ``q`` is non-empty. Keep the landing page public, but a
         # query with no action is a search and must not skip auth/limits.
-        return not ((params.get("q") or [""])[0]).strip()
+        return not _last("q")
     return action not in {"search", "extract", "research"}
 
 
@@ -137,6 +145,8 @@ async def _run_command(args: argparse.Namespace) -> int:
     finally:
         await service.close()
     _emit(payload, getattr(args, "pretty", False))
+    if getattr(args, "command", None) == "doctor" and not payload.get("ok", True):
+        return 1
     return 1 if payload.get("status") == "error" else 0
 
 
@@ -512,7 +522,10 @@ class _RateLimit:
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
             return await self.app(scope, receive, send)
-        if _is_public_http_request(scope):
+        # /readyz stays unauthenticated but is still metered: every probe walks
+        # the cache stats query, so an unmetered route is an amplification and
+        # SQLite-load vector on a public listener.
+        if _is_public_http_request(scope) and scope.get("path") != "/readyz":
             return await self.app(scope, receive, send)
 
         raw_state = scope.get("state")
@@ -676,9 +689,9 @@ def _serve_http(args: argparse.Namespace) -> int:
         )
         return 2
 
-    transport_security = (
-        _transport_security_settings(settings) if settings.allowed_hosts or settings.allowed_origins else None
-    )
+    # Protection is always on unless "*" is an explicit opt-out; a blank
+    # WEBLENS_ALLOWED_HOSTS falls back to loopback rather than disabling it.
+    transport_security = _transport_security_settings(settings)
     host_allowlist = _http_route_host_allowlist(settings)
 
     service = WebLens(settings)
@@ -768,6 +781,12 @@ def _serve_http(args: argparse.Namespace) -> int:
             port=port,
             log_level=(args.log_level or settings.log_level).lower(),
             access_log=False,
+            # Starlette's own trust decision lives in _ApiKeyAuth/_RateLimit
+            # (driven by WEBLENS_TRUST_PROXY_HEADERS). Uvicorn's default
+            # ProxyHeadersMiddleware trusts X-Forwarded-For from 127.0.0.1 and
+            # rewrites scope["client"], which would silently defeat that
+            # default-off setting.
+            proxy_headers=False,
         )
         uv = uvicorn.Server(config)
         try:
@@ -787,15 +806,22 @@ def _serve_http(args: argparse.Namespace) -> int:
 
 async def _run_app(args: argparse.Namespace) -> int:
     service = WebLens()
+    payload: dict[str, Any]
     try:
         if args.app_name == "crawl2rag":
             from .apps.crawl2rag import Crawl2RAG
 
             kb = Crawl2RAG(service)
             if args.action == "ingest":
-                payload = await kb.ingest(args.target, max_pages=args.max_pages)
+                if not str(args.target or "").strip():
+                    payload = {"status": "error", "msg": "crawl2rag ingest requires a URL target"}
+                else:
+                    payload = await kb.ingest(args.target, max_pages=args.max_pages)
             elif args.action == "query":
-                payload = await kb.query(args.target, top_k=args.top_k)
+                if not str(args.target or "").strip():
+                    payload = {"status": "error", "msg": "crawl2rag query requires a question"}
+                else:
+                    payload = await kb.query(args.target, top_k=args.top_k)
             else:
                 payload = kb.stats()
         elif args.app_name == "company":
@@ -843,12 +869,18 @@ async def _run_app(args: argparse.Namespace) -> int:
             from .apps.sheets import SheetsEnricher
 
             col_specs = {}
-            for c in args.col:
-                if "=" in c:
+            bad_cols = [c for c in args.col if "=" not in c or not c.split("=", 1)[0].strip()]
+            if bad_cols:
+                payload = {
+                    "status": "error",
+                    "msg": "each --col must use the format col_name=prompt",
+                }
+            else:
+                for c in args.col:
                     k, v = c.split("=", 1)
                     col_specs[k.strip()] = v.strip()
-            enricher = SheetsEnricher(service)
-            payload = await enricher.process_csv(args.input_csv, args.output_csv, col_specs)
+                enricher = SheetsEnricher(service)
+                payload = await enricher.process_csv(args.input_csv, args.output_csv, col_specs)
         elif args.app_name == "tutorial":
             from .apps.tutorial_101 import run_tutorial
 
@@ -908,10 +940,15 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("serve", help="run the MCP server (stdio by default)")
-    s.add_argument("--profile", choices=["core", "research", "full"], default=None, help="tool profile")
+    s.add_argument(
+        "--profile",
+        choices=["core", "research", "full"],
+        default=None,
+        help="tool profile (default: WEBLENS_MCP_PROFILE or core)",
+    )
     s.add_argument("--http", action="store_true", help="serve streamable HTTP instead of stdio")
-    s.add_argument("--host", default=None)
-    s.add_argument("--port", type=int, default=None)
+    s.add_argument("--host", default=None, help="bind address (default: WEBLENS_HTTP_HOST or 127.0.0.1)")
+    s.add_argument("--port", type=int, default=None, help="TCP port (default: WEBLENS_HTTP_PORT or 8765)")
     s.add_argument("--token", default=None, help="bearer token for HTTP")
     s.add_argument(
         "--stateful",
@@ -985,7 +1022,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # crawl2rag
     a_c2r = ap_sub.add_parser("crawl2rag", help="query or ingest into a local knowledge base")
     a_c2r.add_argument("action", choices=["ingest", "query", "stats"])
-    a_c2r.add_argument("target", help="URL to ingest or question to query")
+    a_c2r.add_argument("target", nargs="?", default="", help="URL to ingest or question to query (unused by stats)")
     a_c2r.add_argument("--max-pages", type=int, default=10)
     a_c2r.add_argument("--top-k", type=int, default=5)
     a_c2r.add_argument("--pretty", action="store_true")
@@ -1066,29 +1103,44 @@ def _expand_allowed_hosts(hosts: list[str]) -> list[str]:
     return allowed_hosts
 
 
+def _configured_hosts(settings) -> list[str]:
+    """Allowed host entries, defaulting to loopback when the setting is blank."""
+
+    prop = getattr(settings, "mcp_host_allowlist", None)
+    if isinstance(prop, (list, tuple)) and prop:
+        return [str(h).strip() for h in prop if str(h).strip()]
+    raw = getattr(settings, "allowed_hosts", "") or ""
+    hosts = [h.strip() for h in str(raw).split(",") if h.strip()]
+    return hosts or list(_DEFAULT_ALLOWED_HOSTS)
+
+
+def _configured_origins(settings) -> list[str]:
+    prop = getattr(settings, "origin_allowlist", None)
+    if isinstance(prop, (list, tuple)):
+        return [str(o).strip() for o in prop if str(o).strip()]
+    raw = getattr(settings, "allowed_origins", "") or ""
+    return [o.strip() for o in str(raw).split(",") if o.strip()]
+
+
 def _http_route_host_allowlist(settings: Settings) -> list[str] | None:
     """Host patterns accepted on the non-MCP HTTP routes.
 
     ``/healthz``, ``/readyz``, ``/metrics`` and ``/`` bypass the MCP transport,
     which is the only place ``Host`` used to be validated. Return the same
     expanded exact/``host:*`` list for those routes, or ``None`` when no
-    restriction applies (nothing configured or the explicit ``*`` escape
-    hatch).
+    restriction applies (the explicit ``*`` escape hatch). A blank setting is
+    treated as loopback-only, never as "no restriction".
     """
-    hosts = [h.strip() for h in settings.allowed_hosts.split(",") if h.strip()]
-    if not hosts or "*" in hosts:
+    hosts = _configured_hosts(settings)
+    if "*" in hosts:
         return None
     return _expand_allowed_hosts(hosts)
 
 
 def _transport_security_settings(settings: Settings):
     """Build MCP TransportSecuritySettings from configured allowed hosts/origins."""
-    hosts = [h.strip() for h in settings.allowed_hosts.split(",") if h.strip()]
-    origins = [o.strip() for o in settings.allowed_origins.split(",") if o.strip()]
-    if not hosts and not origins:
-        # Let the MCP transport apply its own defaults rather than enabling
-        # DNS-rebinding protection with an empty allowlist.
-        return None
+    hosts = _configured_hosts(settings)
+    origins = _configured_origins(settings)
 
     from mcp.server.transport_security import TransportSecuritySettings
 
@@ -1120,7 +1172,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "tokens":
             report = asyncio.run(_schema_report())
             _emit(report, args.pretty)
-            return 0
+            return 0 if report.get("within_budget", True) else 1
         if args.command == "app":
             return asyncio.run(_run_app(args))
         return asyncio.run(_run_command(args))

@@ -64,7 +64,7 @@ def test_metrics_records_cancellation_separately_from_errors():
     tool = m.as_dict()["tools"]["by_tool"]["web_search"]
     assert tool["cancelled"] == 1
     assert tool["errors"] == 0
-    assert 'weblens_tool_cancelled_total_total{tool="web_search"} 1' in m.prometheus()
+    assert 'weblens_tool_cancelled_total{tool="web_search"} 1' in m.prometheus()
 
 
 def test_metrics_prometheus_includes_tool_series():
@@ -73,5 +73,6 @@ def test_metrics_prometheus_includes_tool_series():
     m.record_tool_timing("extract_url", 5.0, status="error")
     text = m.prometheus()
     assert 'weblens_tool_call_duration_ms_bucket{le="10.0",tool="extract_url"}' in text
-    assert "weblens_tool_calls_total_total 2" in text
-    assert 'weblens_tool_errors_total_total{tool="extract_url"} 1' in text
+    assert "weblens_tool_calls_total 2" in text
+    assert 'weblens_tool_errors_total{tool="extract_url"} 1' in text
+    assert "_total_total" not in text

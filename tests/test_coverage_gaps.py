@@ -63,8 +63,9 @@ def test_metrics_disabled_paths_extra_and_research_defaults():
     assert data["extra"] == {"build": {"commit": "abc"}}
     assert data["research"] == {"iterations": 1, "searches": 1}
     text = enabled.prometheus()
-    assert "weblens_research_iterations_total_total 1" in text
-    assert "weblens_research_searches_total_total 1" in text
+    assert "weblens_research_iterations_total 1" in text
+    assert "weblens_research_searches_total 1" in text
+    assert "_total_total" not in text
 
 
 def test_metrics_time_provider_is_a_context_manager():
@@ -160,7 +161,7 @@ def test_try_attach_prometheus_mirrors_timings_into_fake_registry(monkeypatch):
     assert histogram.labels_arg == ["provider"]
     assert isinstance(histogram.registry, FakeRegistry)
     assert histogram.label_kwargs == {"provider": "fake-provider"}
-    assert histogram.values == [1.5, 0.025]
+    assert histogram.values == [1500.0, 25.0]
     counter = counters[0]
     assert counter.name == "weblens_provider_failures_total"
     assert isinstance(counter.registry, FakeRegistry)

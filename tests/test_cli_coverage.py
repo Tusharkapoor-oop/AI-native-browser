@@ -401,9 +401,13 @@ def test_transport_security_settings(hosts, origins, expected_enable):
     assert ts.enable_dns_rebinding_protection is expected_enable
 
 
-def test_transport_security_settings_empty():
+def test_transport_security_settings_empty_falls_back_to_loopback():
     settings = SimpleNamespace(allowed_hosts="", allowed_origins="")
-    assert cli._transport_security_settings(settings) is None
+    ts = cli._transport_security_settings(settings)
+    assert ts is not None, "blank hosts must not disable DNS-rebinding protection"
+    assert ts.enable_dns_rebinding_protection is True
+    assert "localhost" in ts.allowed_hosts
+    assert "localhost:*" in ts.allowed_hosts
 
 
 def test_main_routes(monkeypatch):

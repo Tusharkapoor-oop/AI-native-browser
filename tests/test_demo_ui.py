@@ -3,36 +3,64 @@ from __future__ import annotations
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
+from weblens import __version__
 from weblens.cli import _ApiKeyAuth, _RateLimit
 from weblens.demo import handle_demo_request
+from weblens.errors import ErrCode, WebLensError
 from weblens.tenancy import ApiKeyRegistry
 
 
 class DummyService:
     async def search(self, query: str, max_results: int = 5):
         return {
-            "results": [
+            "status": "ok",
+            "q": query,
+            "n": 1,
+            "res": [
                 {
-                    "title": f"Result for {query}",
-                    "url": "https://example.org/test",
-                    "snippet": "Test snippet content",
-                    "provider": "mock",
-                    "score": 0.95,
+                    "t": f"Result for {query}",
+                    "u": "https://example.org/test",
+                    "s": "Test snippet content",
+                    "p": "mock",
                 }
-            ]
+            ],
+            "tok": 42,
         }
 
     async def extract(self, url: str):
         return {
-            "title": "Extracted Page",
-            "url": url,
-            "markdown": "# Heading\n\nContent paragraph.",
+            "status": "ok",
+            "u": url,
+            "t": "Extracted Page",
+            "ps": [
+                {
+                    "u": url,
+                    "at": "2026-01-01T00:00:00Z",
+                    "x": "# Heading\n\nContent paragraph.",
+                    "s": [0, 29],
+                    "h": "Heading",
+                }
+            ],
+            "tok": 42,
         }
 
     async def deep_research(self, query: str, max_tokens: int = 1000):
         return {
-            "report": f"Synthesized research for {query}",
-            "sources": ["https://example.org/source1"],
+            "status": "ok",
+            "q": query,
+            "n": 1,
+            "f": [
+                {
+                    "c": f"Synthesized research for {query}",
+                    "u": "https://example.org/source1",
+                    "t": "Source One",
+                    "at": "2026-01-01T00:00:00Z",
+                    "s": [0, 12],
+                }
+            ],
+            "gaps": ["no_source_for:missing"],
+            "searched": 1,
+            "tok": 42,
         }
 
 
@@ -59,6 +87,8 @@ async def test_demo_home_render():
     assert "WebLens" in body
     assert "Server Online" in body
     assert "/mcp" in body
+    assert f"v{__version__}" in body
+    assert "unkown0022" not in body
 
 
 async def test_demo_search_action():
@@ -70,6 +100,7 @@ async def test_demo_search_action():
     assert "Result for python" in body
     assert "https://example.org/test" in body
     assert "Test snippet content" in body
+    assert "Search Results (1)" in body
 
 
 async def test_demo_extract_action():
@@ -90,18 +121,66 @@ async def test_demo_research_action():
     body = resp.body.decode("utf-8")
     assert "Synthesized research for quantum" in body
     assert "https://example.org/source1" in body
+    assert "no_source_for:missing" in body
 
 
 async def test_demo_error_resilience():
     class FailingService:
         async def search(self, q: str, max_results: int = 5):
-            raise RuntimeError("upstream timeout")
+            raise RuntimeError("upstream timeout with https://internal.example/?token=secret")
 
     req = _make_request(query_string=b"action=search&q=fail")
     resp = await handle_demo_request(req, FailingService())
     assert resp.status_code == 200
     body = resp.body.decode("utf-8")
-    assert "Search failed: upstream timeout" in body
+    assert "Search failed: internal error (RuntimeError)" in body
+    assert "upstream timeout" not in body
+    assert "token=secret" not in body
+
+
+async def test_demo_surfaces_caller_safe_weblens_error():
+    class BadInputService:
+        async def extract(self, url: str):
+            raise WebLensError("url must use http or https", code=ErrCode.BAD_INPUT)
+
+    req = _make_request(query_string=b"action=extract&url=https://example.org/doc")
+    resp = await handle_demo_request(req, BadInputService())
+    assert resp.status_code == 200
+    body = resp.body.decode("utf-8")
+    assert "Extraction failed: url must use http or https" in body
+
+
+async def test_demo_falls_back_to_localhost_when_host_header_missing():
+    service = DummyService()
+    req = _make_request(headers=[(b"accept", b"text/html")])
+    resp = await handle_demo_request(req, service)
+    assert resp.status_code == 200
+    body = resp.body.decode("utf-8")
+    assert "http://localhost:8765/mcp" in body
+
+
+async def test_demo_escapes_untrusted_payload_text():
+    class EscapingService:
+        async def search(self, query: str, max_results: int = 5):
+            return {
+                "status": "ok",
+                "n": 1,
+                "res": [
+                    {
+                        "t": "<script>alert(1)</script>",
+                        "u": "https://example.org/?a=1&b=2",
+                        "s": "<img src=x onerror=alert(1)>",
+                        "p": "mock",
+                    }
+                ],
+                "tok": 10,
+            }
+
+    req = _make_request(query_string=b"action=search&q=xss")
+    resp = await handle_demo_request(req, EscapingService())
+    body = resp.body.decode("utf-8")
+    assert "<script>alert(1)</script>" not in body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
 
 
 async def test_assembled_middleware_rejects_unauthenticated_demo_actions():

@@ -50,7 +50,9 @@ def _split_pairs(raw: str) -> list[tuple[str, str]]:
         if not item:
             continue
         if "=" not in item:
-            raise ValueError(f"expected tenant=value pairs or a JSON object; cannot parse {item!r}")
+            # Do not echo the raw fragment: a malformed line can be a bare
+            # secret (an API key missing its ``tenant=`` prefix).
+            raise ValueError("expected tenant=value pairs or a JSON object; cannot parse an entry")
         tenant, value = item.split("=", 1)
         pairs.append((tenant.strip(), value.strip()))
     return pairs
@@ -173,4 +175,13 @@ def tenant_state_path(cache_dir: Path, tenant: str, filename: str) -> Path:
 
 
 def tenant_state_dir(cache_dir: Path, tenant: str) -> Path:
-    return tenant_state_path(cache_dir, tenant, "").parent
+    """Return the directory holding a tenant's state.
+
+    The default tenant stores state directly in ``cache_dir`` (matching
+    :func:`tenant_state_path`), not in the parent of a stripped filename.
+    """
+
+    tenant = validate_tenant(tenant)
+    if tenant == "default":
+        return Path(cache_dir)
+    return Path(cache_dir) / "tenants" / tenant

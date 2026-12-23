@@ -37,7 +37,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from ..config import Settings
@@ -229,15 +229,33 @@ def _token_matches(expected: str, candidate: object) -> bool:
     return hmac.compare_digest(left, right)
 
 
+def _entry_host(entry: str) -> str:
+    """Reduce one allowlist entry to a bare hostname.
+
+    Mirrors ``engine._entry_host`` so a session created with ``example.com``
+    and one created with ``https://example.com:8443/path`` produce the same
+    stored allowlist and agree with the adapter's route handler.
+    """
+    raw = str(entry).strip().lower()
+    if not raw:
+        return ""
+    candidate = raw if "://" in raw or raw.startswith("//") else "//" + raw
+    try:
+        host = urlsplit(candidate).hostname or ""
+    except ValueError:
+        host = raw
+    return host.lstrip(".").rstrip(".")
+
+
 def _host_allowed(host: str, allowed: list[str]) -> bool:
     if not allowed:
         return True
     host = (host or "").lower().rstrip(".")
     for entry in allowed:
-        entry = entry.lower().strip().lstrip(".").rstrip(".")
-        if not entry:
+        entry_host = _entry_host(entry)
+        if not entry_host:
             continue
-        if host == entry or host.endswith("." + entry):
+        if host == entry_host or host.endswith("." + entry_host):
             return True
     return False
 
@@ -430,34 +448,47 @@ class BrowserRuntime:
                 "lease does not match this session; create a new session or reuse the lease returned with it",
                 code=None,
             )
-        now = self._clock()
-        handoff = session.handoff
-        if handoff and now > float(handoff.get("expires_at") or 0):
-            # A forgotten takeover must not freeze the session forever. Timeout
-            # is equivalent to an operator resuming: staged actions and tickets
-            # are dead, and the epoch moves so nothing prepared before the human
-            # touched the page can be replayed after it.
-            session.handoff = None
-            session.pending.clear()
-            session.pending_approval = None
-            session.epoch += 1
-            handoff = None
-        # Idle time while a human is mid-login must not close the page
-        # underneath them; the handoff TTL is the only clock that applies.
-        if handoff is None and now - session.last_used > self._idle_s():
+        idle_expired = False
+        async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(
+                    f"browser session {session_id!r} is not open for tenant {tenant!r}",
+                    code=None,
+                )
+            now = self._clock()
+            handoff = session.handoff
+            if handoff and now > float(handoff.get("expires_at") or 0):
+                # A forgotten takeover must not freeze the session forever. Timeout
+                # is equivalent to an operator resuming: staged actions and tickets
+                # are dead, and the epoch moves so nothing prepared before the human
+                # touched the page can be replayed after it.
+                session.handoff = None
+                session.pending.clear()
+                session.pending_approval = None
+                session.epoch += 1
+                handoff = None
+            # Idle time while a human is mid-login must not close the page
+            # underneath them; the handoff TTL is the only clock that applies.
+            if handoff is None and now - session.last_used > self._idle_s():
+                idle_expired = True
+            else:
+                session.last_used = now
+        if idle_expired:
             await self._discard(session)
             raise BrowserSessionClosed(
                 f"browser session {session_id!r} expired after {self._idle_s():.0f}s idle",
                 code=None,
             )
-        session.last_used = now
         return session
 
     async def _discard(self, session: _Session) -> None:
-        session.closed = True
-        session.pending.clear()
-        session.pending_approval = None
-        session.handoff = None
+        async with session.lock:
+            if session.closed:
+                return
+            session.closed = True
+            session.pending.clear()
+            session.pending_approval = None
+            session.handoff = None
         async with self._lock:
             self._sessions.pop((session.tenant, session.session_id), None)
         try:
@@ -613,7 +644,14 @@ class BrowserRuntime:
         recoverable from the session id."""
         self._require_enabled()
         await self._purge_idle(tenant)
-        domains = [d.strip().lower() for d in (allowed_domains or []) if d and d.strip()]
+        # Normalise once at the boundary: bare hosts, URL-form entries and
+        # mixed case all reduce to the same hostname the adapter's route
+        # handler already understands, so runtime and engine agree.
+        domains: list[str] = []
+        for raw_entry in allowed_domains or []:
+            host = _entry_host(raw_entry)
+            if host and host not in domains:
+                domains.append(host)
         async with self._lock:
             live = [s for (owner, _), s in self._sessions.items() if owner == tenant and not s.closed]
             if len(live) >= self._max_sessions():
@@ -635,8 +673,25 @@ class BrowserRuntime:
             created_at=now,
             last_used=now,
         )
+        overflow = False
         async with self._lock:
-            self._sessions[(tenant, session.session_id)] = session
+            # Recheck under the lock: concurrent creates awaited new_page at
+            # the same time and must not both slip past the per-tenant cap.
+            live = [s for (owner, _), s in self._sessions.items() if owner == tenant and not s.closed]
+            if len(live) >= self._max_sessions():
+                overflow = True
+            else:
+                self._sessions[(tenant, session.session_id)] = session
+        if overflow:
+            try:
+                await self.adapter.close_page(page)
+            except Exception:
+                pass
+            raise BrowserBudgetExceeded(
+                f"tenant {tenant!r} already holds {len(live)} browser sessions "
+                f"(limit {self._max_sessions()}); close one first",
+                code=None,
+            )
         return {
             "session_id": session.session_id,
             "lease": session.lease,
@@ -783,7 +838,8 @@ class BrowserRuntime:
             reveal = getattr(self.adapter, "reveal", None)
             if callable(reveal):
                 try:
-                    visible = bool(await reveal(session.page))
+                    reveal_fn = cast(Any, reveal)
+                    visible = bool(await reveal_fn(session.page))
                 except Exception:
                     visible = False
             # A prepared action, or an approval ticket issued for one, was
@@ -870,6 +926,11 @@ class BrowserRuntime:
     async def navigate(self, tenant: str, session_id: str, lease: str, url: str) -> PageObservation:
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(
+                    f"browser session {session_id!r} is no longer open",
+                    code=None,
+                )
             self._check_not_handed_off(session, "agent navigation")
             self._check_domain(session, url)
             if session.steps >= self._max_steps():
@@ -906,33 +967,68 @@ class BrowserRuntime:
                     raise
             return self._annotate(observation)
 
+    def _verify_landing(self, session: _Session, observation: PageObservation) -> None:
+        """Refuse content read from a document that left the allowlist.
+
+        A click, submit, redirect or dialog can move the page without going
+        through ``navigate``; the runtime cannot rely on the adapter alone to
+        enforce the session boundary. A manual takeover is exempt because the
+        human may be logging in elsewhere; resuming re-checks the page.
+        """
+        if session.handoff is not None:
+            return
+        final_url = str(getattr(observation, "url", "") or "")
+        if not final_url or final_url == "about:blank":
+            return
+        self._check_domain(session, final_url, redirected=True)
+
     async def observe(self, tenant: str, session_id: str, lease: str) -> PageObservation:
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(
+                    f"browser session {session_id!r} is no longer open",
+                    code=None,
+                )
             session.last_used = self._clock()
-            return self._annotate(await self.adapter.observe(session.page, max_chars=self._max_text()))
+            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            self._verify_landing(session, observation)
+            return self._annotate(observation)
 
     async def screenshot(self, tenant: str, session_id: str, lease: str) -> bytes | None:
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(
+                    f"browser session {session_id!r} is no longer open",
+                    code=None,
+                )
             self._check_not_handed_off(session, "taking screenshots")
             session.last_used = self._clock()
             # A screenshot is pixels of whatever is on screen, so it can carry
             # a password or token that observation redaction deliberately
-            # strips. Refuse it on any document that contains a secret field.
+            # strips. Refuse it on any document that contains a secret field,
+            # and fail closed when the page cannot be inspected at all.
             snap = await self._snapshot(session)
-            if snap is not None and any(is_secret_element(el) for el in snap.elements):
+            if snap is None:
+                raise BrowserActionRejected(
+                    "screenshots are not available because the page could not be inspected for secret fields",
+                    code=None,
+                )
+            if any(is_secret_element(el) for el in snap.elements):
                 raise BrowserActionRejected(
                     "screenshots are not available for pages containing secret fields",
                     code=None,
                 )
-            if session.pending_approval:
-                prepared = session.pending.get(str(session.pending_approval.get("action_hash") or ""))
-                if prepared is not None and prepared.sensitive:
-                    raise BrowserActionRejected(
-                        "screenshots are not available while a sensitive action is pending approval",
-                        code=None,
-                    )
+            now = self._clock()
+            if any(
+                prepared.sensitive and (prepared.expiry is None or now <= prepared.expiry)
+                for prepared in session.pending.values()
+            ):
+                raise BrowserActionRejected(
+                    "screenshots are not available while a sensitive action is pending approval",
+                    code=None,
+                )
             shot = getattr(self.adapter, "screenshot", None)
             if shot is None:
                 return None
@@ -967,7 +1063,29 @@ class BrowserRuntime:
             ) from exc
 
         async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(
+                    f"browser session {session_id!r} is no longer open",
+                    code=None,
+                )
             self._check_not_handed_off(session, "staging actions")
+            now = self._clock()
+            # Opportunistically drop expired staged actions so the pending map
+            # cannot grow without bound and stale sensitive values are not
+            # retained past their approval TTL.
+            for stale_hash, stale in list(session.pending.items()):
+                stale_expiry = stale.expiry if stale.expiry is not None else stale.created_at + self._ttl()
+                if now > stale_expiry:
+                    session.pending.pop(stale_hash, None)
+                    if (session.pending_approval or {}).get("action_hash") == stale_hash:
+                        session.pending_approval = None
+            pending_cap = max(self._max_actions() * 4, 16)
+            if len(session.pending) >= pending_cap:
+                raise BrowserBudgetExceeded(
+                    f"too many staged actions are pending ({pending_cap}); "
+                    "execute them or let them expire before preparing more",
+                    code=None,
+                )
             if action is ActionKind.NAVIGATE:
                 raise BrowserActionRejected(
                     "use browser_navigate for navigation; it carries the step budget",
@@ -999,14 +1117,14 @@ class BrowserRuntime:
             mutating = is_mutating(node, kind=action, elements=elements)
             # ``press`` with Enter (the default key) submits a focused form just
             # like ``submit``. Gate the submit-like keys instead of every key so
-            # harmless presses such as Tab or Escape stay read-only.
-            if action is ActionKind.PRESS and (value or "Enter").strip().lower() in {
-                "enter",
-                "return",
-                "numpadenter",
-                "space",
-            }:
-                mutating = True
+            # harmless presses such as Tab or Escape stay read-only. Inspect the
+            # final key token: "Shift+Enter" still presses Enter, and a blank
+            # value such as " " presses Space.
+            if action is ActionKind.PRESS:
+                raw_key = value or "Enter"
+                final_key = raw_key.split("+")[-1].strip().lower()
+                if final_key in {"", "enter", "return", "numpadenter", "space"}:
+                    mutating = True
             # Typing into a password/token field is sensitive even when the
             # caller did not set the flag: the value must be held server-side,
             # gated by approval, and never echoed in the preview.
@@ -1139,6 +1257,11 @@ class BrowserRuntime:
         """
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(
+                    f"browser session {session_id!r} is no longer open",
+                    code=None,
+                )
             self._check_not_handed_off(session, "dispatching actions")
             if not action_hash:
                 raise BrowserActionRejected(
@@ -1196,13 +1319,16 @@ class BrowserRuntime:
             if prepared.dom_hash:
                 # Same document, same generation, different DOM: the node the
                 # approver consented to is not guaranteed to be the one that
-                # would receive the click any more.
+                # would receive the click any more. Fail closed when the live
+                # document cannot be re-read or carries no digest: an
+                # unreadable page must not let a prepared action through.
                 live_hash = str(getattr(live, "dom_hash", "") or "") if live is not None else ""
-                if live is not None and live_hash and live_hash != prepared.dom_hash:
+                if not live_hash or live_hash != prepared.dom_hash:
                     session.pending.pop(action_hash, None)
                     session.pending_approval = None
                     raise BrowserStaleElement(
-                        "the page content changed after this action was prepared; observe and prepare it again",
+                        "the page content changed or could not be re-read after this action "
+                        "was prepared; observe and prepare it again",
                         code=None,
                     )
 
@@ -1293,7 +1419,9 @@ class BrowserRuntime:
                         # The intent is already on disk; a missing "dispatched"
                         # marker still recovers as uncertain if the process dies.
                         pass
-                observation = self._annotate(await self.adapter.observe(session.page, max_chars=self._max_text()))
+                observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+                self._verify_landing(session, observation)
+                observation = self._annotate(observation)
 
                 # A click can start a fetch that swaps the page a few hundred
                 # milliseconds later. Polling a bounded window for the predicate
@@ -1311,9 +1439,9 @@ class BrowserRuntime:
                     deadline = time.monotonic() + self._verify_timeout()
                     while time.monotonic() < deadline:
                         await asyncio.sleep(0.1)
-                        observation = self._annotate(
-                            await self.adapter.observe(session.page, max_chars=self._max_text())
-                        )
+                        observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+                        self._verify_landing(session, observation)
+                        observation = self._annotate(observation)
                         if observation.challenge or self._verify(prepared.verification, observation)[0]:
                             break
 

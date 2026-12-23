@@ -40,14 +40,20 @@ export WEBLENS_BROWSER_AGENT_ENABLED=true
 export WEBLENS_BROWSER_DASHBOARD_ENABLED=true
 export WEBLENS_API_KEYS='{"me":"a-long-api-key"}'
 
-# 3. Run the HTTP server (MCP at /mcp, watch UI at /browser with X-API-Key)
+# 3. Run the HTTP server (MCP at /mcp; watch UI at /browser: sign in with your API key)
 weblens serve --http --profile full
 ```
+
+Optional extras: `[browser]` (Playwright), `[pdf]` (PyMuPDF PDF extraction),
+`[redis]` (Redis cache backend), `[hybrid]` (local hybrid retrieval), `[dev]`
+(pytest, ruff, mypy, pyright, bandit, build).
 
 Without Playwright the tools still register, but opening a page fails with a
 Playwright import/launch error. `FakeBrowserEngine` is a test seam only, not a
 fallback for real work. A default install with the browser flag off keeps
-exactly the four read-only core MCP tools.
+exactly the four read-only core MCP tools. Ready-to-copy MCP client configs
+(Claude Desktop, Cline/Roo, Continue, HTTP token) are in
+[`examples/clients/`](examples/clients/README.md).
 
 ## Safety model
 
@@ -98,10 +104,12 @@ cannot disable any of them from a tool argument.
     tools.
 11. **Dashboard** — loopback only, separately enabled, and mounted only when the
     browser flag, dashboard flag, and an API-key registry all exist. All pages
-    and APIs require bearer or `X-API-Key` auth; APIs also enforce Host, Origin,
-    `X-WebLens-CSRF` and JSON content-type gates. No query/cookie tokens, no page
-    HTML, no remote debugging socket, no video streaming. It is a control
-    surface, not a remote desktop.
+    and APIs require bearer or `X-API-Key` auth; a browser visitor signs in
+    once at `/browser` and the key is exchanged for an opaque, HttpOnly,
+    SameSite=Strict session cookie (the key is never stored client-side or put
+    in a URL). APIs also enforce Host, Origin, `X-WebLens-CSRF` and JSON
+    content-type gates. No page HTML, no remote debugging socket, no video
+    streaming. It is a control surface, not a remote desktop.
 12. **Recovery** — the optional task journal stores only secret-free metadata
     (no leases, approval ids, typed values, predicates, cookies or page text;
     URLs are redacted; sensitive action hashes are omitted). A restart fences
@@ -255,7 +263,9 @@ observations, evidence or logs.
 With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true` and a key registry:
 
 - `GET /browser` — session list, approvals panel, current URL, page text,
-  challenge badge.
+  challenge badge. Opened in a browser without a key, it serves the static
+  sign-in form and `POST /browser/api/login` exchanges the API key for an
+  opaque HttpOnly, SameSite=Strict cookie; `POST /browser/api/logout` revokes it.
 - `GET /browser/api/sessions`
 - `POST /browser/api/observe`
 - `GET /browser/api/approvals`

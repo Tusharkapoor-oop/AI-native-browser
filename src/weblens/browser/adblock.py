@@ -181,6 +181,11 @@ class AdBlocker:
     def __init__(self, blocked: Iterable[str] = (), allowed: Iterable[str] = ()) -> None:
         self.blocked = frozenset(d for d in (normalize_domain(x) for x in blocked) if d)
         self.allowed = frozenset(d for d in (normalize_domain(x) for x in allowed) if d)
+        # ``str.endswith`` accepts a tuple and scans it in C, so per-request
+        # matching is one C call over precomputed suffixes instead of a Python
+        # generator allocating "." + domain for every entry on every request.
+        self._blocked_suffixes = tuple(sorted({"." + d for d in self.blocked}))
+        self._allowed_suffixes = tuple(sorted({"." + d for d in self.allowed}))
 
     @classmethod
     def from_settings(cls, settings: Any) -> AdBlocker:
@@ -190,17 +195,19 @@ class AdBlocker:
         return cls((*DEFAULT_BLOCKED_DOMAINS, *extra), allowed)
 
     @staticmethod
-    def _matches(host: str, domains: frozenset[str]) -> bool:
-        return any(host == domain or host.endswith("." + domain) for domain in domains)
+    def _matches(host: str, domains: frozenset[str], suffixes: tuple[str, ...] = ()) -> bool:
+        if host in domains:
+            return True
+        return bool(suffixes) and host.endswith(suffixes)
 
     def blocks_host(self, host: str) -> bool:
         """True when ``host`` is blocked and not rescued by the allow list."""
         candidate = str(host or "").strip().lower().strip(".")
         if not candidate:
             return False
-        if self._matches(candidate, self.allowed):
+        if self._matches(candidate, self.allowed, self._allowed_suffixes):
             return False
-        return self._matches(candidate, self.blocked)
+        return self._matches(candidate, self.blocked, self._blocked_suffixes)
 
     def blocks_url(self, url: str) -> bool:
         """True when an http(s) request URL belongs to a blocked host."""

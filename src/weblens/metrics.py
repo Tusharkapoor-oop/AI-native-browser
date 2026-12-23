@@ -39,24 +39,26 @@ class _Histogram:
         self._lock = threading.Lock()
         self._sum: float = 0.0
         self._count: int = 0
-        self._values: list[float] = []
+        # Cumulative bucket counts maintained in observe(): bounded memory and
+        # O(buckets) snapshots instead of retaining every sample forever.
+        self._bucket_counts: list[int] = [0] * len(self.buckets)
 
     def observe(self, value_ms: float) -> None:
         with self._lock:
-            self._values.append(value_ms)
             self._sum += value_ms
             self._count += 1
+            for index, bound in enumerate(self.buckets):
+                if value_ms <= bound:
+                    self._bucket_counts[index] += 1
 
     def snapshot(self) -> dict[str, object]:
         with self._lock:
-            values = list(self._values)
+            counts = list(self._bucket_counts)
             total = self._sum
             count = self._count
-        buckets: list[dict[str, object]] = []
-        cumulative = 0
-        for b in self.buckets:
-            cumulative += sum(1 for v in values if v <= b)
-            buckets.append({"le": b, "count": cumulative})
+        buckets: list[dict[str, object]] = [
+            {"le": bound, "count": counts[index]} for index, bound in enumerate(self.buckets)
+        ]
         return {
             "count": count,
             "sum": round(total, 3),
@@ -100,10 +102,13 @@ class _Counter:
         snap = self.snapshot()
         # ``labels`` is a comma-prefixed suffix such as ``,provider="x"``.
         suffix = f"{{{labels.lstrip(',')}}}" if labels else ""
+        # Counter names already end in ``_total``; appending another one emits
+        # invalid ``*_total_total`` series that Prometheus parses as unknown.
+        metric_name = self.name if self.name.endswith("_total") else f"{self.name}_total"
         return (
-            f"# HELP {self.name} {self.description}\n"
-            f"# TYPE {self.name} counter\n"
-            f"{self.name}_total{suffix} {snap['count']}\n"
+            f"# HELP {metric_name} {self.description}\n"
+            f"# TYPE {metric_name} counter\n"
+            f"{metric_name}{suffix} {snap['count']}\n"
         )
 
 
@@ -255,7 +260,9 @@ def _try_attach_prometheus() -> None:
                 ["provider"],
                 registry=registry,
             )
-        histograms[provider].labels(provider=provider).observe(duration_ms / 1000.0)
+        # The metric is named ``..._duration_ms``; mirror milliseconds so the
+        # exported unit matches the name.
+        histograms[provider].labels(provider=provider).observe(duration_ms)
 
     def _fail(provider: str) -> None:
         if provider not in counters:

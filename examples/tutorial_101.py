@@ -5,7 +5,6 @@ Demonstrates the core WebLens search, extract, crawl, deep research, and applica
 
 import asyncio
 from weblens.apps import (
-    AdvancedDeepResearch,
     CompanyResearcher,
     Crawl2RAG,
     MarketResearcher,

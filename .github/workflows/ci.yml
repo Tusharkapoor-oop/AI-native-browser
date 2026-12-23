@@ -34,7 +34,9 @@ jobs:
         run: ruff check src tests benchmarks
 
       - name: Type check
-        run: mypy src/weblens
+        run: |
+          mypy src/weblens
+          pyright src
 
       - name: Static security analysis (fail on medium+)
         run: bandit -r src/weblens -ll -q

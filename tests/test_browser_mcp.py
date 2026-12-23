@@ -82,6 +82,21 @@ def test_tools_absent_when_disabled(tmp_path) -> None:
     assert not (BROWSER_TOOLS & _names(server))
 
 
+def test_goal_tools_absent_when_background_jobs_disabled(tmp_path) -> None:
+    settings = Settings(
+        browser_agent_enabled=True,
+        browser_background_jobs=False,
+        cache_dir=tmp_path / "cache",
+        search_providers="ddg",
+    )
+    server = build_server(WebLens(settings), profile="full")
+    names = _names(server)
+    assert not (names & {"browser_goal_run", "browser_goal_status", "browser_goal_list", "browser_goal_cancel"})
+    # The interactive browser surface stays available.
+    assert "browser_session_create" in names
+    assert "browser_navigate" in names
+
+
 def test_core_profile_with_browser_enabled_keeps_read_only_set(tmp_path) -> None:
     """The core profile is exactly four read-only tools, even with the browser on.
 

@@ -1,7 +1,8 @@
 # Client config examples
 
-These files are starting points, not universal configs. The absolute path in
-each file points at this checkout; change it if you move the project.
+These files are starting points, not universal configs. Replace
+`/path/to/ai-native-browser` (or `C:\path\to\ai-native-browser`) with the
+absolute path to your checkout before using them.
 
 - `claude-desktop.json` - merge the `mcpServers` object into
   `%APPDATA%\Claude\claude_desktop_config.json`.
@@ -13,5 +14,6 @@ each file points at this checkout; change it if you move the project.
 - `http-token.json` - for a client that accepts a URL and headers. Start the
   server with `uv run weblens serve --http --token "..."` and use the same token.
 
-See [`../../docs/CLIENTS.md`](../../docs/CLIENTS.md) for details and
+See [`../../README.md`](../../README.md) and
+[`../../docs/BROWSER.md`](../../docs/BROWSER.md) for server flags, profiles and
 troubleshooting.

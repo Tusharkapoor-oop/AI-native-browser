@@ -223,9 +223,18 @@ def redact_url(url: str) -> str:
         return url
     query, query_changed = _redact_param_string(parsed.query)
     fragment, fragment_changed = _redact_param_string(parsed.fragment)
-    if not query_changed and not fragment_changed:
+    netloc = parsed.netloc
+    netloc_changed = False
+    # ``http://user:password@proxy.example:8080`` is a valid proxy URL and its
+    # userinfo is a credential; query/fragment rules never see it. Replace the
+    # userinfo entirely while keeping the host:port readable for diagnostics.
+    if "@" in netloc:
+        _, _, hostport = netloc.rpartition("@")
+        netloc = f"REDACTED@{hostport}"
+        netloc_changed = True
+    if not query_changed and not fragment_changed and not netloc_changed:
         return url
-    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, fragment))
+    return urlunsplit((parsed.scheme, netloc, parsed.path, query, fragment))
 
 
 @dataclass
@@ -575,7 +584,9 @@ class SafeFetcher:
             span.attempt = attempt
             proxy_desc = await self.proxy_chain.pick(host)
             proxy_url = proxy_desc.url if proxy_desc is not None else None
-            span.proxy = proxy_url
+            # Proxy URLs commonly embed credentials (user:pass@host); telemetry
+            # is logged/exported, so redact userinfo before attaching it.
+            span.proxy = redact_url(proxy_url) if proxy_url else None
             rotated = self.headers.fetch_headers(host, jitter=attempt, extra=headers)
             profile = self.headers.profile(host, jitter=attempt)
             span.profile = profile.user_agent[:60]

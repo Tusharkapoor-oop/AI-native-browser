@@ -67,7 +67,8 @@ async def test_metrics_http_route_exposes_prometheus():
         r = client.get("/metrics")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/plain; version=0.0.4")
-    assert "weblens_tool_calls_total_total" in r.text
+    assert "weblens_tool_calls_total " in r.text
+    assert "_total_total" not in r.text
 
 
 async def test_tool_calls_are_recorded_in_metrics():

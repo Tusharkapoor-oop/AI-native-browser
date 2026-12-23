@@ -220,3 +220,4 @@ async def test_guard_never_lets_a_tool_crash_the_transport(settings):
     assert out["err"] == "internal_error"
     assert out["retry"] is False
     assert "RuntimeError" in out["msg"]
+    assert "boom" not in out["msg"], "unexpected exception text must not be echoed to callers"

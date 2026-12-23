@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from . import __version__
 from .tenancy import (
     normalise_api_keys,
     normalise_tenant_rate_limits,
@@ -27,6 +28,8 @@ _ALLOWED_PROVIDERS = {
     "stackexchange",
 }
 
+
+_DEFAULT_ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "[::1]")
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -58,10 +61,12 @@ class Settings(BaseSettings):
     # present, so deployment-specific overrides stay unambiguous.
     brave_api_key: str | None = Field(
         default=None,
+        repr=False,
         validation_alias=AliasChoices("WEBLENS_BRAVE_API_KEY", "BRAVE_SEARCH_API_KEY", "BRAVE_API_KEY"),
     )
     tavily_api_key: str | None = Field(
         default=None,
+        repr=False,
         validation_alias=AliasChoices("WEBLENS_TAVILY_API_KEY", "TAVILY_API_KEY"),
     )
     searxng_url: str | None = Field(
@@ -73,6 +78,7 @@ class Settings(BaseSettings):
     # field many technical queries.
     stackexchange_key: str | None = Field(
         default=None,
+        repr=False,
         validation_alias=AliasChoices("WEBLENS_STACKEXCHANGE_KEY", "STACKEXCHANGE_KEY"),
     )
     # When a Tavily key is configured, prepend the hosted Tavily provider even
@@ -129,7 +135,7 @@ class Settings(BaseSettings):
     max_concurrency: int = 8
     per_host_concurrency: int = 2
     user_agent: str = (
-        "WebLens/0.1 (+https://github.com/local/weblens) "
+        f"WebLens/{__version__} (+https://github.com/Tusharkapoor-oop/AI-native-browser) "
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
     )
@@ -148,7 +154,7 @@ class Settings(BaseSettings):
     # Inbound MCP HTTP transport Host/Origin validation (DNS-rebinding defence).
     # Loopback only by default. Set WEBLENS_ALLOWED_HOSTS / WEBLENS_ALLOWED_ORIGINS
     # (comma-separated) to add public hostnames. Use "*" for explicit opt-out.
-    allowed_hosts: str = "localhost,127.0.0.1,[::1]"
+    allowed_hosts: str = ",".join(_DEFAULT_ALLOWED_HOSTS)
     allowed_origins: str = ""
     allow_browser: bool = False
     browser_timeout_s: float = 20.0
@@ -405,8 +411,13 @@ class Settings(BaseSettings):
 
     @property
     def mcp_host_allowlist(self) -> tuple[str, ...]:
-        """Inbound Host header values accepted by the MCP HTTP transport."""
-        return tuple(h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip())
+        """Inbound Host header values accepted by the MCP HTTP transport.
+
+        A blank setting falls back to loopback instead of disabling
+        DNS-rebinding protection; opting out requires an explicit ``"*"``.
+        """
+        hosts = tuple(h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip())
+        return hosts or _DEFAULT_ALLOWED_HOSTS
 
     @property
     def origin_allowlist(self) -> tuple[str, ...]:
@@ -431,7 +442,11 @@ class Settings(BaseSettings):
         return parse_tenant_rate_limits(self.tenant_rate_limits)
 
     def ensure_dirs(self) -> None:
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        # Only the cache backend owns cache_dir; with caching disabled nothing
+        # in this process needs the directory to exist yet (journal, tenant DB
+        # and app stores create their own parents on first write).
+        if self.cache_enabled:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
 
 
 _settings: Settings | None = None

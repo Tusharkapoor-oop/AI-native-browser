@@ -639,7 +639,7 @@ class BrowserEngine:
             elements=[e.model_dump() for e in snap.elements],
             document_id=str(state.get("document_id", "doc-1")),
             generation=int(state.get("generation", 0)),
-            dom_hash=_digest(html[:200_000]),
+            dom_hash=_digest(html),
             challenge=detect_challenge(text, page.url),
             warnings=list(snap.warnings),
         )
@@ -658,12 +658,15 @@ class BrowserEngine:
             return
         if kind is ActionKind.BACK:
             await page.go_back()
+            self._enforce_landing(page)
             return
         if kind is ActionKind.FORWARD:
             await page.go_forward()
+            self._enforce_landing(page)
             return
         if kind is ActionKind.RELOAD:
             await page.reload()
+            self._enforce_landing(page)
             return
         target = await self._resolve_target(page, node)
         locator = page.locator(target).first
@@ -683,6 +686,23 @@ class BrowserEngine:
             raise ValueError(f"unsupported action: {kind}")  # pragma: no cover - ActionKind is exhaustive
         with contextlib.suppress(Exception):
             await page.wait_for_load_state("domcontentloaded", timeout=self.s.browser_timeout_s * 1000)
+        if kind in {ActionKind.CLICK, ActionKind.SUBMIT, ActionKind.PRESS}:
+            self._enforce_landing(page)
+
+    @staticmethod
+    def _enforce_landing(page: Any) -> None:
+        """Refuse to keep using a page an action navigated off the allowlist."""
+        state = getattr(page, "_weblens_state", None)
+        if not isinstance(state, dict):
+            return
+        allowed = list(state.get("allowed") or [])
+        current = str(getattr(page, "url", "") or "")
+        offender = fatal_redirect(str(state.get("url") or current), current, allowed)
+        if offender is not None:
+            raise BrowserDomainBlocked(
+                f"action navigated to {offender!r}, outside this session's allowlist",
+                code=None,
+            )
 
     async def _resolve_target(self, page: Any, node: str) -> str:
         """Map a snapshot ref to its CSS selector using the live document.

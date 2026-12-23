@@ -16,6 +16,7 @@ retry of a possibly-committed effect.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
@@ -186,7 +187,14 @@ class TaskJournal:
                     handle.write(payload)
                     handle.flush()
                     os.fsync(handle.fileno())
+                # The journal records URLs and job state; keep it private to
+                # the process owner (best-effort on filesystems without POSIX
+                # mode bits).
+                with contextlib.suppress(OSError):
+                    os.chmod(tmp, 0o600)
                 os.replace(tmp, self.path)
+                with contextlib.suppress(OSError):
+                    os.chmod(self.path, 0o600)
             finally:
                 if tmp.exists():
                     try:
@@ -205,6 +213,8 @@ class TaskJournal:
                 handle.write(line)
                 handle.flush()
                 os.fsync(handle.fileno())
+            with contextlib.suppress(OSError):
+                os.chmod(self.path, 0o600)
             self._entries[str(entry["entry_id"])] = entry
             self._line_count += 1
             if self._line_count > self.max_entries * 4:

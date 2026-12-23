@@ -121,6 +121,97 @@ def test_valid_key_on_every_route(client) -> None:
     assert client.get("/browser/api/sessions", headers=AUTH).status_code == 200
 
 
+def test_browser_accepting_html_gets_sign_in_form_without_key(client) -> None:
+    response = client.get("/browser", headers={"Host": "localhost", "Accept": "text/html"})
+    assert response.status_code == 200
+    assert 'name="api_key"' in response.text
+    assert KEY not in response.text
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_login_exchanges_key_for_httponly_strict_cookie(client, runtime) -> None:
+    response = client.post(
+        "/browser/api/login",
+        json={"api_key": KEY},
+        headers={"Host": "localhost", "Origin": "http://localhost"},
+    )
+    assert response.status_code == 200
+    cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+    assert "samesite=strict" in cookie
+    assert "path=/browser" in cookie
+    assert response.json() == {"ok": True}
+
+    # The cookie alone authenticates reads, and mutating calls still need CSRF.
+    assert client.get("/browser/api/sessions", headers=HOST).status_code == 200
+    assert client.get("/browser", headers=HOST).status_code == 200
+    assert client.post("/browser/api/execute", json={}, headers=HOST).status_code == 403
+    response = client.post(
+        "/browser/api/execute",
+        json={"session_id": "s", "lease": "l", "action_hash": "h"},
+        headers={"Host": "localhost", "Origin": "http://localhost", "X-WebLens-CSRF": "1"},
+    )
+    assert response.status_code == 200
+    assert runtime.calls[-1][0] == "execute_action"
+
+
+def test_login_cookie_is_bound_to_the_keys_tenant(client, runtime) -> None:
+    response = client.post(
+        "/browser/api/login",
+        json={"api_key": OTHER_KEY},
+        headers={"Host": "localhost", "Origin": "http://localhost"},
+    )
+    assert response.status_code == 200
+    assert client.get("/browser/api/sessions", headers=HOST).status_code == 200
+    assert runtime.calls[-1] == ("list_sessions", THEIRS)
+
+
+@pytest.mark.parametrize(
+    "headers,body,expected",
+    [
+        ({"Host": "localhost"}, {"api_key": KEY}, 200),
+        ({"Host": "localhost", "Origin": "http://evil.com"}, {"api_key": KEY}, 403),
+        ({"Host": "evil.com"}, {"api_key": KEY}, 403),
+        ({"Host": "localhost"}, {"api_key": "wrong-key"}, 401),
+        ({"Host": "localhost"}, {"api_key": ""}, 400),
+        ({"Host": "localhost"}, {}, 400),
+        ({"Host": "localhost"}, ["not", "an", "object"], 400),
+    ],
+)
+def test_login_rejects_bad_inputs(client, headers, body, expected) -> None:
+    response = client.post("/browser/api/login", json=body, headers=headers)
+    assert response.status_code == expected
+    if expected != 200:
+        assert "set-cookie" not in response.headers
+
+
+def test_logout_revokes_the_cookie_session(client) -> None:
+    login = client.post(
+        "/browser/api/login",
+        json={"api_key": KEY},
+        headers={"Host": "localhost", "Origin": "http://localhost"},
+    )
+    assert login.status_code == 200
+    assert client.get("/browser/api/sessions", headers=HOST).status_code == 200
+    logout = client.post(
+        "/browser/api/logout",
+        json={},
+        headers={"Host": "localhost", "Origin": "http://localhost", "X-WebLens-CSRF": "1"},
+    )
+    assert logout.status_code == 200
+    assert client.get("/browser/api/sessions", headers=HOST).status_code == 401
+
+
+def test_forged_cookie_is_rejected(client) -> None:
+    response = client.get(
+        "/browser/api/sessions",
+        headers={"Host": "localhost", "Cookie": "weblens_dashboard=forged-value"},
+    )
+    assert response.status_code == 401
+
+
 # ============================ DNS rebinding ===================================
 
 
@@ -394,3 +485,22 @@ def test_dashboard_never_leaks_the_key(client) -> None:
     response = client.get("/browser", headers={"X-API-Key": "wrong", "Host": "localhost"})
     assert "wrong" not in response.text
     assert KEY not in response.text
+
+
+def test_dashboard_accepts_port_qualified_host_allowlist_entries(runtime) -> None:
+    settings = _settings(allowed_hosts="localhost:8765,[::1]:8765")
+    registry = ApiKeyRegistry(settings.api_key_map)
+    client = create_test_dashboard(settings, registry, runtime=runtime)
+    for host in ("localhost:8765", "[::1]:8765"):
+        assert client.get("/browser", headers={"X-API-Key": KEY, "Host": host}).status_code == 200
+    assert client.get("/browser", headers={"X-API-Key": KEY, "Host": "127.0.0.1:8765"}).status_code in {401, 403}
+
+
+def test_dashboard_rejects_non_object_json_body(client) -> None:
+    response = client.post(
+        "/browser/api/execute",
+        content=b'["not", "an", "object"]',
+        headers={**MUTATE, "Content-Type": "application/json"},
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "body must be a JSON object"

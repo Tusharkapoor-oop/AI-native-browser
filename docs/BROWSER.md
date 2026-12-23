@@ -111,7 +111,8 @@ where noted). A caller cannot disable any of them from a tool argument.
     approval or invoke tools.
 12. **Dashboard and recovery** — the dashboard is loopback-oriented, separately
     enabled, mounted only when the agent flag, dashboard flag and an API-key
-    registry all exist, and requires bearer/`X-API-Key` auth plus Host, Origin,
+    registry all exist, and requires bearer/`X-API-Key` auth (or the cookie
+    session created by the browser sign-in form) plus Host, Origin,
     `X-WebLens-CSRF` and JSON content-type gates on mutations. The optional task
     journal stores only secret-free metadata; a restart fences prior leases and
     approvals and marks unfinished effects/jobs `uncertain`, never replaying
@@ -151,8 +152,9 @@ The opt-in browser includes a request-level ad/tracker content filter:
 
 ## Tools
 
-Registered only when `browser_agent_enabled` is true. A default install keeps
-exactly its four read-only `core` tools.
+Registered only when `browser_agent_enabled` is true, the server runs the
+`full` profile (stateful MCP calls are allowed), and the runtime is available.
+A default install keeps exactly its four read-only `core` tools.
 
 ### Sessions
 
@@ -259,7 +261,11 @@ verification miss.
 With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
 
 - `GET /browser` — a live view: session list, approvals panel, current URL, page
-  text, challenge badge.
+  text, challenge badge. Opened in a browser without a key, it serves a static
+  sign-in form; `POST /browser/api/login` exchanges the API key for an opaque,
+  HttpOnly, SameSite=Strict cookie held in process memory, and
+  `POST /browser/api/logout` revokes it. The key is never stored in the page or
+  placed in a URL.
 - `GET /browser/api/sessions`
 - `POST /browser/api/observe`
 - `GET /browser/api/approvals`
@@ -399,13 +405,17 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
 | `WEBLENS_BROWSER_MAX_TEXT_CHARS` | `8000` | Page text returned per observation. |
 | `WEBLENS_BROWSER_TIMEOUT_S` | `20` | Per-action browser timeout. |
 | `WEBLENS_BROWSER_VERIFY_TIMEOUT_S` | `1.0` | Bounded poll for a post-condition after dispatch. |
-| `WEBLENS_BROWSER_BACKGROUND_JOBS` | `true` | Expose `browser_goal_*` with the browser surface. |
+| `WEBLENS_BROWSER_BACKGROUND_JOBS` | `true` | Expose `browser_goal_*` with the browser surface; `false` omits those four tools. |
 | `WEBLENS_BROWSER_VISIBLE` | `false` | Launch a visible window for manual takeover; the default is headless. |
 | `WEBLENS_BROWSER_HANDOFF_ENABLED` | `true` | Allow explicit manual takeover by the lease holder. |
 | `WEBLENS_BROWSER_HANDOFF_TTL_S` | `300` | Takeover auto-expiry. |
 | `WEBLENS_BROWSER_JOURNAL_ENABLED` | `false` | Write secret-free crash/restart recovery metadata. |
 | `WEBLENS_BROWSER_JOURNAL_PATH` | `<cache_dir>/browser_journal.jsonl` | Journal location when enabled. |
 | `WEBLENS_BROWSER_JOURNAL_MAX_ENTRIES` | `500` | Retention cap for resolved entries. |
+| `WEBLENS_BROWSER_ADBLOCK_ENABLED` | `true` | Abort requests to known ad/tracker hosts (content filter, not CAPTCHA bypass). |
+| `WEBLENS_BROWSER_ADBLOCK_COSMETIC` | `true` | Inject conservative CSS to hide common ad containers. |
+| `WEBLENS_BROWSER_ADBLOCK_EXTRA_DOMAINS` | empty | Extra blocked host suffixes (comma/whitespace separated). |
+| `WEBLENS_BROWSER_ADBLOCK_ALLOW_DOMAINS` | empty | Host suffixes exempt from the filter. |
 | `WEBLENS_BROWSER_TEMP_DIR` | empty (system temp) | Writable directory for throwaway Chromium profiles; set when a sandbox denies `mkdtemp`. |
 
 ## Operator checks

@@ -171,10 +171,30 @@ async def test_run_app_sheets_parses_column_specs(monkeypatch):
 
     monkeypatch.setattr(sheets.SheetsEnricher, "process_csv", fake_csv)
 
-    code = await cli._run_app(_ns(app_name="sheets", col=["a=1", "b", " c = 2 "]))
+    code = await cli._run_app(_ns(app_name="sheets", col=["a=1", " c = 2 "]))
 
     assert code == 0
     assert captured["cols"] == {"a": "1", "c": "2"}
+
+
+@pytest.mark.asyncio
+async def test_run_app_sheets_rejects_bad_column_specs(monkeypatch, capsys):
+    from weblens.apps import sheets
+
+    called = False
+
+    async def fake_csv(self, in_path, out_path, cols):
+        nonlocal called
+        called = True
+        return {"status": "ok", "processed_rows": 0}
+
+    monkeypatch.setattr(sheets.SheetsEnricher, "process_csv", fake_csv)
+
+    assert await cli._run_app(_ns(app_name="sheets", col=["a=1", "b"])) == 1
+    assert await cli._run_app(_ns(app_name="sheets", col=["=prompt"])) == 1
+    assert not called
+    out = capsys.readouterr().out
+    assert "each --col must use the format col_name=prompt" in out
 
 
 @pytest.mark.asyncio

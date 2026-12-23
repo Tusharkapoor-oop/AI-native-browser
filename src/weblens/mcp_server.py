@@ -679,112 +679,116 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
     ) -> str:
         return await _browser_json(runtime.end_handoff(current_tenant.get(), session_id, lease, handoff_id))
 
-    @server.tool(
-        name="browser_goal_run",
-        description=(
-            "Run an ordered step plan in the background and return a job id immediately. "
-            "Poll with browser_goal_status. Stops at the first blocked or unverified step."
-        ),
-        annotations=MUTATING,
-        structured_output=False,
-    )
-    async def browser_goal_run(
-        goal: Annotated[str, Field(max_length=500, description="What this run is supposed to achieve")],
-        steps: Annotated[
-            list[dict[str, Any]],
-            Field(
-                description=(
-                    "Ordered steps. Each: {kind, node, value, url, sensitive, "
-                    "text_contains, url_contains, selector_present, description}"
-                )
+    if getattr(settings, "browser_background_jobs", True):
+        # Background goal tools are opt-in with WEBLENS_BROWSER_BACKGROUND_JOBS=false.
+        @server.tool(
+            name="browser_goal_run",
+            description=(
+                "Run an ordered step plan in the background and return a job id immediately. "
+                "Poll with browser_goal_status. Stops at the first blocked or unverified step."
             ),
-        ],
-        session_id: Annotated[str | None, Field(description="Reuse an existing session")] = None,
-        lease: Annotated[str | None, Field(description="Lease for the reused session")] = None,
-        allowed_domains: Annotated[list[str] | None, Field(description="Allowlist if a session is created")] = None,
-        allow_mutation: Annotated[bool, Field(description="Permit state-changing actions")] = False,
-        close_on_finish: Annotated[bool, Field(description="Close the session when the job ends")] = True,
-    ) -> str:
-        tenant = current_tenant.get()
-        if session_id and lease:
-            sid, les = session_id, lease
-            return await _browser_json(_queue_goal(tenant, sid, les, goal, steps, allow_mutation, close_on_finish))
-        return await _browser_json(_start_goal(tenant, goal, steps, allowed_domains, allow_mutation, close_on_finish))
-
-    async def _start_goal(
-        tenant: str,
-        goal: str,
-        steps: list[dict[str, Any]],
-        allowed_domains: list[str] | None,
-        allow_mutation: bool,
-        close_on_finish: bool,
-    ) -> dict[str, Any]:
-        created = await runtime.create_session(tenant, allowed_domains, label=goal[:120])
-        return _queue_goal(
-            tenant,
-            created["session_id"],
-            created["lease"],
-            goal,
-            steps,
-            allow_mutation,
-            close_on_finish,
+            annotations=MUTATING,
+            structured_output=False,
         )
+        async def browser_goal_run(
+            goal: Annotated[str, Field(max_length=500, description="What this run is supposed to achieve")],
+            steps: Annotated[
+                list[dict[str, Any]],
+                Field(
+                    description=(
+                        "Ordered steps. Each: {kind, node, value, url, sensitive, "
+                        "text_contains, url_contains, selector_present, description}"
+                    )
+                ),
+            ],
+            session_id: Annotated[str | None, Field(description="Reuse an existing session")] = None,
+            lease: Annotated[str | None, Field(description="Lease for the reused session")] = None,
+            allowed_domains: Annotated[list[str] | None, Field(description="Allowlist if a session is created")] = None,
+            allow_mutation: Annotated[bool, Field(description="Permit state-changing actions")] = False,
+            close_on_finish: Annotated[bool, Field(description="Close the session when the job ends")] = True,
+        ) -> str:
+            tenant = current_tenant.get()
+            if session_id and lease:
+                sid, les = session_id, lease
+                return await _browser_json(_queue_goal(tenant, sid, les, goal, steps, allow_mutation, close_on_finish))
+            return await _browser_json(
+                _start_goal(tenant, goal, steps, allowed_domains, allow_mutation, close_on_finish)
+            )
 
-    def _queue_goal(
-        tenant: str,
-        sid: str,
-        les: str,
-        goal: str,
-        steps: list[dict[str, Any]],
-        allow_mutation: bool,
-        close_on_finish: bool,
-    ) -> dict[str, Any]:
-        specs = [StepSpec.from_dict(raw) for raw in steps]
-        job = runner.submit(
-            tenant,
-            sid,
-            les,
-            goal,
-            specs,
-            allow_mutation=allow_mutation,
-            close_on_finish=close_on_finish,
+        async def _start_goal(
+            tenant: str,
+            goal: str,
+            steps: list[dict[str, Any]],
+            allowed_domains: list[str] | None,
+            allow_mutation: bool,
+            close_on_finish: bool,
+        ) -> dict[str, Any]:
+            created = await runtime.create_session(tenant, allowed_domains, label=goal[:120])
+            return _queue_goal(
+                tenant,
+                created["session_id"],
+                created["lease"],
+                goal,
+                steps,
+                allow_mutation,
+                close_on_finish,
+            )
+
+        def _queue_goal(
+            tenant: str,
+            sid: str,
+            les: str,
+            goal: str,
+            steps: list[dict[str, Any]],
+            allow_mutation: bool,
+            close_on_finish: bool,
+        ) -> dict[str, Any]:
+            specs = [StepSpec.from_dict(raw) for raw in steps]
+            job = runner.submit(
+                tenant,
+                sid,
+                les,
+                goal,
+                specs,
+                allow_mutation=allow_mutation,
+                close_on_finish=close_on_finish,
+            )
+            return {"status": "queued", **job}
+
+        @server.tool(
+            name="browser_goal_status",
+            description="Poll a background goal job: per-step dispatch, verification and semantic status.",
+            annotations=READ_ONLY,
+            structured_output=False,
         )
-        return {"status": "queued", **job}
+        async def browser_goal_status(
+            job_id: Annotated[str, Field(description="job_id from browser_goal_run")],
+            include_steps: Annotated[bool, Field(description="Include the per-step record")] = True,
+        ) -> str:
+            job = runner.get(job_id, current_tenant.get())
+            if job is None:
+                return await _browser_json({"status": "not_found", "job_id": job_id})
+            return await _browser_json(job.to_dict(include_steps=include_steps))
 
-    @server.tool(
-        name="browser_goal_status",
-        description="Poll a background goal job: per-step dispatch, verification and semantic status.",
-        annotations=READ_ONLY,
-        structured_output=False,
-    )
-    async def browser_goal_status(
-        job_id: Annotated[str, Field(description="job_id from browser_goal_run")],
-        include_steps: Annotated[bool, Field(description="Include the per-step record")] = True,
-    ) -> str:
-        job = runner.get(job_id, current_tenant.get())
-        if job is None:
-            return await _browser_json({"status": "not_found", "job_id": job_id})
-        return await _browser_json(job.to_dict(include_steps=include_steps))
+        @server.tool(
+            name="browser_goal_list",
+            description="List this tenant's background goal jobs, newest first.",
+            annotations=READ_ONLY,
+            structured_output=False,
+        )
+        async def browser_goal_list() -> str:
+            return await _browser_json({"jobs": runner.list(current_tenant.get())})
 
-    @server.tool(
-        name="browser_goal_list",
-        description="List this tenant's background goal jobs, newest first.",
-        annotations=READ_ONLY,
-        structured_output=False,
-    )
-    async def browser_goal_list() -> str:
-        return await _browser_json({"jobs": runner.list(current_tenant.get())})
-
-    @server.tool(
-        name="browser_goal_cancel",
-        description="Cancel a running goal job and close its session.",
-        annotations=MUTATING,
-        structured_output=False,
-    )
-    async def browser_goal_cancel(
-        job_id: Annotated[str, Field(description="job_id to cancel")],
-    ) -> str:
-        return await _browser_json(runner.cancel(job_id, current_tenant.get()))
+        @server.tool(
+            name="browser_goal_cancel",
+            description="Cancel a running goal job and close its session.",
+            annotations=MUTATING,
+            structured_output=False,
+        )
+        async def browser_goal_cancel(
+            job_id: Annotated[str, Field(description="job_id to cancel")],
+        ) -> str:
+            return await _browser_json(runner.cancel(job_id, current_tenant.get()))
 
     @server.tool(
         name="browser_session_close",

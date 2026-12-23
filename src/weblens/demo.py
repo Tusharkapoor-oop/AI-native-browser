@@ -9,15 +9,176 @@ Streamable HTTP MCP endpoint at /mcp.
 from __future__ import annotations
 
 import html
+import ipaddress
 import json
+import logging
 from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
+from . import __version__
+from .errors import WebLensError
+
+log = logging.getLogger(__name__)
+
 
 def _escape(text: Any) -> str:
     return html.escape(str(text or ""))
+
+
+def _scheme_for(host: str) -> str:
+    raw = (host or "").strip().lower()
+    if raw.startswith("["):
+        hostname = raw[1 : raw.find("]")] if "]" in raw else raw
+    elif raw.count(":") == 1:
+        hostname = raw.rsplit(":", 1)[0]
+    else:
+        hostname = raw
+    hostname = hostname.rstrip(".")
+    loopback = hostname == "localhost" or hostname.endswith(".localhost")
+    if not loopback:
+        try:
+            ip = ipaddress.ip_address(hostname)
+        except ValueError:
+            pass
+        else:
+            loopback = ip.is_loopback or ip.is_unspecified
+    return "http" if loopback else "https"
+
+
+def _safe_error(label: str, exc: Exception) -> str:
+    """Return a caller-safe error line for the demo page.
+
+    ``WebLensError`` messages are written for callers (validation, blocked URL,
+    timeout). Unexpected exceptions can embed filesystem paths, upstream URLs
+    or provider configuration, so only their type is shown here; the full
+    exception is logged server-side.
+    """
+
+    if isinstance(exc, WebLensError):
+        return f"{label}: {str(exc)[:300]}"
+    log.warning("demo %s failed: %s", label.lower(), type(exc).__name__)
+    return f"{label}: internal error ({type(exc).__name__})"
+
+
+def _render_search(result: Any) -> str:
+    payload = result if isinstance(result, dict) else {}
+    # Canonical search payload uses ``res`` with t/u/s/d/p; keep the legacy
+    # ``results`` shape readable for older callers/tests.
+    if "res" in payload:
+        items = payload.get("res")
+    else:
+        items = payload.get("results", result if isinstance(result, list) else [])
+    rendered_items: list[str] = []
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            title = _escape(item.get("t") or item.get("title") or "Untitled")
+            item_url = _escape(item.get("u") or item.get("url") or "#")
+            snippet = _escape(item.get("s") or item.get("snippet") or item.get("content") or "")
+            provider = _escape(item.get("p") or item.get("provider") or "web")
+            score = item.get("score")
+            score_str = f'<span class="badge">score: {score:.2f}</span>' if isinstance(score, (int, float)) else ""
+            date = item.get("d")
+            date_str = f'<span class="badge">{_escape(date)}</span>' if date else ""
+            rendered_items.append(
+                f'<div class="result-item">'
+                f'  <div class="result-header">'
+                f'    <a href="{item_url}" target="_blank" rel="noopener">{title}</a>'
+                f'    <span class="badge provider">{provider}</span>{date_str}{score_str}'
+                f"  </div>"
+                f'  <div class="result-url">{item_url}</div>'
+                f'  <div class="result-snippet">{snippet}</div>'
+                f"</div>"
+            )
+    raw_count = payload.get("n")
+    count = raw_count if isinstance(raw_count, int) else (len(items) if isinstance(items, list) else 0)
+    warn = payload.get("warn")
+    note = ""
+    if warn:
+        note = f'<p class="result-snippet">Notices: {_escape(", ".join(str(w) for w in warn))}</p>'
+    return f'<div class="card results-card"><h3>Search Results ({count})</h3>{note}{"".join(rendered_items)}</div>'
+
+
+def _render_extract(result: Any) -> str:
+    payload = result if isinstance(result, dict) else {}
+    title = payload.get("t") or payload.get("title") or "Extracted Document"
+    if payload.get("x"):
+        body = str(payload.get("x") or "")
+    elif isinstance(payload.get("ps"), list):
+        chunks: list[str] = []
+        for passage in payload["ps"]:
+            if not isinstance(passage, dict):
+                continue
+            heading = str(passage.get("h") or "").strip()
+            text = str(passage.get("x") or "")
+            if text:
+                chunks.append(f"## {heading}\n\n{text}" if heading else text)
+        body = "\n\n".join(chunks)
+    else:
+        body = str(payload.get("markdown") or payload.get("content") or "")
+    source_url = payload.get("u") or payload.get("url")
+    url_line = (
+        f'<div class="result-url"><a href="{_escape(source_url)}" target="_blank" rel="noopener">'
+        f"{_escape(source_url)}</a></div>"
+        if source_url
+        else ""
+    )
+    return (
+        f'<div class="card results-card">'
+        f"  <h3>{_escape(title)}</h3>{url_line}"
+        f'  <pre class="code-preview">{_escape(body)}</pre>'
+        f"</div>"
+    )
+
+
+def _render_research(result: Any) -> str:
+    payload = result if isinstance(result, dict) else {}
+    # Canonical research payload uses ``f`` citations (c/u/t) plus ``gaps``;
+    # legacy ``report``/``sources`` remains readable.
+    if isinstance(payload.get("f"), list):
+        findings = payload["f"]
+        cards: list[str] = []
+        for finding in findings:
+            if not isinstance(finding, dict):
+                continue
+            claim = _escape(finding.get("c") or "")
+            link = _escape(finding.get("u") or "")
+            title = _escape(finding.get("t") or link)
+            cards.append(
+                f'<div class="result-item"><div class="result-snippet">{claim}</div>'
+                f'<div class="result-header"><a href="{link}" target="_blank" rel="noopener">{title}</a></div>'
+                f'<div class="result-url">{link}</div></div>'
+            )
+        gaps = payload.get("gaps") or []
+        gap_html = ""
+        if isinstance(gaps, list) and gaps:
+            gap_items = "".join(f"<li>{_escape(g)}</li>" for g in gaps)
+            gap_html = f"<h4>Open gaps ({len(gaps)})</h4><ul>{gap_items}</ul>"
+        n = payload.get("n")
+        count = n if isinstance(n, int) else len(findings)
+        return (
+            f'<div class="card results-card">'
+            f"  <h3>Research Synthesis ({count} findings)</h3>"
+            f'  <div class="report-content">{"".join(cards)}</div>'
+            f"  {gap_html}"
+            f"</div>"
+        )
+    report = payload.get("report") if "report" in payload else (str(result) if result is not None else "")
+    sources = payload.get("sources", []) if isinstance(payload.get("sources"), list) else []
+    source_links = [
+        f'<li><a href="{_escape(s)}" target="_blank" rel="noopener">{_escape(s)}</a></li>' for s in sources
+    ]
+    return (
+        f'<div class="card results-card">'
+        f"  <h3>Research Synthesis</h3>"
+        f'  <div class="report-content"><pre class="code-preview">{_escape(report)}</pre></div>'
+        f"  <h4>Sources Consulted ({len(sources)})</h4>"
+        f"  <ul>{''.join(source_links)}</ul>"
+        f"</div>"
+    )
 
 
 def _build_html(
@@ -29,7 +190,7 @@ def _build_html(
     error: str | None,
     host: str,
 ) -> str:
-    scheme = "https" if "localhost" not in host and "127.0.0.1" not in host else "http"
+    scheme = _scheme_for(host)
     mcp_url = f"{scheme}://{host}/mcp"
 
     claude_config = json.dumps(
@@ -48,51 +209,11 @@ def _build_html(
         result_html = f'<div class="card error-card"><h3>Error</h3><pre>{_escape(error)}</pre></div>'
     elif result is not None:
         if action == "search":
-            items = result.get("results") if isinstance(result, dict) else result
-            rendered_items = []
-            if isinstance(items, list):
-                for item in items:
-                    title = _escape(item.get("title", "Untitled"))
-                    item_url = _escape(item.get("url", "#"))
-                    snippet = _escape(item.get("snippet") or item.get("content") or "")
-                    provider = _escape(item.get("provider", "web"))
-                    score = item.get("score")
-                    score_str = f'<span class="badge">score: {score:.2f}</span>' if score is not None else ""
-                    rendered_items.append(
-                        f'<div class="result-item">'
-                        f'  <div class="result-header">'
-                        f'    <a href="{item_url}" target="_blank" rel="noopener">{title}</a>'
-                        f'    <span class="badge provider">{provider}</span>{score_str}'
-                        f"  </div>"
-                        f'  <div class="result-url">{item_url}</div>'
-                        f'  <div class="result-snippet">{snippet}</div>'
-                        f"</div>"
-                    )
-            count = len(items) if isinstance(items, list) else 0
-            result_html = (
-                f'<div class="card results-card"><h3>Search Results ({count})</h3>{"".join(rendered_items)}</div>'
-            )
+            result_html = _render_search(result)
         elif action == "extract":
-            md = result.get("markdown") or result.get("content") if isinstance(result, dict) else str(result)
-            title = result.get("title", "Extracted Document") if isinstance(result, dict) else "Extraction"
-            result_html = (
-                f'<div class="card results-card">'
-                f"  <h3>{_escape(title)}</h3>"
-                f'  <pre class="code-preview">{_escape(md)}</pre>'
-                f"</div>"
-            )
+            result_html = _render_extract(result)
         elif action == "research":
-            report = result.get("report") if isinstance(result, dict) else str(result)
-            sources = result.get("sources", []) if isinstance(result, dict) else []
-            source_links = [f'<li><a href="{_escape(s)}" target="_blank">{_escape(s)}</a></li>' for s in sources]
-            result_html = (
-                f'<div class="card results-card">'
-                f"  <h3>Research Synthesis</h3>"
-                f'  <div class="report-content"><pre class="code-preview">{_escape(report)}</pre></div>'
-                f"  <h4>Sources Consulted ({len(sources)})</h4>"
-                f"  <ul>{''.join(source_links)}</ul>"
-                f"</div>"
-            )
+            result_html = _render_research(result)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -308,7 +429,7 @@ def _build_html(
       <div class="brand">
         <h1>WebLens</h1>
         <span class="badge online">Server Online</span>
-        <span class="badge">v0.3.0</span>
+        <span class="badge">v{_escape(__version__)}</span>
       </div>
       <div>
         <span class="badge">Endpoint: /mcp</span>
@@ -421,19 +542,19 @@ async def handle_demo_request(request: Request, service: Any) -> HTMLResponse:
         try:
             result_data = await service.search(q, max_results=5)
         except Exception as exc:
-            error_msg = f"Search failed: {exc}"
+            error_msg = _safe_error("Search failed", exc)
     elif action == "extract" and url:
         try:
             result_data = await service.extract(url)
         except Exception as exc:
-            error_msg = f"Extraction failed: {exc}"
+            error_msg = _safe_error("Extraction failed", exc)
     elif action == "research" and q:
         try:
             result_data = await service.deep_research(q, max_tokens=1000)
         except Exception as exc:
-            error_msg = f"Deep research failed: {exc}"
+            error_msg = _safe_error("Deep research failed", exc)
 
-    host = request.headers.get("host") or "unkown0022-weblens.hf.space"
+    host = (request.headers.get("host") or "").strip() or "localhost:8765"
     html_output = _build_html(
         action=action,
         q=q,

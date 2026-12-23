@@ -87,6 +87,14 @@ def test_redaction_is_case_insensitive():
     assert "SUPERSECRETVALUE" not in redact_url("https://x.example/?Key=SUPERSECRETVALUE")
 
 
+def test_proxy_url_userinfo_is_redacted():
+    out = redact_url("http://proxyuser:proxysecret@proxy.example:8080/path?q=ok")
+    assert "proxyuser" not in out
+    assert "proxysecret" not in out
+    assert "proxy.example:8080" in out
+    assert "REDACTED@" in out
+
+
 # --------------------------------------------------------------------------- #
 # 3. the default allowed_hosts must accept a real client's Host header
 # --------------------------------------------------------------------------- #
@@ -210,7 +218,10 @@ def test_http_route_host_allowlist_matches_transport_security():
     assert ts is not None
     assert _http_route_host_allowlist(settings) == ts.allowed_hosts
     assert _http_route_host_allowlist(Settings(allowed_hosts="*")) is None
-    assert _http_route_host_allowlist(Settings(allowed_hosts="")) is None
+    # Blank falls back to loopback instead of disabling DNS-rebinding protection.
+    blank = _http_route_host_allowlist(Settings(allowed_hosts=""))
+    assert blank is not None
+    assert "localhost" in blank
 
 
 # --------------------------------------------------------------------------- #

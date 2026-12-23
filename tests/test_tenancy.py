@@ -10,6 +10,7 @@ from weblens.tenancy import (
     normalise_api_keys,
     parse_api_keys,
     parse_tenant_rate_limits,
+    tenant_state_dir,
     tenant_state_path,
     validate_tenant,
 )
@@ -89,6 +90,17 @@ def test_tenant_state_path_keeps_default_and_isolates_others(tmp_path):
     with pytest.raises(ValueError):
         validate_tenant("")
     assert current_tenant.get() == "default"
+
+
+def test_tenant_state_dir_defaults_to_cache_dir_not_its_parent(tmp_path):
+    assert tenant_state_dir(tmp_path / "cache", "default") == tmp_path / "cache"
+    assert tenant_state_dir(tmp_path / "cache", "acme") == tmp_path / "cache" / "tenants" / "acme"
+
+
+def test_malformed_tenant_rate_limit_does_not_echo_the_raw_entry():
+    with pytest.raises(ValueError) as excinfo:
+        parse_tenant_rate_limits("sk-live-secret-without-equals")
+    assert "sk-live-secret-without-equals" not in str(excinfo.value)
 
 
 def test_tenant_rate_limits_support_pairs_and_json():

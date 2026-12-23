@@ -310,7 +310,9 @@ class RedisCache:
             "entries": None,
             "bytes": None,
             "file_bytes": None,
-            "max_bytes": self.s.cache_max_bytes,
+            # The byte cap evicts only the SQLite backend; Redis owns its own
+            # server-side maxmemory policy.
+            "max_bytes": None,
             "last_error": self.last_error,
         }
 

@@ -25,6 +25,9 @@ from __future__ import annotations
 
 import html
 import json
+import secrets
+import threading
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -39,6 +42,21 @@ from ..tenancy import ApiKeyRegistry
 __all__ = ["create_dashboard", "create_test_dashboard", "dashboard_routes"]
 
 _CSRF_HEADER = "x-weblens-csrf"
+_COOKIE_NAME = "weblens_dashboard"
+_COOKIE_PATH = "/browser"
+_SESSION_TTL_S = 12 * 3600
+_MAX_SESSIONS = 256
+_HTML_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
+}
 
 
 def _detail(message: str, status: int) -> JSONResponse:
@@ -58,37 +76,99 @@ class _Guard:
         self.s = settings
         self.registry = registry
         self.runtime = runtime
+        # Browser visitors cannot attach an X-API-Key header to a top-level
+        # navigation, so the sign-in form exchanges a key for an opaque,
+        # HttpOnly, SameSite=Strict cookie held in this process only. The key
+        # itself is never stored or put in a URL.
+        self._sessions: dict[str, tuple[str, float]] = {}
+        self._sessions_lock = threading.Lock()
+
+    # -- cookie sessions ---------------------------------------------------
+
+    def _purge_sessions_locked(self, now: float) -> None:
+        expired = [token for token, (_, exp) in self._sessions.items() if exp <= now]
+        for token in expired:
+            self._sessions.pop(token, None)
+
+    def issue_cookie(self, tenant: str) -> str:
+        now = time.time()
+        token = secrets.token_urlsafe(32)
+        with self._sessions_lock:
+            self._purge_sessions_locked(now)
+            while len(self._sessions) >= _MAX_SESSIONS:
+                self._sessions.pop(next(iter(self._sessions)))
+            self._sessions[token] = (tenant, now + _SESSION_TTL_S)
+        return token
+
+    def revoke_cookie(self, token: str | None) -> None:
+        if not token:
+            return
+        with self._sessions_lock:
+            self._sessions.pop(token, None)
+
+    def _cookie_tenant(self, token: str | None) -> str | None:
+        if not token:
+            return None
+        now = time.time()
+        with self._sessions_lock:
+            entry = self._sessions.get(token)
+            if entry is None:
+                return None
+            tenant, expires = entry
+            if expires <= now:
+                self._sessions.pop(token, None)
+                return None
+            return tenant
 
     # -- individual checks -------------------------------------------------
 
     def tenant(self, request: Request) -> str | None:
-        return self.registry.authenticate_header(
+        via_header = self.registry.authenticate_header(
             request.headers.get("authorization"),
             request.headers.get("x-api-key"),
         )
+        if via_header is not None:
+            return via_header
+        return self._cookie_tenant(request.cookies.get(_COOKIE_NAME))
 
-    def host_ok(self, request: Request) -> bool:
-        allowed = self.s.mcp_host_allowlist
-        if not allowed or "*" in allowed:
-            return True
-        raw = (request.headers.get("host") or "").strip().lower()
+    @staticmethod
+    def _host_name(value: str) -> str:
+        """Reduce a Host header or allowlist entry to a bare hostname."""
+        raw = (value or "").strip().lower()
         if not raw:
-            return False
-        # Split the port off without assuming there is at most one colon:
-        # ``[::1]:8000`` and ``::1`` are both valid Host values.
+            return ""
         if raw.startswith("["):
             hostname = raw[1 : raw.find("]")] if "]" in raw else raw
         elif raw.count(":") == 1:
             hostname = raw.rsplit(":", 1)[0]
         else:
             hostname = raw
-        # ``localhost.`` reaches loopback exactly like ``localhost``. An
-        # allowlist that treats them differently is matching the string, not
-        # the destination.
-        hostname = hostname.strip().rstrip(".").lower()
+        return hostname.strip().rstrip(".").lower()
+
+    @classmethod
+    def _origin_host(cls, entry: str) -> str:
+        raw = str(entry).strip().lower()
+        if not raw:
+            return ""
+        if "://" in raw or raw.startswith("//"):
+            candidate = raw if "://" in raw else "//" + raw
+            try:
+                return (urlsplit(candidate).hostname or "").rstrip(".")
+            except ValueError:
+                return ""
+        return cls._host_name(raw)
+
+    def host_ok(self, request: Request) -> bool:
+        allowed = self.s.mcp_host_allowlist
+        if not allowed or "*" in allowed:
+            return True
+        # Normalise both sides: entries may be written as ``localhost``,
+        # ``localhost:8765`` or ``[::1]:8765`` while the Host header always
+        # carries the port. Comparing raw strings rejected valid loopback/IPv6.
+        hostname = self._host_name(request.headers.get("host") or "")
         if not hostname:
             return False
-        return hostname in {str(a).strip().lower().rstrip(".") for a in allowed}
+        return hostname in {self._host_name(str(a)) for a in allowed}
 
     def origin_ok(self, request: Request) -> bool:
         origin = (request.headers.get("origin") or "").strip()
@@ -99,10 +179,16 @@ class _Guard:
         if "*" in explicit:
             return True
         parts = urlsplit(origin)
-        origin_host = (parts.hostname or "").lower()
+        origin_host = (parts.hostname or "").lower().rstrip(".")
         if explicit:
-            return origin_host in explicit or origin.lower() in explicit
-        return origin_host in self.s.mcp_host_allowlist
+            return bool(origin_host) and any(
+                origin_host == self._origin_host(str(item)) or origin.lower() == str(item).strip().lower()
+                for item in explicit
+            )
+        allowed_hosts = self.s.mcp_host_allowlist
+        if not allowed_hosts or "*" in allowed_hosts:
+            return bool(allowed_hosts)
+        return bool(origin_host) and origin_host in {self._host_name(str(h)) for h in allowed_hosts}
 
     def csrf_ok(self, request: Request) -> bool:
         return bool((request.headers.get(_CSRF_HEADER) or "").strip())
@@ -124,6 +210,57 @@ class _Guard:
                 return _detail("Origin not allowed", 403)
         return None
 
+
+_LOGIN_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WebLens sign in</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;min-height:100vh;display:grid;place-items:center;
+font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+background:#0d1117;color:#c9d1d9}
+form{width:min(360px,90vw);background:#161b22;border:1px solid #21262d;border-radius:10px;padding:22px}
+h1{font-size:13px;margin:0 0 4px;letter-spacing:.08em;text-transform:uppercase;color:#8b949e}
+p{margin:0 0 14px;color:#6e7681;font-size:12px}
+input{width:100%;box-sizing:border-box;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;
+border-radius:6px;padding:9px 10px;font:inherit}
+button{margin-top:12px;width:100%;background:#238636;color:#fff;border:1px solid #2ea043;border-radius:6px;
+padding:8px 10px;font:inherit;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+#err{min-height:18px;margin-top:10px;color:#f85149;font-size:12px}
+</style></head><body>
+<form id="f" autocomplete="off">
+<h1>WebLens browser</h1>
+<p>Enter the dashboard API key. It is exchanged for an HttpOnly session cookie
+and is not stored in this page or in a URL.</p>
+<input id="k" type="password" name="api_key" placeholder="API key" autocomplete="off" autofocus required>
+<button id="b" type="submit">sign in</button>
+<div id="err" role="alert"></div>
+</form>
+<script>
+document.getElementById('f').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const key = document.getElementById('k').value.trim();
+  const err = document.getElementById('err'), btn = document.getElementById('b');
+  err.textContent = '';
+  if (!key) { err.textContent = 'API key is required'; return; }
+  btn.disabled = true;
+  try {
+    const r = await fetch('/browser/api/login', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-WebLens-CSRF': '1'},
+      body: JSON.stringify({api_key: key})
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    location.replace('/browser');
+  } catch (e) {
+    err.textContent = e.message || 'sign in failed';
+    document.getElementById('k').value = '';
+    btn.disabled = false;
+  }
+});
+</script></body></html>"""
 
 _INDEX = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -169,6 +306,7 @@ button:hover{background:#30363d}
 <h1>WebLens browser</h1>
 <span class="badge" id="count">0 sessions</span>
 <button id="refresh">refresh</button>
+<button id="signout">sign out</button>
 <span style="color:#6e7681;font-size:11px" id="status"></span>
 </header>
 <main>
@@ -177,13 +315,12 @@ button:hover{background:#30363d}
 <div id="meta"></div><div id="text"></div></div>
 </main>
 <script>
-const key = sessionStorage.getItem('wl_key') || prompt('API key') || '';
-sessionStorage.setItem('wl_key', key);
-const H = {'X-API-Key': key, 'X-WebLens-CSRF': '1'};
+const H = {'X-WebLens-CSRF': '1'};
 let current = null;
 
 async function api(path, opts) {
-  const r = await fetch(path, Object.assign({headers: H}, opts || {}));
+  const r = await fetch(path, Object.assign({credentials: 'same-origin', headers: H}, opts || {}));
+  if (r.status === 401) { location.reload(); throw new Error('signed out'); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
   return r.json();
 }
@@ -331,6 +468,11 @@ async function executeApproval(a) {
   } catch (e) { status.textContent = e.message; }
 }
 document.getElementById('refresh').onclick = loadSessions;
+document.getElementById('signout').onclick = async () => {
+  await fetch('/browser/api/logout', {method: 'POST', credentials: 'same-origin',
+    headers: Object.assign({'Content-Type': 'application/json'}, H), body: '{}'});
+  location.reload();
+};
 loadSessions();
 loadApprovals();
 setInterval(loadSessions, 4000);
@@ -354,6 +496,14 @@ def create_dashboard(
         if not getattr(settings, "browser_agent_enabled", False):
             return _detail("interactive browsing is disabled", 404)
         if guard.tenant(request) is None:
+            # A browser navigation cannot attach X-API-Key. Serve the static
+            # sign-in form (no data, no secrets) so an operator can exchange a
+            # key for an HttpOnly cookie; API/JSON clients still get 401.
+            accept = (request.headers.get("accept") or "").lower()
+            if "text/html" in accept:
+                if not guard.host_ok(request):
+                    return _detail("Host not allowed", 403)
+                return HTMLResponse(_LOGIN_PAGE, headers=_HTML_HEADERS)
             return _detail("missing or invalid API key", 401)
         # The UI itself is the DNS-rebinding target: an attacker page that
         # rebinds its domain to 127.0.0.1 and opens a window to it would get a
@@ -361,7 +511,50 @@ def create_dashboard(
         # the API routes.
         if not guard.host_ok(request):
             return _detail("Host not allowed", 403)
-        return HTMLResponse(_INDEX)
+        return HTMLResponse(_INDEX, headers=_HTML_HEADERS)
+
+    async def login(request: Request) -> Response:
+        if not getattr(settings, "browser_dashboard_enabled", False):
+            return _detail("dashboard disabled", 404)
+        if not getattr(settings, "browser_agent_enabled", False):
+            return _detail("interactive browsing is disabled", 404)
+        if not guard.host_ok(request):
+            return _detail("Host not allowed", 403)
+        if not guard.origin_ok(request):
+            return _detail("Origin not allowed", 403)
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, ValueError):
+            return _detail("body must be JSON", 400)
+        if not isinstance(body, dict):
+            return _detail("body must be a JSON object", 400)
+        api_key = body.get("api_key")
+        if not isinstance(api_key, str) or not api_key.strip():
+            return _detail("api_key is required", 400)
+        tenant = registry.authenticate_header("", api_key.strip())
+        if tenant is None:
+            return _detail("missing or invalid API key", 401)
+        token = guard.issue_cookie(tenant)
+        response = JSONResponse({"ok": True})
+        response.set_cookie(
+            _COOKIE_NAME,
+            token,
+            max_age=_SESSION_TTL_S,
+            path=_COOKIE_PATH,
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https",
+        )
+        return response
+
+    async def logout(request: Request) -> Response:
+        blocked = guard.gate(request, mutating=True)
+        if blocked is not None:
+            return blocked
+        guard.revoke_cookie(request.cookies.get(_COOKIE_NAME))
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(_COOKIE_NAME, path=_COOKIE_PATH)
+        return response
 
     async def sessions(request: Request) -> Response:
         blocked = guard.gate(request, mutating=False)
@@ -380,6 +573,8 @@ def create_dashboard(
             body = await request.json()
         except (json.JSONDecodeError, ValueError):
             return _detail("body must be JSON", 400)
+        if not isinstance(body, dict):
+            return _detail("body must be a JSON object", 400)
         session_id = str(body.get("session_id") or "")
         lease = str(body.get("lease") or "")
         if not session_id or not lease:
@@ -396,6 +591,8 @@ def create_dashboard(
             body = await request.json()
         except (json.JSONDecodeError, ValueError):
             return _detail("body must be JSON", 400)
+        if not isinstance(body, dict):
+            return _detail("body must be a JSON object", 400)
         session_id = str(body.get("session_id") or "")
         lease = str(body.get("lease") or "")
         approval_id = body.get("approval_id")
@@ -426,6 +623,8 @@ def create_dashboard(
             body = await request.json()
         except (json.JSONDecodeError, ValueError):
             return _detail("body must be JSON", 400)
+        if not isinstance(body, dict):
+            return _detail("body must be a JSON object", 400)
         session_id = str(body.get("session_id") or "")
         lease = str(body.get("lease") or "")
         if not session_id or not lease:
@@ -444,6 +643,8 @@ def create_dashboard(
             body = await request.json()
         except (json.JSONDecodeError, ValueError):
             return _detail("body must be JSON", 400)
+        if not isinstance(body, dict):
+            return _detail("body must be a JSON object", 400)
         session_id = str(body.get("session_id") or "")
         lease = str(body.get("lease") or "")
         if not session_id or not lease:
@@ -460,6 +661,8 @@ def create_dashboard(
             body = await request.json()
         except (json.JSONDecodeError, ValueError):
             return _detail("body must be JSON", 400)
+        if not isinstance(body, dict):
+            return _detail("body must be a JSON object", 400)
         session_id = str(body.get("session_id") or "")
         lease = str(body.get("lease") or "")
         if not session_id or not lease:
@@ -471,6 +674,8 @@ def create_dashboard(
     routes = [
         Route("/browser", index, methods=["GET"]),
         Route("/browser/", index, methods=["GET"]),
+        Route("/browser/api/login", login, methods=["POST"]),
+        Route("/browser/api/logout", logout, methods=["POST"]),
         Route("/browser/api/sessions", sessions, methods=["GET"]),
         Route("/browser/api/approvals", approvals, methods=["GET"]),
         Route("/browser/api/observe", observe, methods=["POST"]),

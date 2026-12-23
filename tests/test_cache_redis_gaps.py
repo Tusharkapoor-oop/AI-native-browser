@@ -234,7 +234,9 @@ async def test_redis_expired_delete_error_and_no_client(tmp_path):
         "entries": 0,
         "bytes": None,
         "file_bytes": None,
-        "max_bytes": cache.s.cache_max_bytes,
+        # The byte cap evicts only the SQLite backend; Redis manages memory
+        # server-side, so no local max_bytes is reported.
+        "max_bytes": None,
         "last_error": cache.last_error,
     }
 

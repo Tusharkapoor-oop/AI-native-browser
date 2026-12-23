@@ -377,8 +377,6 @@ class ExtractionService:
             text, cut = truncate_tokens(doc.text, max(50, budget - overhead))
             out.full_text = text
             out.cut = cut
-            payload = self._full_payload(out)
-            out.tokens = count_json_tokens(payload)
             return self._finish(out, started)
 
         passages, coverage = select_passages(

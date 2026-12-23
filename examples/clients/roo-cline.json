@@ -5,7 +5,7 @@
       "args": [
         "run",
         "--directory",
-        "C:\\Users\\ACER\\Downloads\\Broswer for ai agnets\\weblens",
+        "C:\\path\\to\\ai-native-browser",
         "weblens",
         "serve"
       ],

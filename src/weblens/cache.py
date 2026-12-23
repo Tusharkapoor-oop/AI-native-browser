@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -55,6 +56,12 @@ class Cache:
                 )
                 self._conn.execute("CREATE INDEX IF NOT EXISTS idx_kv_expires ON kv(expires)")
                 self._conn.commit()
+                # Cached pages can contain personal or credential-bearing
+                # content; keep the database and its WAL sidecars private to
+                # the process owner instead of inheriting the process umask.
+                for suffix in ("", "-wal", "-shm"):
+                    with contextlib.suppress(OSError):
+                        os.chmod(f"{self.path}{suffix}", 0o600)
                 with self._lock:
                     self._bytes_used = self._logical_size_locked()
                     try:
@@ -74,11 +81,16 @@ class Cache:
             return None
         with self._lock:
             row = self._conn.execute("SELECT value, meta, created, expires FROM kv WHERE k=?", (key,)).fetchone()
+            if row and float(row[3]) < time.time():
+                # Opportunistically reclaim the expired row instead of leaving
+                # dead blobs in the table until an explicit purge.
+                self._conn.execute("DELETE FROM kv WHERE k=?", (key,))
+                self._conn.commit()
+                self._bytes_used = max(0, self._bytes_used - len(row[0]) - len(row[1]))
+                row = None
         if not row:
             return None
         value, meta, created, expires = row
-        if expires < time.time():
-            return None
         try:
             raw = zlib.decompress(value)
             meta_d = json.loads(meta)
@@ -138,21 +150,32 @@ class Cache:
         return int(row[0]) if row else 0
 
     def _enforce_limit_locked(self) -> int:
-        """Evict oldest entries until the logical payload is under the cap."""
+        """Evict oldest entries until the logical payload is under the cap.
+
+        ``_bytes_used`` is maintained incrementally on every write/delete, so
+        the common under-cap path is a single comparison. Only when the cap is
+        exceeded do we reclaim expired rows, reconcile the counter, and evict
+        oldest-first by size (without loading the payload blobs).
+        """
         cap = self.s.cache_max_bytes
-        if self._conn is None or cap <= 0:
+        if self._conn is None or cap <= 0 or self._bytes_used <= cap:
             return 0
-        # Reconcile once in case external writes or DDL changed the table.
+        cur = self._conn.execute("DELETE FROM kv WHERE expires < ?", (time.time(),))
+        expired_removed = cur.rowcount or 0
+        if expired_removed:
+            self._conn.commit()
         self._bytes_used = self._logical_size_locked()
         if self._bytes_used <= cap:
             return 0
-        rows = self._conn.execute("SELECT k, value, meta FROM kv ORDER BY created ASC").fetchall()
+        rows = self._conn.execute(
+            "SELECT k, LENGTH(value) + LENGTH(meta) FROM kv ORDER BY created ASC"
+        ).fetchall()
         evicted = 0
-        for key, blob, meta_text in rows:
+        for key, size in rows:
             if self._bytes_used <= cap:
                 break
             self._conn.execute("DELETE FROM kv WHERE k=?", (key,))
-            self._bytes_used -= len(blob) + len(meta_text)
+            self._bytes_used = max(0, self._bytes_used - int(size or 0))
             evicted += 1
         if evicted:
             self._conn.commit()
@@ -282,6 +305,10 @@ class Cache:
         if self._conn is not None:
             try:
                 with self._lock:
+                    # Expired rows are dead weight: reclaim them so entry and
+                    # byte counts reflect only usable cache contents.
+                    self._conn.execute("DELETE FROM kv WHERE expires < ?", (time.time(),))
+                    self._conn.commit()
                     row = self._conn.execute(
                         "SELECT COUNT(*), COALESCE(SUM(LENGTH(value) + LENGTH(meta)), 0) FROM kv"
                     ).fetchone()
@@ -311,6 +338,12 @@ class Cache:
             "file_bytes": file_bytes,
             "max_bytes": self.s.cache_max_bytes,
         }
+
+    async def stats_async(self) -> dict[str, int | float | bool | str | None]:
+        """Run the (SQLite-backed) stats query off the event loop."""
+        import anyio
+
+        return await anyio.to_thread.run_sync(self.stats)
 
     def close(self) -> None:
         if self._conn is not None:
