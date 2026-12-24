@@ -31,6 +31,7 @@ _ALLOWED_PROVIDERS = {
 
 _DEFAULT_ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "[::1]")
 
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="WEBLENS_",
@@ -162,6 +163,10 @@ class Settings(BaseSettings):
     # surfaces are opt-in; enabling rendering does not enable actions.
     browser_agent_enabled: bool = False
     browser_dashboard_enabled: bool = False
+    # Size of the in-memory, per-process activity ring buffer that powers the
+    # dashboard's live "what is the agent doing" timeline. Entries are
+    # redacted and bounded; nothing is persisted to disk.
+    browser_activity_max_events: int = Field(default=200, ge=20, le=2000)
     # Create a session per goal and close it when the job ends. The background
     # runner is what lets an agent do a multi-step task without holding the
     # tool call open for the whole browsing sequence.

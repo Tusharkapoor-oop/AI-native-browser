@@ -460,3 +460,14 @@ def test_corrupt_bundled_gzip_degrades_gracefully(monkeypatch) -> None:
         assert snapshot.hosts == frozenset()
     finally:
         adblock._bundled_snapshot.cache_clear()
+
+
+def test_missing_bundled_snapshot_is_reported(monkeypatch) -> None:
+    monkeypatch.setattr(adblock, "_bundled_resource_bytes", lambda name: None)
+    adblock._bundled_snapshot.cache_clear()
+    try:
+        blocker = AdBlocker(bundled_lists=True)
+        assert blocker.bundled_host_count == 0
+        assert any("bundled adblock snapshot" in warning for warning in blocker.warnings)
+    finally:
+        adblock._bundled_snapshot.cache_clear()

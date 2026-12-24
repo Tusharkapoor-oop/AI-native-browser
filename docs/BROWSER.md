@@ -160,27 +160,42 @@ The opt-in browser includes a request-level ad/tracker content filter:
   classification uses a
   curated shared second-level registry list plus a ccTLD fallback heuristic —
   an approximation, not the full Public Suffix List. `blocks_host()` follows
-  the same allow/exception/block precedence as `match_url()`.
+  the same allow/exception/block precedence as `match_url()`. Host matching
+  converts Unicode hostnames to IDNA ASCII in both directions (a rule for
+  `xn--bcher-kva.example` blocks `bücher.example` and vice versa) and treats
+  IPv4/IPv6 literals as exact hosts only, so a rule for `4` never blocks
+  `1.2.3.4`. Filter-list files may start with a UTF-8 BOM; LF and CRLF input are
+  both accepted.
 - **Cosmetic hiding** — `WEBLENS_BROWSER_ADBLOCK_COSMETIC=true` injects a small
   init script with conservative built-in CSS (`.adsbygoogle`, `[data-ad-slot]`,
   common ad containers and known ad iframes) plus generic filter-list cosmetic
   rules. Domain-specific rules and exclusion-only (`~domain##selector`) rules
-  are applied per site after navigation in a separate style tag; `#@#`
-  exceptions for that site win with `display:revert!important`.
-  Broad substring selectors are rejected to avoid hiding unrelated content.
+  are applied per site after navigation in a separate sheet; `#@#` exceptions
+  for that site win with `display:revert!important`. Broad substring selectors
+  are rejected to avoid hiding unrelated content. Delivery has a strict-CSP
+  fallback: a normal `<style>` element first; when a page's
+  Content-Security-Policy blocks it, a constructed stylesheet in
+  `document.adoptedStyleSheets` (which also covers nodes added later); and, if
+  that is unavailable, inline `display:none` on matching nodes with a
+  MutationObserver. The fallback applies only the same CSS display rule; it
+  fetches nothing, does not evaluate page content, and does not pierce shadow
+  roots.
 - **Scope and limits** — this is a content filter, not an anti-bot or
   challenge-bypass feature. It does not solve CAPTCHAs or work around bot walls,
   does not disable the domain allowlist/egress policy, and cannot guarantee
   blocking every advert: first-party sponsored content, ad creatives served
-  from a site's own host, and networks not on any loaded list still pass
-  through. Inline `<style>` injection may be ignored on pages with a strict
-  Content-Security-Policy; request-level host blocking still applies. Filter
-  lists are point-in-time snapshots; refresh the local files to update them.
+  from a site's own host, networks not on any loaded list, ads inside shadow
+  roots, and pages whose CSP defeats every cosmetic fallback can still pass
+  through. Filter lists are local files only — a URL-shaped entry is reported
+  as not found and is never fetched — and snapshots are point-in-time; refresh
+  the local files to update them.
 - **Live evidence** — `tests/test_browser_adblock_live.py` drives real headless
   Chromium against a local fixture origin and asserts blocked requests never
   reach the server, allowed scripts still run, generic/domain cosmetic selectors
-  apply, and a site exception rescues only its site. It also confirms a CAPTCHA
-  page is reported as a challenge and never bypassed. The opt-in
+  apply, and a site exception rescues only its site. A strict-CSP fixture
+  verifies ads are still hidden and late-inserted ad nodes are covered through
+  the constructed-stylesheet/inline fallback. It also confirms a CAPTCHA page
+  is reported as a challenge and never bypassed. The opt-in
   `examples/adblock_live_probe.py` visits public sites once and reports matched
   request counts, engine-aborted counts (`BrowserEngine.adblock_metrics()`),
   timings and challenge status with a best-effort vendor label.
@@ -189,8 +204,8 @@ The opt-in browser includes a request-level ad/tracker content filter:
   sites across US, UK, FR, DE, ES, IN, AU and QA news/community properties: 10
   loaded normally and 2 returned a challenge page, reported as
   `challenge_reported` with vendor labels `recaptcha` (reddit.com) and
-  `cloudflare` (indeed.com) — never solved or bypassed. Across all 12 sites, 79
-  requests matched the filter and 74 were aborted at the engine's route handler.
+  `cloudflare` (indeed.com) — never solved or bypassed. Across all 12 sites, 81
+  requests matched the filter and 76 were aborted at the engine's route handler.
   The sanitized report is in `benchmarks/results/adblock_live_probe.json`; a
   single run is an observation, not a deterministic test, and public sites
   change.
@@ -274,7 +289,12 @@ challenge page loads, `"semantic_status": "blocked"`; the evidence list keeps
 known challenge vendor (`recaptcha`, `hcaptcha`, `arkose`, `datadome`,
 `perimeterx`, `akamai`, `aws-waf`, `imperva`, `kasada`, `cloudflare`, or
 `generic`). Detection is heuristic and only labels a page that already tripped
-the challenge detector; it is not proof of the underlying product.
+the challenge detector; it is not proof of the underlying product. Strong
+markers such as `verify you are human` or `Just a moment...` match anywhere,
+while the bare word `captcha` in page text only counts on a short page with
+instruction-like wording, so a long article about CAPTCHA or a login form that
+merely mentions it is not reported as a bot wall. No challenge is ever solved,
+bypassed or retried to evade the wall.
 
 A sensitive `type` never echoes its value: `preview` carries `value_length`
 only, and the value is held server-side until dispatch.
@@ -320,12 +340,24 @@ With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
 
 - `GET /browser` — a live view: session list, approvals panel, current URL, page
   text, challenge badge (with a best-effort vendor label when one was
-  classified). Opened in a browser without a key, it serves a static
-  sign-in form; `POST /browser/api/login` exchanges the API key for an opaque,
-  HttpOnly, SameSite=Strict cookie held in process memory, and
+  classified) and a live **AI activity** timeline that shows each step as it
+  happens (session open/close, navigate, scroll/read with a short redacted
+  excerpt, prepared actions, approval requests, executed actions and their
+  status, handoffs, challenge detections and adblock counters). The timeline
+  polls `GET /browser/api/activity?since=<cursor>` every 1.5s and has a
+  **live: on/off** toggle. Opened in a browser without a key, it serves a
+  static sign-in form; `POST /browser/api/login` exchanges the API key for an
+  opaque, HttpOnly, SameSite=Strict cookie held in process memory, and
   `POST /browser/api/logout` revokes it. The key is never stored in the page or
   placed in a URL.
 - `GET /browser/api/sessions`
+- `GET /browser/api/activity?since=<cursor>&limit=<n>` — tenant-scoped copy of
+  the bounded in-memory activity ring (`WEBLENS_BROWSER_ACTIVITY_MAX_EVENTS`,
+  default 200, clamped 20–2000) plus the adapter's adblock counters. Entries
+  are best-effort observability only: URLs are redacted, excerpts/fields are
+  length-capped and control characters stripped, sensitive typed values are
+  never recorded, and a malformed field can never fail a browser operation.
+  Nothing is persisted to disk.
 - `POST /browser/api/observe`
 - `GET /browser/api/approvals`
 - `POST /browser/api/execute` — execute an already prepared action.
@@ -339,6 +371,31 @@ a loopback listener.
 
 The dashboard can watch and approve. It cannot prepare an arbitrary action or run
 free-form page JavaScript.
+
+### System-tray icon (Windows, optional)
+
+`weblens serve --http --tray` (with the browser dashboard enabled and an API
+key configured) adds a notification-area icon:
+
+```powershell
+$env:WEBLENS_BROWSER_AGENT_ENABLED = "true"
+$env:WEBLENS_BROWSER_DASHBOARD_ENABLED = "true"
+$env:WEBLENS_API_KEYS = '{"default":"<your-key>"}'
+weblens serve --http --port 8765 --tray
+```
+
+- **Left click** or **Open WebLens live activity** opens
+  `http://127.0.0.1:<port>/browser` in a chromeless Edge/Chrome `--app=`
+  window when one is installed (falls back to the default browser). A bind
+  address of `0.0.0.0` / `::` is normalised to loopback for the link.
+- **Copy dashboard link** copies the local URL to the clipboard. The link
+  never contains an API key or session lease; the dashboard shows its
+  sign-in form the first time.
+- **Quit WebLens tray** stops the uvicorn server that launched the icon.
+- The tray is pure standard library (`ctypes`, `weblens/tray.py`), strictly
+  opt-in, and only supported on Windows; on other platforms `--tray` prints a
+  clear message and the server runs normally. Without `--http`, `--tray`
+  exits with status 2.
 
 ## Crash recovery journal
 
@@ -456,6 +513,7 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
 |---|---|---|
 | `WEBLENS_BROWSER_AGENT_ENABLED` | `false` | Master switch. Off means no browser tools at all. |
 | `WEBLENS_BROWSER_DASHBOARD_ENABLED` | `false` | Serve `/browser`. Requires the agent switch. |
+| `WEBLENS_BROWSER_ACTIVITY_MAX_EVENTS` | `200` | Bounded in-memory activity ring for the dashboard live panel (20–2000). |
 | `WEBLENS_BROWSER_MAX_SESSIONS_PER_TENANT` | `4` | Concurrent sessions per tenant. |
 | `WEBLENS_BROWSER_SESSION_IDLE_S` | `600` | Idle seconds before a session is reclaimed. |
 | `WEBLENS_BROWSER_ACTION_TTL_S` | `60` | Approval lifetime. |
@@ -558,7 +616,8 @@ without replaying it. No comparative leadership claim is made.
 | `browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
 | `browser/providers.py` | OpenAI-compatible decision provider adapter (strict JSON, bounded retries, credential isolation). |
 | `browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `doctor`. |
-| `browser/dashboard.py` | Authenticated Starlette watch/approve surface. |
+| `browser/dashboard.py` | Authenticated Starlette watch/approve surface and live activity feed (`/browser/api/activity`). |
+| `tray.py` | Opt-in Windows notification-area icon (ctypes) that opens the live dashboard. |
 | `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `net/browser_proxy.py` | Loopback egress proxy used by Chromium (pinned DNS/SSRF validation). |
 | `mcp_server.py` | `_install_browser_tools` — opt-in registration. |
@@ -569,13 +628,16 @@ without replaying it. No comparative leadership claim is made.
 ```bash
 pytest tests/test_browser_engine.py \
        tests/test_browser_adblock.py \
+       tests/test_browser_out_of_scope.py \
        tests/test_browser_runtime.py \
        tests/test_browser_jobs.py \
        tests/test_browser_handoff.py \
        tests/test_browser_recovery.py \
        tests/test_browser_decision.py \
        tests/test_browser_dashboard.py \
-       tests/test_browser_mcp.py
+       tests/test_browser_activity.py \
+       tests/test_browser_mcp.py \
+       tests/test_tray.py
 
 # live Chromium suites (real browser binary required; set PLAYWRIGHT_BROWSERS_PATH
 # when Chromium lives in a non-default cache)
@@ -587,7 +649,11 @@ WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
 
 `test_browser_engine.py` runs the real engine against a stub Playwright, so the
 proxy wiring, context hardening, route handler and action dispatch are all
-covered without a browser binary. `test_browser_optional.py` and
+covered without a browser binary. `test_browser_out_of_scope.py` pins the
+declared boundaries of the filter and challenge handling: local-only filter
+lists (URL entries are never fetched), first-party ad limits, conservative
+skipping of unsupported options, IDNA/IP host matching, challenge-detection
+precision and the strict-CSP cosmetic fallback. `test_browser_optional.py` and
 `test_browser_hostile_live.py` are the live Chromium tests and skip when the
 extra or browser binary is absent. The hostile suite drives a local fixture
 server and covers delayed verification, navigation invalidation, DOM drift,

@@ -33,7 +33,9 @@ import asyncio
 import hashlib
 import hmac
 import secrets
+import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -319,6 +321,22 @@ def _verification_hash(predicate: VerificationPredicate | None) -> str:
     )
 
 
+_ACTIVITY_TEXT_LIMIT = 600
+_ACTIVITY_EXCERPT_LIMIT = 400
+_ACTIVITY_URL_LIMIT = 400
+
+
+def _activity_text(value: object, limit: int = _ACTIVITY_TEXT_LIMIT) -> str:
+    """Strip control characters and cap one activity field.
+
+    The feed is an operator convenience derived from the same data the
+    observation and journal already bound; this keeps a hostile page from
+    pushing terminal control sequences or unbounded strings into the UI.
+    """
+    text = "".join(ch for ch in str(value or "") if ch >= " " and ch != "\x7f")
+    return text[:limit]
+
+
 class BrowserRuntime:
     """Owns live sessions and enforces every browser policy boundary."""
 
@@ -359,6 +377,85 @@ class BrowserRuntime:
                     # journal but it could not be opened. Startup itself stays
                     # alive so the failure is visible in the recovery report.
                     self._journal_error = type(exc).__name__
+        # Bounded in-memory feed of what the agent is doing (the dashboard's
+        # live Activity view). Never persisted; entries are redacted/bounded.
+        raw_activity_cap = getattr(settings, "browser_activity_max_events", 200)
+        try:
+            activity_cap = int(raw_activity_cap)
+        except (TypeError, ValueError):
+            activity_cap = 200
+        self._activity: deque[dict[str, Any]] = deque(maxlen=max(20, min(activity_cap, 2000)))
+        self._activity_seq = 0
+        self._activity_lock = threading.Lock()
+
+    def _record_activity(
+        self,
+        tenant: str,
+        event: str,
+        *,
+        session_id: str = "",
+        summary: str = "",
+        url: str = "",
+        excerpt: str = "",
+        **fields: Any,
+    ) -> None:
+        """Append one bounded, redacted entry to the activity feed.
+
+        Best-effort operator observability: a malformed field must never turn
+        a browser operation into a failure, so this method cannot raise.
+        """
+        try:
+            entry: dict[str, Any] = {
+                "seq": 0,
+                "ts": float(self._clock()),
+                "event": _activity_text(event, 40),
+                "tenant": _activity_text(tenant, 80),
+                "session_id": _activity_text(session_id, 80),
+                "url": redact_url(str(url or ""))[:_ACTIVITY_URL_LIMIT],
+                "summary": _activity_text(summary),
+            }
+            if excerpt:
+                entry["excerpt"] = _activity_text(excerpt, _ACTIVITY_EXCERPT_LIMIT)
+            for key, value in fields.items():
+                if value is None or value == "":
+                    continue
+                if isinstance(value, bool | int | float):
+                    entry[key] = value
+                elif isinstance(value, list | tuple):
+                    items = [_activity_text(item, 120) for item in list(value)[:10]]
+                    if items:
+                        entry[key] = items
+                else:
+                    entry[key] = _activity_text(value, 160)
+            with self._activity_lock:
+                self._activity_seq += 1
+                entry["seq"] = self._activity_seq
+                self._activity.append(entry)
+        except Exception:
+            # Activity is observability, never a gate on the actual operation.
+            return
+
+    def activity(self, tenant: str | None = None, *, since: int = 0, limit: int = 200) -> list[dict[str, Any]]:
+        """Copy of recent activity entries, optionally scoped and filtered.
+
+        ``tenant=None`` is the operator view; the dashboard always passes the
+        tenant derived from the authenticated key, so one tenant never sees
+        another tenant's browsing.
+        """
+        with self._activity_lock:
+            rows = [
+                dict(entry)
+                for entry in self._activity
+                if int(entry.get("seq", 0)) > since and (tenant is None or entry.get("tenant") == tenant)
+            ]
+        if limit > 0:
+            rows = rows[-limit:]
+        return rows
+
+    def activity_cursor(self) -> int:
+        """Sequence number of the most recent activity entry (any tenant)."""
+        with self._activity_lock:
+            return self._activity_seq
 
     # -- internals ---------------------------------------------------------
 
@@ -491,6 +588,15 @@ class BrowserRuntime:
             session.handoff = None
         async with self._lock:
             self._sessions.pop((session.tenant, session.session_id), None)
+        self._record_activity(
+            session.tenant,
+            "session_close",
+            session_id=session.session_id,
+            url=str(getattr(session.page, "url", "") or ""),
+            summary="session closed",
+            steps=session.steps,
+            actions=session.actions,
+        )
         try:
             await self.adapter.close_page(session.page)
         except Exception:
@@ -692,6 +798,13 @@ class BrowserRuntime:
                 f"(limit {self._max_sessions()}); close one first",
                 code=None,
             )
+        self._record_activity(
+            tenant,
+            "session_open",
+            session_id=session.session_id,
+            summary=label or "session opened",
+            allowed_domains=domains,
+        )
         return {
             "session_id": session.session_id,
             "lease": session.lease,
@@ -801,6 +914,30 @@ class BrowserRuntime:
         report["journal_error"] = self._journal_error
         return report
 
+    def adblock_status(self) -> dict[str, Any]:
+        """Aggregate network-filter evidence from the active browser adapter.
+
+        Returns an empty mapping when the adapter has no filter (for example
+        the recording fake used in tests) so the dashboard can render the
+        activity feed without special-casing every backend.
+        """
+        metrics_fn = getattr(self.adapter, "adblock_metrics", None)
+        if not callable(metrics_fn):
+            return {}
+        try:
+            metrics: Any = cast(Any, metrics_fn)()
+        except Exception:
+            return {}
+        if not isinstance(metrics, dict):
+            return {}
+        return {
+            "enabled": bool(getattr(self.s, "browser_adblock_enabled", False)),
+            "checked": int(metrics.get("checked", 0) or 0),
+            "blocked": int(metrics.get("blocked", 0) or 0),
+            "sources": dict(metrics.get("sources") or {}),
+            "hosts": dict(list((metrics.get("blocked_hosts") or {}).items())[:10]),
+        }
+
     async def handoff_state(self, tenant: str, session_id: str, lease: str) -> dict[str, Any] | None:
         """Return the active manual takeover for this session, or ``None``."""
         session = await self._resolve(tenant, session_id, lease)
@@ -858,6 +995,17 @@ class BrowserRuntime:
             }
             session.last_used = now
             observation = self._annotate(await self.adapter.observe(session.page, max_chars=self._max_text()))
+            self._record_activity(
+                tenant,
+                "handoff",
+                session_id=session.session_id,
+                url=str(observation.url or ""),
+                summary=str(session.handoff["reason"] or "manual takeover"),
+                visible=bool(visible),
+                challenge=bool(observation.challenge),
+                challenge_vendor=str(getattr(observation, "challenge_vendor", "") or ""),
+                excerpt=str(observation.text or ""),
+            )
             return {
                 "status": "handoff_active",
                 "session_id": session.session_id,
@@ -915,6 +1063,15 @@ class BrowserRuntime:
             session.epoch += 1
             session.last_used = self._clock()
             observation = self._annotate(observation)
+            self._record_activity(
+                tenant,
+                "resumed",
+                session_id=session.session_id,
+                url=str(observation.url or ""),
+                summary="agent resumed after manual takeover",
+                epoch=session.epoch,
+                challenge=bool(observation.challenge),
+            )
             return {
                 "status": "resumed",
                 "session_id": session.session_id,
@@ -945,7 +1102,17 @@ class BrowserRuntime:
             # BrowserStaleElement, which tells the caller to observe and
             # re-prepare; silently forgetting them would surface as a generic
             # rejection instead.
-            await self.adapter.navigate(session.page, url)
+            try:
+                await self.adapter.navigate(session.page, url)
+            except Exception as exc:
+                self._record_activity(
+                    tenant,
+                    "error",
+                    session_id=session.session_id,
+                    url=url,
+                    summary=f"navigate failed: {type(exc).__name__}",
+                )
+                raise
             session.epoch += 1
             session.last_used = self._clock()
             observation = await self.adapter.observe(session.page, max_chars=self._max_text())
@@ -964,8 +1131,29 @@ class BrowserRuntime:
                     # not count against the caller's step budget.
                     session.steps -= 1
                     session.epoch -= 1
+                    self._record_activity(
+                        tenant,
+                        "blocked",
+                        session_id=session.session_id,
+                        url=final_url,
+                        summary="redirect left the session allowlist",
+                    )
                     raise
-            return self._annotate(observation)
+            annotated = self._annotate(observation)
+            self._record_activity(
+                tenant,
+                "challenge" if annotated.challenge else "navigate",
+                session_id=session.session_id,
+                url=str(annotated.url or ""),
+                summary=str(annotated.title or "") or str(annotated.url or "(untitled)"),
+                title=annotated.title,
+                steps=session.steps,
+                chars=len(annotated.text or ""),
+                challenge=bool(annotated.challenge),
+                challenge_vendor=str(getattr(annotated, "challenge_vendor", "") or ""),
+                excerpt=str(annotated.text or ""),
+            )
+            return annotated
 
     def _verify_landing(self, session: _Session, observation: PageObservation) -> None:
         """Refuse content read from a document that left the allowlist.
@@ -982,7 +1170,7 @@ class BrowserRuntime:
             return
         self._check_domain(session, final_url, redirected=True)
 
-    async def observe(self, tenant: str, session_id: str, lease: str) -> PageObservation:
+    async def observe(self, tenant: str, session_id: str, lease: str, *, record: bool = True) -> PageObservation:
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
             if session.closed:
@@ -993,7 +1181,24 @@ class BrowserRuntime:
             session.last_used = self._clock()
             observation = await self.adapter.observe(session.page, max_chars=self._max_text())
             self._verify_landing(session, observation)
-            return self._annotate(observation)
+            annotated = self._annotate(observation)
+            if record:
+                self._record_activity(
+                    tenant,
+                    "challenge" if annotated.challenge else "read",
+                    session_id=session.session_id,
+                    url=str(annotated.url or ""),
+                    summary=(
+                        f"read {len(annotated.text or '')} chars from "
+                        f"{annotated.title or annotated.url or '(untitled)'}"
+                    ),
+                    title=annotated.title,
+                    chars=len(annotated.text or ""),
+                    challenge=bool(annotated.challenge),
+                    challenge_vendor=str(getattr(annotated, "challenge_vendor", "") or ""),
+                    excerpt=str(annotated.text or ""),
+                )
+            return annotated
 
     async def screenshot(self, tenant: str, session_id: str, lease: str) -> bytes | None:
         session = await self._resolve(tenant, session_id, lease)
@@ -1032,7 +1237,17 @@ class BrowserRuntime:
             shot = getattr(self.adapter, "screenshot", None)
             if shot is None:
                 return None
-            return await shot(session.page)
+            image = await shot(session.page)
+            if image is not None:
+                self._record_activity(
+                    tenant,
+                    "screenshot",
+                    session_id=session.session_id,
+                    url=str(getattr(session.page, "url", "") or ""),
+                    summary="screenshot captured",
+                    bytes=len(image),
+                )
+            return image
 
     async def prepare_action(
         self,
@@ -1227,6 +1442,19 @@ class BrowserRuntime:
             if verification is not None:
                 preview["verification"] = verification.to_dict()
 
+            self._record_activity(
+                tenant,
+                "approval_requested" if requires_approval else "action_prepared",
+                session_id=session.session_id,
+                url=preview["url"],
+                summary=f"{action.value} {node or '(page)'}",
+                kind=action.value,
+                node=node,
+                sensitive=bool(sensitive),
+                requires_approval=bool(requires_approval),
+                mutating=bool(mutating),
+                value_excerpt="" if sensitive else value,
+            )
             return PreparedAction(
                 status="waiting_approval" if requires_approval else "prepared",
                 action_hash=action_hash,
@@ -1495,16 +1723,43 @@ class BrowserRuntime:
                 # ambiguous case: the remote system may already have applied the
                 # effect. Mark it uncertain; never replay on restart.
                 self._journal_effect_outcome(effect_id, "uncertain", False, True)
+                self._record_activity(
+                    tenant,
+                    "action_uncertain",
+                    session_id=session.session_id,
+                    url=str(getattr(session.page, "url", "") or ""),
+                    summary=f"{prepared.kind.value} cancelled after dispatch; outcome uncertain",
+                    kind=prepared.kind.value,
+                    node=prepared.node,
+                )
                 raise
-            except (BrowserStaleElement, BrowserActionRejected, ValueError, TypeError):
+            except (BrowserStaleElement, BrowserActionRejected, ValueError, TypeError) as exc:
                 # The adapter refused locally before touching the remote page
                 # (for example an unresolved snapshot ref). This is a clean
                 # failure, not a possibly-committed effect, so it must not gate
                 # the tenant behind review.
                 self._journal_effect_outcome(effect_id, "failed", False, False)
+                self._record_activity(
+                    tenant,
+                    "error",
+                    session_id=session.session_id,
+                    url=str(getattr(session.page, "url", "") or ""),
+                    summary=f"{prepared.kind.value} failed before the page changed: {type(exc).__name__}",
+                    kind=prepared.kind.value,
+                    node=prepared.node,
+                )
                 raise
-            except Exception:
+            except Exception as exc:
                 self._journal_effect_outcome(effect_id, "uncertain", False, True)
+                self._record_activity(
+                    tenant,
+                    "action_uncertain",
+                    session_id=session.session_id,
+                    url=str(getattr(session.page, "url", "") or ""),
+                    summary=f"{prepared.kind.value} failed after dispatch: {type(exc).__name__}",
+                    kind=prepared.kind.value,
+                    node=prepared.node,
+                )
                 raise
 
             self._journal_effect_outcome(
@@ -1512,6 +1767,24 @@ class BrowserRuntime:
                 result.semantic_status,
                 result.verified,
                 result.dispatched,
+            )
+            self._record_activity(
+                tenant,
+                "challenge" if result.semantic_status == "blocked" else "action_executed",
+                session_id=session.session_id,
+                url=str(result.url or getattr(session.page, "url", "") or ""),
+                summary=(
+                    f"{prepared.kind.value} {prepared.node or '(page)'} -> {result.semantic_status}"
+                    + (" (approved)" if approval_id else "")
+                ),
+                kind=prepared.kind.value,
+                node=prepared.node,
+                status=result.semantic_status,
+                verified=bool(result.verified),
+                dispatched=bool(result.dispatched),
+                approved=bool(approval_id),
+                sensitive=bool(prepared.sensitive),
+                challenge_vendor=str(getattr(observation, "challenge_vendor", "") or ""),
             )
             return result
 

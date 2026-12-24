@@ -124,7 +124,6 @@ MUTATING_WORDS = frozenset(
 )
 
 _CHALLENGE_MARKERS = (
-    "captcha",
     "are you a robot",
     "verify you are human",
     "prove your humanity",
@@ -207,6 +206,24 @@ _CHALLENGE_VENDOR_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
 )
+# The bare word "captcha" is weak evidence: ordinary login/contact pages embed a
+# reCAPTCHA widget and articles discuss CAPTCHA at length. In page text it only
+# counts when the page is short and reads like an instruction; in the URL or
+# title it is still treated as a challenge signal.
+_WEAK_CHALLENGE_MARKER = "captcha"
+_WEAK_CHALLENGE_PHRASES = (
+    "verify",
+    "complete the",
+    "solve the",
+    "prove",
+    "checking",
+    "confirm you",
+    "to continue",
+    "not a robot",
+    "are you a robot",
+    "human verification",
+)
+_WEAK_CHALLENGE_TEXT_LIMIT = 1200
 _GENERIC_CHALLENGE_VENDOR = "generic"
 _HTML_CHALLENGE_SCAN_LIMIT = 200_000
 
@@ -294,9 +311,26 @@ class PageObservation:
 
 
 def detect_challenge(text: str, url: str = "", title: str = "") -> bool:
-    """Heuristic bot-wall detection. A challenge is ``blocked``, never success."""
-    haystack = f"{url}\n{title}\n{text}".lower()
-    return any(marker in haystack for marker in _CHALLENGE_MARKERS)
+    """Heuristic bot-wall detection. A challenge is ``blocked``, never success.
+
+    Strong markers match anywhere. The bare word "captcha" in the URL is
+    enough, but in the title or page text it requires a short page with
+    instruction-like wording, so a long article about CAPTCHA or a login form
+    that merely mentions it is not misreported as a bot wall.
+    """
+    meta = f"{url}\n{title}".lower()
+    if any(marker in meta for marker in _CHALLENGE_MARKERS):
+        return True
+    if _WEAK_CHALLENGE_MARKER in str(url or "").lower():
+        return True
+    body = f"{title}\n{text}".lower()
+    if any(marker in body for marker in _CHALLENGE_MARKERS):
+        return True
+    return (
+        _WEAK_CHALLENGE_MARKER in body
+        and len(body) <= _WEAK_CHALLENGE_TEXT_LIMIT
+        and any(phrase in body for phrase in _WEAK_CHALLENGE_PHRASES)
+    )
 
 
 def classify_challenge_vendor(text: str, url: str = "", title: str = "") -> str:

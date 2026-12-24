@@ -52,6 +52,20 @@ PAGE = b"""<!doctype html>
 """
 
 
+CSP_PAGE = b"""<!doctype html>
+<html><head><title>CSP adblock fixture</title></head>
+<body>
+<p id="content">Article body stays visible.</p>
+<div id="ad-slot" class="ad-slot">Generic ad slot</div>
+<div id="generic-ad" class="generic-ad">Generic filter-list ad</div>
+<div id="rescued" class="rescued">Rescued by site exception</div>
+<div id="site-ad" class="site-sponsored">Site-specific ad</div>
+</body></html>
+"""
+
+CSP_HEADER = "default-src 'self'; style-src 'self'; script-src 'self'"
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     routes: dict[str, tuple[int, dict[str, str], bytes]] = {}
     hits: list[str] = []
@@ -193,6 +207,97 @@ def test_real_chromium_blocks_filter_requests_and_hides_cosmetic_ads(
     assert "/should-not-block.js" in handler.hits
     assert "/ads/tracker.js" not in handler.hits
     assert "/ads/beacon" not in handler.hits
+
+
+@live
+def test_real_chromium_hides_ads_under_strict_csp_including_dynamic_nodes(
+    origin: tuple[str, type[_Handler]], tmp_path: Path
+) -> None:
+    base, handler = origin
+    handler.routes["/csp"] = (
+        200,
+        {"Content-Type": "text/html", "Content-Security-Policy": CSP_HEADER},
+        CSP_PAGE,
+    )
+    filter_list = tmp_path / "adblock-live-csp-filters.txt"
+    filter_list.write_text(
+        "\n".join(
+            [
+                "! strict-CSP live test list",
+                "##.generic-ad",
+                "##.rescued",
+                "127.0.0.1##.site-sponsored",
+                "127.0.0.1#@#.rescued",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    settings = Settings(
+        browser_timeout_s=15,
+        browser_temp_dir=str(tmp_path / "tmp"),
+        allow_private_networks=True,
+        browser_adblock_filter_lists=str(filter_list),
+    )
+
+    async def go() -> tuple[dict[str, object], dict[str, object]]:
+        engine = BrowserEngine(settings)
+        try:
+            page = await engine.new_page(allowed_domains=[base])
+            await engine.navigate(page, base + "/csp")
+            await page.wait_for_timeout(400)
+            before = await page.evaluate(
+                """() => {
+                  const display = (id) => getComputedStyle(document.getElementById(id)).display;
+                  const state = window.__weblensCosmetic || { modes: {} };
+                  return {
+                    contentDisplay: display('content'),
+                    adSlotDisplay: display('ad-slot'),
+                    genericAdDisplay: display('generic-ad'),
+                    rescuedDisplay: display('rescued'),
+                    siteAdDisplay: display('site-ad'),
+                    mode: state.modes['weblens-adblock-style'] || '',
+                    siteMode: state.modes['weblens-adblock-site-style'] || '',
+                  };
+                }"""
+            )
+            # Simulate an ad slot inserted after load; the CSP fallback must
+            # still cover it (adopted stylesheet or MutationObserver).
+            await page.evaluate(
+                """() => {
+                  const node = document.createElement('div');
+                  node.id = 'dynamic-ad';
+                  node.className = 'generic-ad';
+                  node.textContent = 'Late ad slot';
+                  document.body.appendChild(node);
+                }"""
+            )
+            await page.wait_for_timeout(300)
+            after = await page.evaluate(
+                """() => ({
+                  dynamicAdDisplay: getComputedStyle(document.getElementById('dynamic-ad')).display,
+                  rescuedDisplay: getComputedStyle(document.getElementById('rescued')).display,
+                  contentDisplay: getComputedStyle(document.getElementById('content')).display,
+                })"""
+            )
+            return before, after
+        finally:
+            await engine.close()
+
+    before, after = _run(go())
+
+    assert before["contentDisplay"] != "none"
+    assert before["adSlotDisplay"] == "none"
+    assert before["genericAdDisplay"] == "none"
+    assert before["rescuedDisplay"] != "none"
+    assert before["siteAdDisplay"] == "none"
+    # Strict CSP blocked the <style> tag, so the constructed stylesheet path
+    # (or the inline observer fallback) must have taken over.
+    assert before["mode"] in {"adopted", "inline"}
+    assert before["siteMode"] in {"adopted", "inline"}
+    assert after["dynamicAdDisplay"] == "none"
+    assert after["rescuedDisplay"] != "none"
+    assert after["contentDisplay"] != "none"
 
 
 @live

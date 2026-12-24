@@ -476,12 +476,36 @@ _MULTI_PART_SUFFIXES = frozenset(
 )
 
 
+def _normalize_url_host(host: str) -> str:
+    """Lowercase a URL hostname and convert Unicode labels to IDNA ASCII.
+
+    Returns ``""`` for empty or undecodable input. Unlike :func:`normalize_domain`
+    this does not reject syntactically unusual hosts: a browser may still load
+    them, and filter rules must be matched against whatever the URL parser
+    yields. IDNA conversion makes a Unicode URL match the punycode host in a
+    filter list (``bücher.example`` -> ``xn--bcher-kva.example``).
+    """
+    value = str(host or "").strip().lower().strip(".")
+    if value and not value.isascii():
+        try:
+            value = value.encode("idna").decode("ascii")
+        except (UnicodeError, ValueError):
+            return ""
+    return value
+
+
+def _is_ip_literal(host: str) -> bool:
+    """Cheap IPv4/IPv6 literal check; IP hosts never match parent suffixes."""
+    return bool(host) and (":" in host or host.replace(".", "").isdigit())
+
+
 def normalize_domain(entry: str) -> str | None:
     """Return a bare lowercase hostname from a domain or URL entry.
 
-    Accepts ``example.com``, ``*.example.com``, ``https://example.com/path``
-    and ``example.com:8080``. Returns ``None`` for an empty or malformed entry
-    so one bad configuration item cannot break ad blocking entirely.
+    Accepts ``example.com``, ``*.example.com``, ``https://example.com/path``,
+    ``example.com:8080`` and Unicode hostnames (converted to IDNA ASCII).
+    Returns ``None`` for an empty or malformed entry so one bad configuration
+    item cannot break ad blocking entirely.
     """
     raw = str(entry or "").strip().lower()
     if not raw:
@@ -492,6 +516,7 @@ def normalize_domain(entry: str) -> str | None:
         host = raw.lstrip("*.").rstrip(".")
         if ":" in host:
             host = host.rsplit(":", 1)[0]
+        host = _normalize_url_host(host)
         return host if host and _DOMAIN_RE.fullmatch(host) else None
     try:
         parsed_host = urlsplit(raw).hostname if "://" in raw else urlsplit("//" + raw).hostname
@@ -500,6 +525,7 @@ def normalize_domain(entry: str) -> str | None:
     host = str(parsed_host or "").strip().lower().strip(".")
     if host.startswith("*."):
         host = host[2:]
+    host = _normalize_url_host(host)
     if not host or not _DOMAIN_RE.fullmatch(host):
         return None
     return host
@@ -559,7 +585,10 @@ _SHARED_SECOND_LEVEL_LABELS = frozenset(
 
 
 def _site_key(host: str) -> str:
-    labels = host.strip(".").lower().split(".")
+    host = _normalize_url_host(host)
+    if not host or _is_ip_literal(host):
+        return host
+    labels = host.split(".")
     if len(labels) >= 3:
         last_two = ".".join(labels[-2:])
         if last_two in _MULTI_PART_SUFFIXES:
@@ -637,7 +666,14 @@ def _regex_required_token(source: str) -> str:
 
 
 def _host_candidates(host: str) -> tuple[str, ...]:
-    labels = host.strip(".").lower().split(".")
+    value = _normalize_url_host(host)
+    if not value:
+        return ()
+    if _is_ip_literal(value):
+        # An IP address has no parent-domain relationship: ``1.2.3.4`` must
+        # not match a rule for ``3.4`` or ``4``.
+        return (value,)
+    labels = value.split(".")
     return tuple(".".join(labels[index:]) for index in range(len(labels)) if labels[index])
 
 
@@ -861,30 +897,149 @@ def _bundled_snapshot() -> _BundledSnapshot:
     )
 
 
-def cosmetic_init_script(css: str = COSMETIC_CSS, style_id: str = _STYLE_ID) -> str:
-    """Return a small init script that injects or updates one cosmetic style tag."""
-    return f"""
-(() => {{
-  const css = {json.dumps(css)};
-  const id = {json.dumps(style_id)};
-  const add = () => {{
-    try {{
-      let style = document.getElementById(id);
-      if (!style) {{
-        style = document.createElement('style');
-        style.id = id;
-        (document.head || document.documentElement).appendChild(style);
-      }}
-      style.textContent = css;
-    }} catch (e) {{}}
-  }};
-  if (document.readyState === 'loading') {{
-    document.addEventListener('DOMContentLoaded', add, {{ once: true }});
-  }} else {{
-    add();
-  }}
-}})();
+_COSMETIC_INIT_TEMPLATE = """
+(() => {
+  const css = __WEBLENS_CSS__;
+  const id = __WEBLENS_STYLE_ID__;
+  try {
+    const KEY = '__weblensCosmetic';
+    const state = window[KEY] || (window[KEY] = {
+      sheets: {}, order: [], parsed: {}, modes: {}, adopted: {},
+      timer: 0, observer: null
+    });
+    if (!Object.prototype.hasOwnProperty.call(state.sheets, id)) state.order.push(id);
+    if (state.sheets[id] !== css) {
+      state.sheets[id] = css;
+      delete state.parsed[id];
+    }
+
+    const rulesFor = (text) => {
+      const hide = [];
+      const revert = [];
+      for (const line of String(text || '').split('\\n')) {
+        const cut = line.lastIndexOf('{');
+        if (cut <= 0) continue;
+        const selector = line.slice(0, cut).trim();
+        if (!selector) continue;
+        const body = line.slice(cut + 1);
+        if (body.indexOf('display:none') !== -1) hide.push(selector);
+        else if (body.indexOf('display:revert') !== -1) revert.push(selector);
+      }
+      return { hide: hide, revert: revert };
+    };
+
+    const eachMatch = (selector, fn) => {
+      try {
+        const nodes = document.querySelectorAll(selector);
+        for (const el of nodes) fn(el);
+      } catch (e) {}
+    };
+
+    const applyList = (selectors, fn) => {
+      // :is() is forgiving: one unsupported selector does not discard a whole
+      // chunk, and thousands of selectors become a handful of DOM queries.
+      for (let i = 0; i < selectors.length; i += 100) {
+        const chunk = selectors.slice(i, i + 100);
+        let matched = false;
+        try {
+          const nodes = document.querySelectorAll(':is(' + chunk.join(',') + ')');
+          for (const el of nodes) fn(el);
+          matched = true;
+        } catch (e) {}
+        if (!matched) { for (const selector of chunk) eachMatch(selector, fn); }
+      }
+    };
+
+    const applyInline = () => {
+      for (const sheetId of state.order) {
+        const parsed = state.parsed[sheetId]
+          || (state.parsed[sheetId] = rulesFor(state.sheets[sheetId]));
+        applyList(parsed.hide, (el) => {
+          el.style.setProperty('display', 'none', 'important');
+        });
+        applyList(parsed.revert, (el) => {
+          el.style.removeProperty('display');
+        });
+      }
+    };
+
+    const watchInline = () => {
+      try { applyInline(); } catch (e) {}
+      if (state.observer || typeof MutationObserver === 'undefined') return;
+      const root = document.documentElement || document;
+      state.observer = new MutationObserver(() => {
+        if (state.timer) return;
+        state.timer = setTimeout(() => {
+          state.timer = 0;
+          try { applyInline(); } catch (e) {}
+        }, 0);
+      });
+      state.observer.observe(root, { childList: true, subtree: true });
+    };
+
+    const add = () => {
+      // 1) A normal <style> tag: cheapest, and CSS covers future DOM changes.
+      try {
+        let style = document.getElementById(id);
+        if (!style) {
+          style = document.createElement('style');
+          style.id = id;
+          (document.head || document.documentElement).appendChild(style);
+        }
+        style.textContent = css;
+        let sheet = null;
+        try { sheet = style.sheet; } catch (e) { sheet = null; }
+        if (sheet) { state.modes[id] = 'style'; return; }
+      } catch (e) {}
+
+      // 2) A strict CSP leaves the <style> element without a stylesheet.
+      // Constructed stylesheets are not governed by style-src and still apply
+      // to nodes added later.
+      try {
+        if ('adoptedStyleSheets' in document && typeof CSSStyleSheet !== 'undefined') {
+          let sheet = state.adopted[id];
+          if (sheet) {
+            sheet.replaceSync(css);
+          } else {
+            sheet = new CSSStyleSheet();
+            sheet.replaceSync(css);
+            document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+            state.adopted[id] = sheet;
+          }
+          state.modes[id] = 'adopted';
+          return;
+        }
+      } catch (e) {}
+
+      // 3) Last resort: hide matching nodes with inline styles and watch for
+      // nodes inserted later. Only the same display rule is applied.
+      state.modes[id] = 'inline';
+      watchInline();
+    };
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', add, { once: true });
+    } else {
+      add();
+    }
+  } catch (e) {}
+})();
 """
+
+
+def cosmetic_init_script(css: str = COSMETIC_CSS, style_id: str = _STYLE_ID) -> str:
+    """Return an init script that injects or updates one cosmetic style sheet.
+
+    Three delivery paths are attempted in order: a normal ``<style>`` element;
+    a constructed stylesheet in ``document.adoptedStyleSheets`` when a strict
+    Content-Security-Policy blocks inline styles; and finally per-element inline
+    ``display:none`` with a MutationObserver for dynamically added nodes. Site
+    sheets (registered under a separate id) are reapplied in registration order,
+    so ``display:revert`` exceptions still win in every fallback path.
+    """
+    return _COSMETIC_INIT_TEMPLATE.replace("__WEBLENS_STYLE_ID__", json.dumps(style_id)).replace(
+        "__WEBLENS_CSS__", json.dumps(css)
+    )
 
 
 def site_cosmetic_script(css: str) -> str:
@@ -942,6 +1097,8 @@ class AdBlocker:
         self._warned_truncated = False
 
         self._bundled: _BundledSnapshot | None = _bundled_snapshot() if bundled_lists else None
+        if bundled_lists and self._bundled is not None and not self._bundled.hosts and not self._bundled.generic:
+            self._warn("bundled adblock snapshot unavailable or empty; built-in list only")
         self._bundled_hosts: frozenset[str] = self._bundled.hosts if self._bundled is not None else frozenset()
 
         for text in filter_lists:
@@ -1023,7 +1180,7 @@ class AdBlocker:
                     self.warnings.append("filter list line limit reached; remaining lines ignored")
                     self._warned_truncated = True
                 break
-            line = raw_line.strip()
+            line = raw_line.strip().lstrip("\ufeff").strip()
             if not line or line.startswith("!") or line.startswith("["):
                 continue
             if "##" in line or "#@#" in line or "#?#" in line or "#$#" in line or "#%#" in line:
@@ -1316,7 +1473,7 @@ class AdBlocker:
         exceptions, then host/bundled/filter rules — without touching request
         counters.
         """
-        candidate = str(host or "").strip().lower().strip(".")
+        candidate = _normalize_url_host(host)
         if not candidate:
             return False
         return self._match_url(f"https://{candidate}/", resource_type="other", page_url="").blocked
@@ -1351,7 +1508,7 @@ class AdBlocker:
             return MatchResult(False, "none", "")
         if parts.scheme not in {"http", "https"}:
             return MatchResult(False, "none", "")
-        host = str(parts.hostname or "").strip().lower().strip(".")
+        host = _normalize_url_host(str(parts.hostname or ""))
         if not host:
             return MatchResult(False, "none", "")
         allowed_domain = self._matched_domain(host, self.allowed)
@@ -1361,7 +1518,7 @@ class AdBlocker:
         page_host = ""
         if page_url:
             try:
-                page_host = str(urlsplit(page_url).hostname or "").strip().lower().strip(".")
+                page_host = _normalize_url_host(str(urlsplit(page_url).hostname or ""))
             except ValueError:
                 page_host = ""
 
@@ -1504,7 +1661,7 @@ class AdBlocker:
         matching ``#@#`` exception rule. Because it is injected after the
         generic style element, the override wins for that site only.
         """
-        candidate = str(host or "").strip().lower().strip(".")
+        candidate = _normalize_url_host(host)
         if not candidate:
             return ""
         cached = self._cosmetic_cache.get(candidate)

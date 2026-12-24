@@ -455,9 +455,7 @@ class _HostAllowlist:
             return False
         if host in self.allowed_hosts:
             return True
-        return any(
-            _host_port_matches(host, allowed) for allowed in self.allowed_hosts if allowed.endswith(":*")
-        )
+        return any(_host_port_matches(host, allowed) for allowed in self.allowed_hosts if allowed.endswith(":*"))
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -646,6 +644,37 @@ def _mount_browser_dashboard(app, settings, registry, service) -> bool:
     return True
 
 
+def _start_serve_tray(settings: Any, host: str, port: int, uv: Any) -> Any:
+    """Start the opt-in tray icon for the running HTTP server.
+
+    The icon's Quit command flips uvicorn's ``should_exit`` flag so the whole
+    server shuts down, not just the icon. Any tray failure is reported on
+    stderr and otherwise ignored: the server keeps serving without it.
+    """
+    if not (
+        getattr(settings, "browser_agent_enabled", False) and getattr(settings, "browser_dashboard_enabled", False)
+    ):
+        print(
+            "tray dashboard is not mounted: set WEBLENS_BROWSER_AGENT_ENABLED=true and "
+            "WEBLENS_BROWSER_DASHBOARD_ENABLED=true to see live activity",
+            file=sys.stderr,
+        )
+    try:
+        from .tray import dashboard_url, start_tray
+
+        tray_url = dashboard_url(host, port)
+        handle = start_tray(
+            tray_url,
+            title="WebLens",
+            on_quit=lambda: setattr(uv, "should_exit", True),
+        )
+        print(f"tray icon active; live activity: {tray_url}", file=sys.stderr)
+        return handle
+    except (RuntimeError, ValueError) as exc:
+        print(f"tray icon unavailable: {exc}", file=sys.stderr)
+        return None
+
+
 def _serve_http(args: argparse.Namespace) -> int:
     import uvicorn
     from starlette.responses import JSONResponse
@@ -660,6 +689,10 @@ def _serve_http(args: argparse.Namespace) -> int:
     log_level = getattr(args, "log_level", None) or getattr(settings, "log_level", None)
     host = args.host or settings.http_host
     port = args.port or settings.http_port
+    tray_requested = bool(getattr(args, "tray", False))
+    if tray_requested and not getattr(args, "http", False):
+        print("--tray requires --http so the live activity dashboard is reachable", file=sys.stderr)
+        return 2
     token = args.token if args.token is not None else settings.http_token
     keys = dict(settings.api_key_map)
     if token:
@@ -789,12 +822,17 @@ def _serve_http(args: argparse.Namespace) -> int:
             proxy_headers=False,
         )
         uv = uvicorn.Server(config)
+        tray_handle: Any = None
+        if tray_requested:
+            tray_handle = _start_serve_tray(settings, host, port, uv)
         try:
             prewarm = getattr(service, "prewarm", None)
             if prewarm is not None:
                 await prewarm()
             await uv.serve()
         finally:
+            if tray_handle is not None:
+                tray_handle.stop()
             await service.close()
 
     try:
@@ -956,6 +994,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="keep MCP sessions for legacy HTTP clients that require Mcp-Session-Id",
     )
     s.add_argument("--allow-insecure", action="store_true", help="allow non-loopback without a token")
+    s.add_argument(
+        "--tray",
+        action="store_true",
+        help="(Windows, with --http) show a system-tray icon that opens the live activity dashboard",
+    )
     s.add_argument("--log-level", default=None)
 
     q = sub.add_parser("search", help="search the live web")

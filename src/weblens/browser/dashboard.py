@@ -274,7 +274,7 @@ background:#0d1117;color:#c9d1d9}
 header{display:flex;align-items:center;gap:12px;padding:12px 16px;
 border-bottom:1px solid #21262d;background:#161b22;position:sticky;top:0;z-index:5}
 h1{font-size:13px;margin:0;letter-spacing:.08em;text-transform:uppercase;color:#8b949e}
-main{display:grid;grid-template-columns:280px 1fr;height:calc(100vh - 49px)}
+main{display:grid;grid-template-columns:280px 1fr 340px;height:calc(100vh - 49px)}
 #side{border-right:1px solid #21262d;overflow:auto;display:flex;flex-direction:column}
 #approvals{border-bottom:1px solid #21262d;flex:0 0 auto}
 #sessions{flex:1 1 auto;overflow:auto}
@@ -301,11 +301,46 @@ button:hover{background:#30363d}
 .hand{color:#d29922}
 .sess button{margin-top:5px;font-size:11px}
 #empty{color:#6e7681;padding:24px}
+#activity{border-left:1px solid #21262d;display:flex;flex-direction:column;overflow:hidden;min-height:0}
+#act-head{display:flex;align-items:center;gap:8px;justify-content:space-between}
+#act-status{color:#6e7681;font-size:10px;letter-spacing:0;text-transform:none}
+#feed{flex:1 1 auto;overflow:auto;min-height:0}
+.ev{padding:7px 12px;border-bottom:1px solid #161b22;display:grid;grid-template-columns:auto 1fr;gap:4px 8px}
+.ev .t{color:#6e7681;font-size:10px;white-space:nowrap;padding-top:2px}
+.ev .body{min-width:0}
+.ev .line{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
+.ev .kind{font-size:10px;letter-spacing:.05em;text-transform:uppercase;padding:1px 6px;
+border-radius:999px;border:1px solid #30363d;color:#8b949e;white-space:nowrap}
+.ev .sum{font-size:12px;word-break:break-word}
+.ev .u{color:#58a6ff;font-size:10px;word-break:break-all;margin-top:1px}
+.ev .x{color:#8b949e;font-size:11px;margin-top:3px;white-space:pre-wrap;word-break:break-word;
+background:#0d1117;border-left:2px solid #21262d;padding:2px 6px;max-height:74px;overflow:hidden}
+.k-navigate{color:#58a6ff;border-color:#58a6ff}
+.k-read{color:#3fb950;border-color:#3fb950}
+.k-action{color:#d2a8ff;border-color:#d2a8ff}
+.k-approval{color:#d29922;border-color:#d29922}
+.k-challenge{color:#f85149;border-color:#f85149}
+.k-error{color:#f85149;border-color:#f85149}
+.k-handoff{color:#d29922;border-color:#d29922}
+.k-session{color:#8b949e}
+#act-foot{padding:6px 12px;border-top:1px solid #21262d;color:#6e7681;font-size:11px;
+background:#161b22;display:flex;gap:10px;flex-wrap:wrap}
+#adblock b{color:#c9d1d9;font-weight:600}
+button.live-on{border-color:#3fb950;color:#3fb950}
+button.live-off{color:#8b949e}
+@media (max-width:960px){
+  main{grid-template-columns:1fr;height:auto}
+  #side{border-right:0;border-bottom:1px solid #21262d}
+  #activity{border-left:0;border-top:1px solid #21262d;max-height:60vh}
+  #view{max-height:none}
+}
 </style></head><body>
 <header>
 <h1>WebLens browser</h1>
 <span class="badge" id="count">0 sessions</span>
+<span class="badge" id="adblock-badge">adblock –</span>
 <button id="refresh">refresh</button>
+<button id="live" class="live-on" aria-pressed="true">live: on</button>
 <button id="signout">sign out</button>
 <span style="color:#6e7681;font-size:11px" id="status"></span>
 </header>
@@ -313,10 +348,51 @@ button:hover{background:#30363d}
 <div id="side"><div id="approvals"></div><div id="sessions"></div></div>
 <div id="view"><div id="empty">Select a session to watch it.</div>
 <div id="meta"></div><div id="text"></div></div>
+<div id="activity" aria-label="AI activity">
+<div class="panel-h" id="act-head"><span>AI activity</span><span id="act-status"></span></div>
+<div id="feed"><div id="empty">Waiting for the agent to start…</div></div>
+<div id="act-foot"><span id="adblock">adblock: no requests yet</span></div>
+</div>
 </main>
 <script>
 const H = {'X-WebLens-CSRF': '1'};
 let current = null;
+let liveOn = true;
+let activitySince = 0;
+let activityEvents = [];
+const KIND = {
+  session_open: ['session', 'k-session'], session_close: ['closed', 'k-session'],
+  navigate: ['navigate', 'k-navigate'], read: ['read', 'k-read'],
+  action_prepared: ['prepared', 'k-action'], approval_requested: ['approval', 'k-approval'],
+  action_executed: ['action', 'k-action'], action_uncertain: ['uncertain', 'k-approval'],
+  error: ['error', 'k-error'], blocked: ['blocked', 'k-challenge'],
+  challenge: ['challenge', 'k-challenge'], handoff: ['handoff', 'k-handoff'],
+  resumed: ['resumed', 'k-read'], screenshot: ['screenshot', 'k-session']
+};
+function kindLabel(e) {
+  const pair = KIND[e.event] || [e.event || 'event', 'k-session'];
+  return pair;
+}
+function hhmmss(ts) {
+  const d = new Date((ts || 0) * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+function describe(e) {
+  const bits = [];
+  if (e.summary) bits.push(e.summary);
+  else if (e.kind) bits.push(e.kind);
+  if (e.node && e.summary && !String(e.summary).includes(e.node)) bits.push(e.node);
+  if (e.session_id) bits.push('sess ' + String(e.session_id).slice(0, 10));
+  if (e.steps != null && e.event === 'navigate') bits.push('step ' + e.steps);
+  if (e.chars != null && e.event === 'read') bits.push(e.chars + ' chars');
+  if (e.status) bits.push(e.status);
+  if (e.verified === true) bits.push('verified');
+  if (e.approved === true) bits.push('approved');
+  if (e.sensitive === true) bits.push('sensitive');
+  if (e.challenge_vendor) bits.push('vendor: ' + e.challenge_vendor);
+  return bits.join(' · ');
+}
 
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({credentials: 'same-origin', headers: H}, opts || {}));
@@ -468,7 +544,73 @@ async function executeApproval(a) {
     if (current && current.session_id === a.session_id) watch();
   } catch (e) { status.textContent = e.message; }
 }
-document.getElementById('refresh').onclick = loadSessions;
+function evRow(e) {
+  const pair = kindLabel(e);
+  const row = el('div', 'ev');
+  row.append(el('div', 't', hhmmss(e.ts)));
+  const body = el('div', 'body');
+  const line = el('div', 'line');
+  line.append(el('span', 'kind ' + pair[1], pair[0]));
+  line.append(el('span', 'sum', describe(e)));
+  body.append(line);
+  if (e.url) body.append(el('div', 'u', e.url));
+  if (e.excerpt) body.append(el('div', 'x', e.excerpt));
+  row.append(body);
+  return row;
+}
+function renderActivity() {
+  const feed = document.getElementById('feed');
+  feed.textContent = '';
+  if (!activityEvents.length) {
+    feed.append(el('div', 'sess', 'Waiting for the agent to start…'));
+    return;
+  }
+  const sorted = activityEvents.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0));
+  for (const e of sorted.slice(0, 300)) feed.append(evRow(e));
+}
+function renderAdblock(a) {
+  const badge = document.getElementById('adblock-badge');
+  const foot = document.getElementById('adblock');
+  if (!a || (!a.checked && !a.blocked)) {
+    badge.textContent = 'adblock –';
+    foot.textContent = 'adblock: no requests yet';
+    return;
+  }
+  badge.textContent = 'adblock ' + a.blocked + '/' + a.checked;
+  badge.className = 'badge' + (a.blocked > 0 ? ' ok' : '');
+  const hosts = Object.keys(a.hosts || {}).slice(0, 4);
+  const parts = ['adblock:', a.blocked + ' of ' + a.checked + ' requests blocked'];
+  if (hosts.length) parts.push('top: ' + hosts.join(', '));
+  const src = Object.keys(a.sources || {});
+  if (src.length) parts.push('rules: ' + src.map((k) => k + '=' + a.sources[k]).join(', '));
+  foot.textContent = parts.join(' · ');
+}
+async function loadActivity() {
+  if (!liveOn) return;
+  const status = document.getElementById('act-status');
+  try {
+    const r = await api('/browser/api/activity?since=' + activitySince + '&limit=200');
+    const incoming = r.events || [];
+    if (incoming.length) {
+      activityEvents = activityEvents.concat(incoming);
+      if (activityEvents.length > 300) activityEvents = activityEvents.slice(-300);
+      renderActivity();
+    }
+    if (typeof r.cursor === 'number' && r.cursor >= activitySince) activitySince = r.cursor;
+    renderAdblock(r.adblock);
+    status.textContent = activityEvents.length ? (activityEvents.length + ' events') : '';
+  } catch (e) { status.textContent = e.message; }
+}
+function setLive(on) {
+  liveOn = !!on;
+  const b = document.getElementById('live');
+  b.textContent = 'live: ' + (liveOn ? 'on' : 'off');
+  b.className = liveOn ? 'live-on' : 'live-off';
+  b.setAttribute('aria-pressed', liveOn ? 'true' : 'false');
+  if (liveOn) { loadActivity(); loadSessions(); loadApprovals(); }
+}
+document.getElementById('live').onclick = () => setLive(!liveOn);
+document.getElementById('refresh').onclick = () => { loadSessions(); loadApprovals(); loadActivity(); };
 document.getElementById('signout').onclick = async () => {
   await fetch('/browser/api/logout', {method: 'POST', credentials: 'same-origin',
     headers: Object.assign({'Content-Type': 'application/json'}, H), body: '{}'});
@@ -476,9 +618,11 @@ document.getElementById('signout').onclick = async () => {
 };
 loadSessions();
 loadApprovals();
+loadActivity();
 setInterval(loadSessions, 4000);
 setInterval(loadApprovals, 2000);
 setInterval(watch, 2000);
+setInterval(loadActivity, 1500);
 </script></body></html>"""
 
 
@@ -672,11 +816,49 @@ def create_dashboard(
         result = await runtime.end_handoff(tenant, session_id, lease, str(handoff_id) if handoff_id else None)
         return JSONResponse(_as_dict(result))
 
+    async def activity(request: Request) -> Response:
+        # Read-only operator view of what the agent is doing. Tenant-scoped from
+        # the authenticated key/cookie; never accepts a tenant from the query.
+        blocked = guard.gate(request, mutating=False)
+        if blocked is not None:
+            return blocked
+        tenant = guard.tenant(request) or ""
+        reader: Any = getattr(runtime, "activity", None)
+        if not callable(reader):
+            return _detail("activity feed is unavailable for this runtime", 501)
+        try:
+            since = max(0, int(request.query_params.get("since") or "0"))
+            limit = int(request.query_params.get("limit") or "200")
+        except ValueError:
+            return _detail("since and limit must be integers", 400)
+        limit = max(1, min(limit, 500))
+        rows: Any
+        try:
+            rows = reader(tenant, since=since, limit=limit)
+        except TypeError:
+            rows = reader(tenant)
+        events = [_as_dict(row) for row in rows]
+        cursor_fn: Any = getattr(runtime, "activity_cursor", None)
+        if callable(cursor_fn):
+            raw_cursor: Any = cursor_fn()
+            cursor = int(raw_cursor)
+        else:
+            cursor = max((int(row.get("seq", 0) or 0) for row in events if isinstance(row, dict)), default=0)
+        status_fn: Any = getattr(runtime, "adblock_status", None)
+        adblock: Any = {}
+        if callable(status_fn):
+            try:
+                adblock = _as_dict(status_fn())
+            except Exception:
+                adblock = {}
+        return JSONResponse({"cursor": cursor, "events": events, "adblock": adblock})
+
     routes = [
         Route("/browser", index, methods=["GET"]),
         Route("/browser/", index, methods=["GET"]),
         Route("/browser/api/login", login, methods=["POST"]),
         Route("/browser/api/logout", logout, methods=["POST"]),
+        Route("/browser/api/activity", activity, methods=["GET"]),
         Route("/browser/api/sessions", sessions, methods=["GET"]),
         Route("/browser/api/approvals", approvals, methods=["GET"]),
         Route("/browser/api/observe", observe, methods=["POST"]),

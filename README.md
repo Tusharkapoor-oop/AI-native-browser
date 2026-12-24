@@ -42,7 +42,18 @@ export WEBLENS_API_KEYS='{"me":"a-long-api-key"}'
 
 # 3. Run the HTTP server (MCP at /mcp; watch UI at /browser: sign in with your API key)
 weblens serve --http --profile full
+
+# Windows only, optional: add a system-tray icon whose menu opens the live
+# activity dashboard in a chromeless Edge/Chrome app window (off unless --tray).
+weblens serve --http --profile full --tray
 ```
+
+The `/browser` dashboard includes a live **AI activity** timeline (polling
+`/browser/api/activity` every 1.5s) that shows each agent step as it happens:
+navigate, scroll/read with a short redacted excerpt, prepare, approve, execute
+with its semantic status, handoff, challenge detections and adblock counters.
+The tray icon only ever holds the loopback dashboard URL — never API keys or
+session leases.
 
 Optional extras: `[browser]` (Playwright), `[pdf]` (PyMuPDF PDF extraction),
 `[redis]` (Redis cache backend), `[hybrid]` (local hybrid retrieval), `[dev]`
@@ -112,7 +123,10 @@ cannot disable any of them from a tool argument.
     SameSite=Strict session cookie (the key is never stored client-side or put
     in a URL). APIs also enforce Host, Origin, `X-WebLens-CSRF` and JSON
     content-type gates. No page HTML, no remote debugging socket, no video
-    streaming. It is a control surface, not a remote desktop.
+    streaming. It is a control surface, not a remote desktop. Its live AI
+    activity timeline is an in-memory, tenant-scoped, bounded ring of redacted
+    step events (never secrets, never written to disk); on Windows the opt-in
+    `serve --http --tray` icon opens that dashboard and never carries a key.
 12. **Recovery** — the optional task journal stores only secret-free metadata
     (no leases, approval ids, typed values, predicates, cookies or page text;
     URLs are redacted; sensitive action hashes are omitted). A restart fences
