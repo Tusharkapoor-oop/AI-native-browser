@@ -159,7 +159,8 @@ _SITE_STYLE_ID = "weblens-adblock-site-style"
 _DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
 _SPLIT_RE = re.compile(r"[\s,;]+")
 _FILTER_PATH_SPLIT_RE = re.compile(r"[\r\n;,]+")
-_OPTIONS_RE = re.compile(r"^[A-Za-z0-9_~=,|.-]+$")
+# ``:`` is needed for resource names such as ``$rewrite=abp-resource:blank-js``.
+_OPTIONS_RE = re.compile(r"^[A-Za-z0-9_~=,|.:-]+$")
 _TOKEN_SPLIT_RE = re.compile(r"[*^|]+")
 _TOKEN_CHARS_RE = re.compile(r"[A-Za-z0-9_./%=&@?:-]+")
 
@@ -185,12 +186,34 @@ _BUNDLED_COSMETIC_GENERIC = "cosmetic_generic.txt.gz"
 _BUNDLED_COSMETIC_DOMAIN = "cosmetic_domain.txt.gz"
 _BUNDLED_SNAPSHOT = "snapshot.json"
 
-# Playwright resource types mapped from Adblock Plus option names.
+# Playwright resource types mapped from Adblock Plus / uBlock Origin option
+# names. ``frame``, ``doc`` and ``xhr`` are the uBO spellings of
+# ``subdocument``, ``document`` and ``xmlhttprequest``.
+_ALL_RESOURCE_TYPES: frozenset[str] = frozenset(
+    {
+        "document",
+        "stylesheet",
+        "image",
+        "media",
+        "font",
+        "script",
+        "texttrack",
+        "xhr",
+        "fetch",
+        "eventsource",
+        "websocket",
+        "manifest",
+        "other",
+    }
+)
+
 _TYPE_OPTION_MAP: dict[str, frozenset[str]] = {
     "beacon": frozenset({"other"}),
+    "doc": frozenset({"document"}),
     "document": frozenset({"document"}),
     "fetch": frozenset({"fetch"}),
     "font": frozenset({"font"}),
+    "frame": frozenset({"document"}),
     "image": frozenset({"image"}),
     "media": frozenset({"media"}),
     "object": frozenset({"other"}),
@@ -200,6 +223,7 @@ _TYPE_OPTION_MAP: dict[str, frozenset[str]] = {
     "stylesheet": frozenset({"stylesheet"}),
     "subdocument": frozenset({"document"}),
     "websocket": frozenset({"websocket"}),
+    "xhr": frozenset({"xhr", "fetch"}),
     "xmlhttprequest": frozenset({"xhr", "fetch"}),
 }
 
@@ -836,6 +860,36 @@ class CosmeticRule:
 
 
 @dataclass(frozen=True, slots=True)
+class CosmeticExemptRule:
+    """An exception rule that disables cosmetic hiding for matching sites.
+
+    ``@@||site^$generichide`` (ABP) / ``$ghide`` (uBO) suppresses generic
+    cosmetic selectors, ``$elemhide`` / ``$ehide`` suppresses all cosmetic
+    hiding, and ``$specifichide`` / ``$shide`` suppresses only domain-specific
+    selectors. These rules never change network request blocking.
+    """
+
+    host: str | None = None
+    include_domains: tuple[str, ...] = ()
+    exclude_domains: tuple[str, ...] = ()
+    generichide: bool = False
+    elemhide: bool = False
+    specifichide: bool = False
+    raw: str = ""
+
+    def applies_to(self, candidates: tuple[str, ...]) -> bool:
+        # ``candidates`` is already the label-boundary suffix chain (and a
+        # single element for IP literals), so membership is the exact test.
+        if self.host is not None and self.host not in candidates:
+            return False
+        if self.include_domains and not any(domain in candidates for domain in self.include_domains):
+            return False
+        if any(domain in candidates for domain in self.exclude_domains):
+            return False
+        return True
+
+
+@dataclass(frozen=True, slots=True)
 class _BundledSnapshot:
     hosts: frozenset[str]
     generic: tuple[CosmeticRule, ...]
@@ -899,6 +953,20 @@ def _bundled_snapshot() -> _BundledSnapshot:
 
 _COSMETIC_INIT_TEMPLATE = """
 (() => {
+  const skipRules = __WEBLENS_SKIP_RULES__;
+  if (skipRules && skipRules.length) {
+    const rawHost = String((typeof location !== 'undefined' && location.hostname) || '').toLowerCase();
+    const hostname = rawHost.replace(/\\.$/, '');
+    const matches = (domain) => hostname === domain || hostname.endsWith('.' + domain);
+    for (const rule of skipRules) {
+      if (rule.host && !matches(rule.host)) continue;
+      const include = rule.include || [];
+      if (include.length && !include.some(matches)) continue;
+      const exclude = rule.exclude || [];
+      if (exclude.length && exclude.some(matches)) continue;
+      return;
+    }
+  }
   const css = __WEBLENS_CSS__;
   const id = __WEBLENS_STYLE_ID__;
   try {
@@ -1027,7 +1095,12 @@ _COSMETIC_INIT_TEMPLATE = """
 """
 
 
-def cosmetic_init_script(css: str = COSMETIC_CSS, style_id: str = _STYLE_ID) -> str:
+def cosmetic_init_script(
+    css: str = COSMETIC_CSS,
+    style_id: str = _STYLE_ID,
+    *,
+    skip_rules: Iterable[dict[str, Any]] = (),
+) -> str:
     """Return an init script that injects or updates one cosmetic style sheet.
 
     Three delivery paths are attempted in order: a normal ``<style>`` element;
@@ -1036,9 +1109,24 @@ def cosmetic_init_script(css: str = COSMETIC_CSS, style_id: str = _STYLE_ID) -> 
     ``display:none`` with a MutationObserver for dynamically added nodes. Site
     sheets (registered under a separate id) are reapplied in registration order,
     so ``display:revert`` exceptions still win in every fallback path.
+
+    ``skip_rules`` describes sites where the sheet must not be injected at all
+    (``$generichide`` / ``$ghide`` / ``$elemhide`` exemptions from a filter
+    list). Each rule is ``{"host": str, "include": [...], "exclude": [...]}``
+    and is evaluated on label boundaries in the page's own JS context.
     """
-    return _COSMETIC_INIT_TEMPLATE.replace("__WEBLENS_STYLE_ID__", json.dumps(style_id)).replace(
-        "__WEBLENS_CSS__", json.dumps(css)
+    serialized: list[dict[str, Any]] = []
+    for raw in skip_rules:
+        if not isinstance(raw, dict):
+            continue
+        host = str(raw.get("host") or "").strip().lower()
+        include = [str(item).strip().lower() for item in raw.get("include", ()) if str(item).strip()]
+        exclude = [str(item).strip().lower() for item in raw.get("exclude", ()) if str(item).strip()]
+        serialized.append({"host": host, "include": include, "exclude": exclude})
+    return (
+        _COSMETIC_INIT_TEMPLATE.replace("__WEBLENS_SKIP_RULES__", json.dumps(serialized))
+        .replace("__WEBLENS_STYLE_ID__", json.dumps(style_id))
+        .replace("__WEBLENS_CSS__", json.dumps(css))
     )
 
 
@@ -1055,8 +1143,8 @@ class AdBlocker:
         blocked: Iterable[str] = (),
         allowed: Iterable[str] = (),
         *,
-        filter_lists: Iterable[str] = (),
-        filter_list_paths: Iterable[str] = (),
+        filter_lists: Iterable[str] | str = (),
+        filter_list_paths: Iterable[str] | str = (),
         bundled_lists: bool = False,
     ) -> None:
         self.warnings: list[str] = []
@@ -1079,7 +1167,12 @@ class AdBlocker:
         self._cosmetic_generic_excluded_rules: list[CosmeticRule] = []
         self._cosmetic_domain_rules: dict[str, list[CosmeticRule]] = {}
         self._cosmetic_exception_rules: list[CosmeticRule] = []
+        # ``$generichide`` / ``$ghide`` / ``$elemhide`` / ``$ehide`` /
+        # ``$specifichide`` / ``$shide`` exception rules: site-scoped switches
+        # that turn cosmetic sheets off without changing network blocking.
+        self._cosmetic_exempt_rules: list[CosmeticExemptRule] = []
         self._cosmetic_cache: dict[str, str] = {}
+        self._cosmetic_exempt_cache: dict[str, dict[str, bool]] = {}
         self._generic_cosmetic_cache: str | None = None
         self._filter_generic_cosmetic_count = 0
         self._filter_domain_cosmetic_count = 0
@@ -1100,13 +1193,25 @@ class AdBlocker:
         if bundled_lists and self._bundled is not None and not self._bundled.hosts and not self._bundled.generic:
             self._warn("bundled adblock snapshot unavailable or empty; built-in list only")
         self._bundled_hosts: frozenset[str] = self._bundled.hosts if self._bundled is not None else frozenset()
+        self._badfilter_signatures: set[str] = set()
 
-        for text in filter_lists:
-            self._load_filter_text(text)
+        # A bare string is one list, not an iterable of one-character lists.
+        if isinstance(filter_lists, str):
+            filter_lists = (filter_lists,)
+        if isinstance(filter_list_paths, str):
+            filter_list_paths = (filter_list_paths,)
+        filter_texts: list[str] = [text for text in filter_lists if text]
         for raw_path in filter_list_paths:
             content = self._read_filter_list(str(raw_path))
             if content is not None:
-                self._load_filter_text(content)
+                filter_texts.append(content)
+        # ``$badfilter`` can appear before or after the rule it disables, so
+        # collect every badfilter signature across all loaded lists first and
+        # then parse the lists with matching rules suppressed.
+        for text in filter_texts:
+            self._collect_badfilter_signatures(text)
+        for text in filter_texts:
+            self._load_filter_text(text)
 
         self.blocked = frozenset(self._explicit_blocked | self._filter_host_blocks)
         self.filter_list_rules = (
@@ -1152,6 +1257,58 @@ class AdBlocker:
         if len(self.warnings) < 20:
             self.warnings.append(message)
 
+    @staticmethod
+    def _rule_signature(line: str, *, drop_badfilter: bool = False) -> str:
+        """Canonical identity of one network rule for ``$badfilter`` matching.
+
+        Option order is irrelevant in ABP/uBO, so options are lowercased and
+        sorted. The pattern itself is kept verbatim because URL paths can be
+        case-sensitive; the ``@@`` prefix is part of the identity so a
+        badfilter cannot accidentally remove a rule of the opposite polarity.
+        """
+        exception = line.startswith("@@")
+        body = line[2:] if exception else line
+        pattern, options = _split_pattern_options(body.strip())
+        if not pattern:
+            return ""
+        tokens: list[str] = []
+        for raw_option in options.split(","):
+            option = raw_option.strip().lower()
+            if not option:
+                continue
+            if drop_badfilter and option == "badfilter":
+                continue
+            tokens.append(option)
+        tokens.sort()
+        return ("@@" if exception else "") + pattern + "$" + ",".join(tokens)
+
+    @classmethod
+    def _badfilter_signature(cls, line: str) -> str:
+        exception = line.startswith("@@")
+        body = line[2:] if exception else line
+        _, options = _split_pattern_options(body.strip())
+        if not options:
+            return ""
+        tokens = [option.strip().lower() for option in options.split(",") if option.strip()]
+        if "badfilter" not in tokens:
+            return ""
+        return cls._rule_signature(line, drop_badfilter=True)
+
+    def _collect_badfilter_signatures(self, text: str) -> None:
+        count = 0
+        for raw_line in text.splitlines():
+            count += 1
+            if count > MAX_FILTER_LINES:
+                break
+            line = raw_line.strip().lstrip("\ufeff").strip()
+            if not line or line.startswith("!") or line.startswith("[") or line.startswith("#"):
+                continue
+            if "##" in line or "#@#" in line or "#?#" in line or "#$#" in line or "#%#" in line:
+                continue
+            signature = self._badfilter_signature(line)
+            if signature:
+                self._badfilter_signatures.add(signature)
+
     def _filter_host_rule_count(self) -> int:
         return sum(len(rules) for rules in self._block_host_rules.values()) + sum(
             len(rules) for rules in self._exception_host_rules.values()
@@ -1189,6 +1346,8 @@ class AdBlocker:
             if line.startswith("#"):
                 continue
             exception = line.startswith("@@")
+            if exception and self._parse_cosmetic_exempt_line(line):
+                continue
             pattern = line[2:] if exception else line
             # Host rules stay eligible (they are cheap set lookups and capped
             # per host), but once the generic/regex/exception pools are full
@@ -1199,6 +1358,91 @@ class AdBlocker:
             rule = self._parse_network_rule(pattern, exception, raw=line)
             if rule is not None:
                 self._add_network_rule(rule)
+
+    def _parse_cosmetic_exempt_line(self, line: str) -> bool:
+        """Parse a cosmetic-toggle exception; return True when consumed.
+
+        Only ``@@`` rules whose options are cosmetic switches (optionally with
+        the resource-type/party options uBO emits alongside them) and whose
+        pattern is ``*`` or a host-only ``||host^`` are accepted. Anything else
+        returns False so the normal network parser handles or skips the line.
+        """
+        if not line.startswith("@@"):
+            return False
+        pattern, options = _split_pattern_options(line[2:].strip())
+        if not options:
+            return False
+        generichide = elemhide = specifichide = False
+        include_domains: list[str] = []
+        exclude_domains: list[str] = []
+        for raw_option in options.split(","):
+            option = raw_option.strip()
+            if not option:
+                continue
+            lowered = option.lower()
+            negated = lowered.startswith("~")
+            key = lowered[1:] if negated else lowered
+            if "=" in key:
+                option_name, option_value = key.split("=", 1)
+                if option_name == "domain" and not negated:
+                    for raw_domain in option_value.split("|"):
+                        domain_negated = raw_domain.startswith("~")
+                        domain = normalize_domain(raw_domain[1:] if domain_negated else raw_domain)
+                        if domain is not None:
+                            (exclude_domains if domain_negated else include_domains).append(domain)
+                    continue
+                return False
+            if negated:
+                return False
+            if key in {"generichide", "ghide"}:
+                generichide = True
+            elif key in {"elemhide", "ehide"}:
+                elemhide = True
+            elif key in {"specifichide", "shide"}:
+                specifichide = True
+            elif (
+                key == "all"
+                or key in _TYPE_OPTION_MAP
+                or key in {"third-party", "3p", "first-party", "1p", "important"}
+            ):
+                # uBO emits ``@@*$ghide,xhr,domain=...``; the type option does
+                # not change the cosmetic decision, so it is ignored here.
+                continue
+            else:
+                return False
+        if not (generichide or elemhide or specifichide):
+            return False
+        host: str | None
+        if pattern in {"*", ""}:
+            host = None
+        elif pattern.startswith("||"):
+            rest = pattern[2:]
+            if rest.endswith("^"):
+                rest = rest[:-1]
+            if not rest or any(char in rest for char in "*/^|"):
+                return False
+            host = normalize_domain(rest)
+            if host is None:
+                return False
+        else:
+            return False
+        if len(self._cosmetic_exempt_rules) >= MAX_COSMETIC_EXCEPTIONS:
+            if not self._warned_cosmetic_exceptions:
+                self.warnings.append("cosmetic exception limit reached; remaining ignored")
+                self._warned_cosmetic_exceptions = True
+            return True
+        self._cosmetic_exempt_rules.append(
+            CosmeticExemptRule(
+                host=host,
+                include_domains=tuple(dict.fromkeys(include_domains)),
+                exclude_domains=tuple(dict.fromkeys(exclude_domains)),
+                generichide=generichide,
+                elemhide=elemhide,
+                specifichide=specifichide,
+                raw=line,
+            )
+        )
+        return True
 
     def _parse_network_rule(self, line: str, exception: bool, *, raw: str = "") -> NetworkRule | None:
         pattern, options = _split_pattern_options(line.strip())
@@ -1228,13 +1472,27 @@ class AdBlocker:
                                 continue
                             (exclude_domains if domain_negated else include_domains).append(domain)
                         continue
-                    # Unknown valued options (redirect, csp, removeparam, ...)
-                    # change semantics; skip the rule rather than over-block.
+                    if option_name in {"redirect", "rewrite"} and not negated:
+                        # A block rule with ``$redirect=noop.js`` (uBO) or
+                        # ``$rewrite=abp-resource:...`` (ABP) is meant to
+                        # replace the ad resource with a harmless stub. We do
+                        # not ship third-party stub resources, so aborting the
+                        # request is the strict equivalent. Redirecting
+                        # *exceptions* change semantics and are still skipped.
+                        if exception:
+                            return None
+                        continue
+                    # Other valued options (csp, removeparam, replace, to,
+                    # from, denyallow, method, ...) change semantics; skip the
+                    # rule rather than over-block.
                     return None
                 if key in {"third-party", "3p"}:
                     third_party = not negated
                 elif key in {"first-party", "1p"}:
                     third_party = negated
+                elif key == "all":
+                    target = excluded_types if negated else resource_types
+                    target.update(_ALL_RESOURCE_TYPES)
                 elif key in _TYPE_OPTION_MAP:
                     target = resource_types if not negated else excluded_types
                     target.update(_TYPE_OPTION_MAP[key])
@@ -1300,6 +1558,9 @@ class AdBlocker:
         return NetworkRule(**common, regex_source=source, token=_required_token(work))
 
     def _add_network_rule(self, rule: NetworkRule) -> None:
+        if self._badfilter_signatures and rule.raw:
+            if self._rule_signature(rule.raw) in self._badfilter_signatures:
+                return
         if rule.host is not None:
             unconditional_block = (
                 not rule.exception
@@ -1612,6 +1873,54 @@ class AdBlocker:
             selectors.update(rule.selector for rule in self._bundled.exceptions if rule.applies_to(host, candidates))
         return selectors
 
+    def cosmetic_exemptions(self, host: str) -> dict[str, bool]:
+        """Return ``$generichide`` / ``$elemhide`` / ``$specifichide`` state.
+
+        These switches only control cosmetic hiding for the matching site and
+        never affect network filtering.
+        """
+        result = {"generichide": False, "elemhide": False, "specifichide": False}
+        candidate = _normalize_url_host(host)
+        if not candidate:
+            return result
+        cached = self._cosmetic_exempt_cache.get(candidate)
+        if cached is not None:
+            return dict(cached)
+        candidates = _host_candidates(candidate)
+        for rule in self._cosmetic_exempt_rules:
+            if not rule.applies_to(candidates):
+                continue
+            if rule.generichide:
+                result["generichide"] = True
+            if rule.elemhide:
+                result["elemhide"] = True
+            if rule.specifichide:
+                result["specifichide"] = True
+        if len(self._cosmetic_exempt_cache) >= MAX_COSMETIC_CACHE:
+            self._cosmetic_exempt_cache.clear()
+        self._cosmetic_exempt_cache[candidate] = result
+        return dict(result)
+
+    def generic_cosmetic_skip_rules(self) -> list[dict[str, Any]]:
+        """Site rules for which the generic cosmetic sheet must not be injected.
+
+        Only ``$generichide`` / ``$ghide`` and ``$elemhide`` / ``$ehide`` affect
+        the generic sheet; ``$specifichide`` is applied per site in
+        :meth:`cosmetic_css_for` instead.
+        """
+        rules: list[dict[str, Any]] = []
+        for rule in self._cosmetic_exempt_rules:
+            if not (rule.generichide or rule.elemhide):
+                continue
+            rules.append(
+                {
+                    "host": rule.host or "",
+                    "include": list(rule.include_domains),
+                    "exclude": list(rule.exclude_domains),
+                }
+            )
+        return rules
+
     def generic_cosmetic_css(self) -> str:
         """CSS from the built-in conservative selectors plus generic rules."""
         if self._generic_cosmetic_cache is not None:
@@ -1668,6 +1977,12 @@ class AdBlocker:
         if cached is not None:
             return cached
         candidates = _host_candidates(candidate)
+        exemptions = self.cosmetic_exemptions(candidate)
+        if exemptions["elemhide"]:
+            if len(self._cosmetic_cache) >= MAX_COSMETIC_CACHE:
+                self._cosmetic_cache.clear()
+            self._cosmetic_cache[candidate] = ""
+            return ""
         exile = self._exception_selectors(candidate, candidates)
         selectors: list[str] = []
         seen: set[str] = set()
@@ -1683,15 +1998,16 @@ class AdBlocker:
                 seen.add(rule.selector)
                 selectors.append(rule.selector)
 
-        for domain in candidates:
-            _collect(self._cosmetic_domain_rules.get(domain, ()))
-        if len(selectors) < MAX_SELECTORS_PER_DOMAIN:
-            _collect(self._cosmetic_generic_excluded_rules)
-        if self._bundled is not None and len(selectors) < MAX_SELECTORS_PER_DOMAIN:
+        if not exemptions["specifichide"]:
             for domain in candidates:
-                _collect(self._bundled.domain.get(domain, ()))
-                if len(selectors) >= MAX_SELECTORS_PER_DOMAIN:
-                    break
+                _collect(self._cosmetic_domain_rules.get(domain, ()))
+            if self._bundled is not None and len(selectors) < MAX_SELECTORS_PER_DOMAIN:
+                for domain in candidates:
+                    _collect(self._bundled.domain.get(domain, ()))
+                    if len(selectors) >= MAX_SELECTORS_PER_DOMAIN:
+                        break
+        if not exemptions["generichide"] and len(selectors) < MAX_SELECTORS_PER_DOMAIN:
+            _collect(self._cosmetic_generic_excluded_rules)
         lines = [f"{selector}{{display:none!important;}}" for selector in selectors]
         for selector in sorted(exile):
             if len(lines) >= MAX_SELECTORS_PER_DOMAIN * 2:

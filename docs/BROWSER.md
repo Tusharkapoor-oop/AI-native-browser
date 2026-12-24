@@ -153,10 +153,18 @@ The opt-in browser includes a request-level ad/tracker content filter:
   filter-list files (for example EasyList). Supported syntax includes `||host^`
   domain rules, path and generic URL patterns, `@@` exceptions, `$domain=`,
   third-party/first-party and resource-type options (including `~` exclusions),
-  `/regex/` rules, and `##` / `#@#` cosmetic rules with domain scoping. Lists
-  are read from the local filesystem only; the browser never downloads a list.
-  Unknown options, scriptlets and extended CSS are ignored conservatively so an
-  unsupported rule cannot over-block. Rule counts, per-host rule lists and list
+  `/regex/` rules, `##` / `#@#` cosmetic rules with domain scoping,
+  `$important`, uBlock Origin aliases (`$xhr`, `$frame`, `$doc`, `$all`),
+  `$badfilter` (two-pass signature matching that works before or after the rule
+  it disables, is option-order insensitive and preserves `@@` polarity), and
+  the cosmetic switch exceptions `$generichide`/`$ghide`,
+  `$elemhide`/`$ehide` and `$specifichide`/`$shide`. A block rule carrying
+  `$redirect=` or `$rewrite=` is enforced as a strict abort — the package ships
+  no redirect stub resources — and a redirecting `@@` exception is skipped
+  rather than turned into an allowlist entry. Lists are read from the local
+  filesystem only; the browser never downloads a list. Unknown options,
+  scriptlets and extended CSS are ignored conservatively so an unsupported
+  rule cannot over-block. Rule counts, per-host rule lists and list
   sizes are bounded, lists are parsed one at a time, and pathological regex
   shapes (nested or stacked unbounded quantifiers, quantified alternations or
   optional groups) are rejected so a list cannot stall the request handler;
@@ -183,7 +191,18 @@ The opt-in browser includes a request-level ad/tracker content filter:
   that is unavailable, inline `display:none` on matching nodes with a
   MutationObserver. The fallback applies only the same CSS display rule; it
   fetches nothing, does not evaluate page content, and does not pierce shadow
-  roots.
+  roots. Site switches are honoured per host: `@@||site^$generichide` (or
+  `$ghide`) and `@@||site^$elemhide` (or `$ehide`) are passed to the generic
+  init script as host/domain-scoped skip rules so the generic sheet is not
+  applied on that site, while `@@||site^$specifichide` (or `$shide`) drops that
+  site's domain-specific sheet and keeps generic selectors. `$elemhide`
+  suppresses all cosmetic hiding for the site.
+- **Context-level routing and popups** — the route handler is installed on the
+  browser context, not just the first page, so frames and any popup or extra
+  tab created by page script are subject to the same scheme, destination,
+  allowlist, static-subresource and ad/tracker checks. A popup owned by the
+  session is aborted and closed, so an unexpected window cannot continue
+  browsing outside the observation boundary with the session's cookies.
 - **Scope and limits** — this is a content filter, not an anti-bot or
   challenge-bypass feature. It does not solve CAPTCHAs or work around bot walls,
   does not disable the domain allowlist/egress policy, and cannot guarantee
@@ -198,21 +217,42 @@ The opt-in browser includes a request-level ad/tracker content filter:
   reach the server, allowed scripts still run, generic/domain cosmetic selectors
   apply, and a site exception rescues only its site. A strict-CSP fixture
   verifies ads are still hidden and late-inserted ad nodes are covered through
-  the constructed-stylesheet/inline fallback. It also confirms a CAPTCHA page
-  is reported as a challenge and never bypassed. The opt-in
-  `examples/adblock_live_probe.py` visits public sites once and reports matched
-  request counts, engine-aborted counts (`BrowserEngine.adblock_metrics()`),
-  timings and challenge status with a best-effort vendor label.
-- **Public-site probe** — one run of `examples/adblock_live_probe.py` with the
-  bundled snapshot (94,572 host rules, no external list) visited 12 public
-  sites across US, UK, FR, DE, ES, IN, AU and QA news/community properties: 10
-  loaded normally and 2 returned a challenge page, reported as
-  `challenge_reported` with vendor labels `recaptcha` (reddit.com) and
-  `cloudflare` (indeed.com) — never solved or bypassed. Across all 12 sites, 81
-  requests matched the filter and 76 were aborted at the engine's route handler.
-  The sanitized report is in `benchmarks/results/adblock_live_probe.json`; a
-  single run is an observation, not a deterministic test, and public sites
-  change.
+  the constructed-stylesheet/inline fallback. It also checks that `$generichide`
+  suppresses only the generic sheet, `$specifichide` drops only the site sheet,
+  a CAPTCHA page is reported as a challenge and never bypassed, and an
+  unexpected `window.open` popup is aborted at context routing and closed. The
+  opt-in `examples/adblock_live_probe.py` visits public sites once and reports
+  matched request counts, engine-aborted counts
+  (`BrowserEngine.adblock_metrics()`), timings and challenge status with a
+  best-effort vendor label.
+- **Public-site probe** — two sanitized observations from
+  `examples/adblock_live_probe.py` are recorded:
+  - Bundled snapshot only (94,572 host rules, no external list): 12 public
+    sites across US, UK, FR, DE, ES, IN, AU and QA news/community properties;
+    10 loaded normally and 2 returned a challenge page, reported as
+    `challenge_reported` with vendor labels `recaptcha` (reddit.com) and
+    `cloudflare` (indeed.com) — never solved or bypassed. Across all 12 sites,
+    81 requests matched the filter and 76 were aborted at the engine's route
+    handler. Report: `benchmarks/results/adblock_live_probe.json`.
+  - Worldwide run with seven local lists on 2026-12-24 (EasyList,
+    EasyPrivacy, PGL adservers, uBlock Origin filters/privacy/quickfixes/
+    badware; 121,402 local rules loaded alongside the snapshot, with the
+    3,000-rule generic-network cap warning): 62 public homepages across the
+    Americas, Europe, Africa, Asia, the Middle East and Oceania. 56 loaded with
+    visible text (`ok`), 2 produced no visible text (`empty_page`: nytimes.com,
+    zeit.de), 2 were challenge pages (`challenge_reported`: espn.com labelled
+    `aws-waf`; pravda.com.ua title "Just a moment..." labelled `cloudflare`) —
+    never solved or bypassed — and 2 failed before content (`nav_error`,
+    `ERR_TUNNEL_CONNECTION_FAILED`: eluniversal.com.mx, baidu.com); 0 policy
+    blocks. 6,160 requests were observed; 502 requests across 50 sites matched
+    the filter, 2,663 requests reached the route filter and 443 were aborted
+    there (the remaining matched requests are static subresources aborted
+    earlier by the static-subresource boundary). One `ok` row
+    (hurriyet.com.tr) was an HTTP 403 page with visible text: `ok` means visible
+    text was observed, not HTTP 2xx. Report:
+    `benchmarks/results/adblock_live_probe_worldwide.json` (per-list sizes and
+    SHA-256 digests, local paths withheld). A single run is an observation, not
+    a deterministic test, and public sites change.
 - **Metrics** — `BrowserEngine.adblock_metrics()` returns bounded counters for
   the process (`checked`, `blocked`, `sources` by rule kind, up to 500
   `blocked_hosts` and 100 `blocked_samples`). `blocked_samples` URLs pass
@@ -291,14 +331,22 @@ If the post-condition does not appear, the same call returns
 challenge page loads, `"semantic_status": "blocked"`; the evidence list keeps
 `challenge=detected` and adds `challenge_vendor=<label>` when the page matches a
 known challenge vendor (`recaptcha`, `hcaptcha`, `arkose`, `datadome`,
-`perimeterx`, `akamai`, `aws-waf`, `imperva`, `kasada`, `cloudflare`, or
+`perimeterx`, `akamai`, `aws-waf`, `imperva`, `kasada`, `cloudflare`,
+`geetest`, `tencent-captcha`, `aliyun-captcha`, `yandex-smartcaptcha`,
+`friendlycaptcha`, `altcha`, `mcaptcha`, `queue-it`, `ddos-guard`, `sucuri`,
+`vercel`, `wordfence`, `radware`, `variti`, `qrator`, `stormwall`, or
 `generic`). Detection is heuristic and only labels a page that already tripped
 the challenge detector; it is not proof of the underlying product. Strong
-markers such as `verify you are human` or `Just a moment...` match anywhere,
-while the bare word `captcha` in page text only counts on a short page with
-instruction-like wording, so a long article about CAPTCHA or a login form that
-merely mentions it is not reported as a bot wall. No challenge is ever solved,
-bypassed or retried to evade the wall.
+markers such as `verify you are human` or `Just a moment...` match anywhere;
+localised prompt phrases (French, German, Spanish, Portuguese, Italian, Dutch,
+Polish, Russian/Ukrainian, Japanese, Chinese, Korean, Arabic, Turkish,
+Indonesian, Hindi, Vietnamese, Thai, Nordic/Central European, Greek and Hebrew)
+and localised "one moment" titles are also recognised, but those phrases only
+count on the page title or on a short page (3,000 characters or fewer), so a
+long article quoting them is not flagged. The bare word `captcha` in page text
+only counts on a short page with instruction-like wording, so a long article
+about CAPTCHA or a login form that merely mentions it is not reported as a bot
+wall. No challenge is ever solved, bypassed or retried to evade the wall.
 
 A sensitive `type` never echoes its value: `preview` carries `value_length`
 only, and the value is held server-side until dispatch.

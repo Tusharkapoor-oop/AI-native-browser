@@ -61,20 +61,22 @@ def test_first_party_page_host_and_content_are_not_blocked() -> None:
 def test_unsupported_filter_options_are_skipped_conservatively() -> None:
     blocker = AdBlocker(
         filter_lists=(
-            "||cdn.example.test^$redirect=noop.js\n"
             "||cdn.example.test^$removeparam=utm_source\n"
             "||cdn.example.test^$csp=script-src\n"
-            "||cdn.example.test^$badfilter\n"
-            "||cdn.example.test^$elemhide\n"
             "||cdn.example.test^$genericblock\n"
-            "||cdn.example.test^$generichide\n"
             "||cdn.example.test^$match-case\n"
-            "||cdn.example.test^$all\n"
+            "||cdn.example.test^$popup\n"
+            "||cdn.example.test^$object-subrequest\n"
+            "||cdn.example.test^$denyallow=other.test\n"
         )
     )
     # Every line was rejected instead of being turned into an over-broad rule.
     assert blocker.filter_list_rules == 0
     assert blocker.blocks_url("https://cdn.example.test/app.js") is False
+    # A bare string is still treated as one list, never as one list per character.
+    one = AdBlocker(filter_lists="||cdn.example.test^\n")
+    assert one.filter_list_rules == 1
+    assert one.blocks_url("https://cdn.example.test/app.js") is True
 
 
 # --- Unicode hosts and IP literals ----------------------------------------------

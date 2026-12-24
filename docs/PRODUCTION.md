@@ -16,14 +16,14 @@ fresh-install smoke job.
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings |
 | Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 89 source files / 0 pyright errors |
 | Static security | `bandit -r src/weblens -ll -q` (bandit 1.9.4 in the clean Python 3.13 venv; the Python 3.14 project venv hangs at import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) |
-| Offline tests | `pytest tests -q --timeout=120` | 2049 collected, 0 failed, exit 0: Python 3.14 → 2030 passed, 19 skipped (skips are live-Chromium tests plus optional-dependency/platform guards) |
-| Coverage gate | `coverage run -m pytest tests` then `coverage report --fail-under=90` | pass on Python 3.14: **92.12%** (14798 / 16063 statements, 1265 missing) |
-| Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py` | 16 passed in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), including all three adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting) |
-| Packaging | `uv build` (hatchling) | `ai_native_browser-0.3.0.tar.gz` (235 files, 1,651,472 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (100 entries, 1,374,916 bytes) |
+| Offline tests | `pytest tests -q --timeout=120` | 2059 collected, 0 failed, exit 0: Python 3.14 → 2038 passed, 21 skipped (skips are live-Chromium tests plus optional-dependency/platform guards) |
+| Coverage gate | `coverage run -m pytest tests` then `coverage report --fail-under=90` | pass on Python 3.14: **92.10%** (14994 / 16281 statements, 1287 missing) |
+| Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py` | 19 passed in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), including all six adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting, `$generichide` and `$specifichide` toggles, popup abort + close) |
+| Packaging | `uv build` (hatchling) | `ai_native_browser-0.3.0.tar.gz` (236 files, 1,677,683 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (100 entries, 1,383,077 bytes) |
 | Fresh install | clean Python 3.13 venv, `uv pip install <wheel>` | import ok, `weblens --version` → `weblens 0.3.0`; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` scripts, allows `example.com/app.js` |
 | Installed MCP surface | `build_server(WebLens(Settings()), profile="full", allow_stateful=True)` + `asyncio.run(list_tools())` from the fresh venv | 27 tools total, 13 `browser_*` tools registered when `WEBLENS_BROWSER_AGENT_ENABLED=true` |
 | Installed doctor | `weblens doctor` from the fresh venv (browser enabled, Playwright absent) | `version=0.3.0`, `ok=false` / exit 1 because `browser_readiness.status=degraded` with issues `playwright_not_installed,chromium_not_installed` |
-| Wheel contents | zip/tar inspection | wheel 100 entries, sdist 235 files; no `.env*`, journals, tests or secret files in the wheel; includes `browser/providers.py`, `browser/readiness.py`, `browser/adblock.py`, `tray.py`, and both archives contain `data/adblock/{hosts.txt.gz,cosmetic_generic.txt.gz,cosmetic_domain.txt.gz,snapshot.json,NOTICE.md}` |
+| Wheel contents | zip/tar inspection | wheel 100 entries, sdist 236 files (no `.bench_cache`, `.pytest_cache`, `__pycache__` or `.pytest_tmp` entries); no `.env*`, journals, tests or secret files in the wheel; includes `browser/providers.py`, `browser/readiness.py`, `browser/adblock.py`, `tray.py`, and both archives contain `data/adblock/{hosts.txt.gz,cosmetic_generic.txt.gz,cosmetic_domain.txt.gz,snapshot.json,NOTICE.md}` |
 
 ## What was validated
 
@@ -87,14 +87,22 @@ fresh-install smoke job.
   (`WEBLENS_BROWSER_ADBLOCK_FILTER_LISTS`, disk only) support `||host^`, path
   and generic URL patterns, `@@` exceptions, `$domain=` (with `~` negation),
   third-party/first-party, resource-type options (with `~` exclusions),
-  `/regex/` rules, `##`/`#@#` cosmetic rules and `$important`; rule counts and
-  sizes are bounded (including a 3,000-rule exception cap) with non-fatal
-  warnings, and unknown options, scriptlets and extended CSS are ignored
-  conservatively. The engine route handler passes page URL and resource type
-  into the filter, aborts matching requests, records bounded match-source/host
-  metrics, and injects generic cosmetic CSS at document start plus
-  domain-scoped CSS after navigation or SPA URL change (`#@#` exceptions win
-  with `display:revert!important`; broad substring selectors are rejected).
+  `/regex/` rules, `##`/`#@#` cosmetic rules, `$important`, uBlock Origin
+  aliases (`$xhr`, `$frame`, `$doc`, `$all`), `$badfilter` (two-pass,
+  option-order-insensitive signature matching that preserves `@@` polarity),
+  `$redirect=`/`$rewrite=` block rules enforced as strict aborts (no stub
+  resources are shipped), and the cosmetic site switches
+  `$generichide`/`$ghide`, `$elemhide`/`$ehide` and
+  `$specifichide`/`$shide`; rule counts and sizes are bounded (including
+  3,000-rule generic-network and exception caps) with non-fatal warnings, and
+  unknown options, scriptlets and extended CSS are ignored conservatively. The
+  engine route handler is installed on the browser context, passes page URL and
+  resource type into the filter, aborts matching requests, records bounded
+  match-source/host metrics, and injects generic cosmetic CSS at document start
+  plus domain-scoped CSS after navigation or SPA URL change (`#@#` exceptions
+  win with `display:revert!important`; broad substring selectors are rejected).
+  A popup or extra tab opened by page script is aborted and closed so it cannot
+  browse outside the observation boundary.
   The cosmetic CSS cache is bounded; `blocked_samples` URLs are redacted with
   the same query-secret policy as observations; and the route handler fails
   closed if session state is missing. Pathological regex shapes (nested or
@@ -110,26 +118,35 @@ fresh-install smoke job.
   Cosmetic delivery falls back from a `<style>` tag to a constructed stylesheet
   in `document.adoptedStyleSheets` on strict-CSP pages, then to inline
   `display:none` with a `MutationObserver`, keeping `#@#` revert exceptions
-  composing across generic and site sheets. Covered by 45 unit tests in
-  `tests/test_browser_adblock.py`, 53 engine tests in
-  `tests/test_browser_engine.py`, 10 boundary/out-of-scope tests in
-  `tests/test_browser_out_of_scope.py`, and three real-Chromium fixture tests in
+  composing across generic and site sheets, and `$generichide`/`$elemhide`
+  and `$specifichide` are evaluated per host as skip rules / sheet selection.
+  Covered by 50 unit tests in `tests/test_browser_adblock.py`, 55 engine tests
+  in `tests/test_browser_engine.py`, 10 boundary/out-of-scope tests in
+  `tests/test_browser_out_of_scope.py`, and six real-Chromium fixture tests in
   `tests/test_browser_adblock_live.py` (blocking + exceptions, strict-CSP
-  dynamic ad nodes, challenge reporting). This is a content filter only and
-  adds no CAPTCHA or anti-bot bypass.
+  dynamic ad nodes, challenge reporting, `$generichide`, `$specifichide`,
+  popup abort + close). This is a content filter only and adds no CAPTCHA or
+  anti-bot bypass.
 - **Challenge detection and reporting** — expanded challenge markers
   (Cloudflare "Just a moment…", "Attention Required!", "Additional Verification
   Required", Reddit "Prove your humanity", `js_challenge=1`, `jsc_token=`, …),
-  title-only and raw-HTML fallbacks for client-rendered interstitials, and
-  best-effort vendor classification (`recaptcha`, `hcaptcha`, `arkose`,
-  `datadome`, `perimeterx`, `akamai`, `aws-waf`, `imperva`, `kasada`,
-  `cloudflare`, `generic`) exposed on `PageObservation` and runtime evidence. A detected
-  challenge page becomes `blocked`; it is never solved or bypassed, and an
-  ordinary page that merely embeds a reCAPTCHA widget is not misclassified.
-  The bare word `captcha` in page text only counts on a short page with
-  instruction-like wording (in the URL it still detects), so a long article
-  about CAPTCHAs or a login form that merely mentions one is not reported as a
-  bot wall.
+  title-only and raw-HTML fallbacks for client-rendered interstitials, localised
+  prompt phrases and "one moment" titles (French, German, Spanish, Portuguese,
+  Italian, Dutch, Polish, Russian/Ukrainian, Japanese, Chinese, Korean, Arabic,
+  Turkish, Indonesian, Hindi, Vietnamese, Thai, Nordic/Central European, Greek
+  and Hebrew, checked only on the title or a short page of 3,000 characters or
+  fewer), and best-effort vendor classification (`recaptcha`, `hcaptcha`,
+  `arkose`, `datadome`, `perimeterx`, `akamai`, `aws-waf`, `imperva`, `kasada`,
+  `cloudflare`, `geetest`, `tencent-captcha`, `aliyun-captcha`,
+  `yandex-smartcaptcha`, `friendlycaptcha`, `altcha`, `mcaptcha`, `queue-it`,
+  `ddos-guard`, `sucuri`, `vercel`, `wordfence`, `radware`, `variti`,
+  `qrator`, `stormwall`, `generic`) exposed on `PageObservation` and runtime
+  evidence. A detected challenge page becomes `blocked`; it is never solved or
+  bypassed, and an ordinary page that merely embeds a reCAPTCHA widget is not
+  misclassified. The bare word `captcha` in page text only counts on a short
+  page with instruction-like wording (in the URL it still detects), so a long
+  article about CAPTCHAs or a login form that merely mentions one is not
+  reported as a bot wall.
 - **Live evidence (ad blocking and challenges)** — bundled-snapshot-only probe
   on 2026-12-24 (no local list; 12 public sites): 10 `ok`, 2
   `challenge_reported` (reddit.com title "Reddit - Prove your humanity", vendor
@@ -141,13 +158,31 @@ fresh-install smoke job.
   28 public homepages across worldwide/EU/APAC/Americas+MENA: all 28 navigated
   without error and 130 requests matched; 27 produced visible text, while
   nytimes.com produced an empty/unrendered shell (the probe now reports zero
-  visible text as `empty_page`, not `ok`). `tests/test_browser_adblock_live.py`
+  visible text as `empty_page`, not `ok`). A worldwide probe on 2026-12-24 with
+  seven current local lists (EasyList, EasyPrivacy, PGL adservers, uBlock
+  Origin filters/privacy/quickfixes/badware; 121,402 local rules loaded
+  alongside the snapshot, with the 3,000-rule generic-network cap warning)
+  visited 62 public homepages across the Americas, Europe, Africa, Asia, the
+  Middle East and Oceania: 56 `ok`, 2 `empty_page` (nytimes.com, zeit.de), 2
+  `challenge_reported` (espn.com labelled `aws-waf`; pravda.com.ua title "Just a
+  moment..." labelled `cloudflare`), 2 `nav_error` (`ERR_TUNNEL_CONNECTION_FAILED`:
+  eluniversal.com.mx, baidu.com) and 0 policy blocks. 6,160 requests were
+  observed; 502 requests on 50 sites matched the filter, 2,663 reached the route
+  filter and 443 were aborted there (matched static subresources are aborted
+  earlier by the static-subresource boundary). One `ok` row
+  (hurriyet.com.tr) was an HTTP 403 page titled "403 Forbidden" with visible
+  text: `ok` means visible text was observed, not HTTP 2xx. Sanitized reports
+  are in `benchmarks/results/adblock_live_probe.json` and
+  `benchmarks/results/adblock_live_probe_worldwide.json` (per-list sizes and
+  SHA-256 digests, local paths withheld). `tests/test_browser_adblock_live.py`
   drives real headless Chromium against a local fixture origin and asserts
   blocked requests never reach the server, allowed scripts still run,
   generic/domain cosmetic selectors apply, a site exception rescues only its
   site, ads stay hidden under a strict-CSP fixture including late-inserted
-  nodes, and a CAPTCHA fixture page is reported as a challenge with no bypass;
-  all three live adblock tests passed in the 16-test real-Chromium run.
+  nodes, `$generichide` suppresses only the generic sheet, `$specifichide`
+  drops only the site sheet, an unexpected `window.open` popup is aborted and
+  closed, and a CAPTCHA fixture page is reported as a challenge with no bypass;
+  all six live adblock tests passed in the 19-test real-Chromium run.
 - **Tray CLI and dashboard end-to-end** — a live `weblens serve --http --tray`
   process was exercised over loopback: `--tray` without `--http` exits 2 with
   the explanatory message; `/healthz` answers; `/browser` serves the static

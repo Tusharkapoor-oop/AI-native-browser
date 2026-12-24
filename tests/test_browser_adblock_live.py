@@ -332,3 +332,108 @@ def test_real_chromium_reports_challenge_page_without_bypassing(
     # A "Just a moment..." interstitial classifies as a Cloudflare-style wall.
     assert vendor == "cloudflare"
     assert "/challenge" in handler.hits
+
+
+def _cosmetic_toggle_run(base: str, tmp_path: Path, toggle: str) -> dict[str, object]:
+    filter_list = tmp_path / f"adblock-live-{toggle}-filters.txt"
+    filter_list.write_text(
+        "\n".join(
+            [
+                f"! cosmetic {toggle} live test list",
+                "##.generic-ad",
+                "127.0.0.1##.site-sponsored",
+                f"@@||127.0.0.1^${toggle}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    settings = Settings(
+        browser_timeout_s=15,
+        browser_temp_dir=str(tmp_path / f"tmp-{toggle}"),
+        allow_private_networks=True,
+        browser_adblock_filter_lists=str(filter_list),
+    )
+
+    async def go() -> dict[str, object]:
+        engine = BrowserEngine(settings)
+        try:
+            page = await engine.new_page(allowed_domains=[base])
+            await engine.navigate(page, base + "/")
+            await page.wait_for_timeout(400)
+            return await page.evaluate(
+                """() => {
+                  const display = (id) => getComputedStyle(document.getElementById(id)).display;
+                  return {
+                    contentDisplay: display('content'),
+                    genericAdDisplay: display('generic-ad'),
+                    siteAdDisplay: display('site-ad'),
+                  };
+                }"""
+            )
+        finally:
+            await engine.close()
+
+    return _run(go())
+
+
+@live
+def test_real_chromium_generichide_keeps_site_cosmetic_only(
+    origin: tuple[str, type[_Handler]], tmp_path: Path
+) -> None:
+    base, _handler = origin
+    observed = _cosmetic_toggle_run(base, tmp_path, "generichide")
+    assert observed["contentDisplay"] != "none"
+    # The generic stylesheet is skipped on this host...
+    assert observed["genericAdDisplay"] != "none"
+    # ...while the site-specific sheet is still applied.
+    assert observed["siteAdDisplay"] == "none"
+
+
+@live
+def test_real_chromium_specifichide_keeps_generic_cosmetic_only(
+    origin: tuple[str, type[_Handler]], tmp_path: Path
+) -> None:
+    base, _handler = origin
+    observed = _cosmetic_toggle_run(base, tmp_path, "specifichide")
+    assert observed["contentDisplay"] != "none"
+    # Generic selectors still hide generic ads...
+    assert observed["genericAdDisplay"] == "none"
+    # ...but domain-specific selectors are suppressed.
+    assert observed["siteAdDisplay"] != "none"
+
+
+@live
+def test_real_chromium_closes_unexpected_popup_and_aborts_its_request(
+    origin: tuple[str, type[_Handler]], tmp_path: Path
+) -> None:
+    base, handler = origin
+    handler.routes["/popup"] = (
+        200,
+        {"Content-Type": "text/html"},
+        b"<html><head><title>Popup</title></head><body>unexpected popup</body></html>",
+    )
+    settings = Settings(
+        browser_timeout_s=15,
+        browser_temp_dir=str(tmp_path / "tmp-popup"),
+        allow_private_networks=True,
+        browser_adblock_bundled_lists=False,
+    )
+
+    async def go() -> tuple[int, bool]:
+        engine = BrowserEngine(settings)
+        try:
+            page = await engine.new_page(allowed_domains=[base])
+            await engine.navigate(page, base + "/")
+            context = page.context
+            await page.evaluate("() => { window.open('/popup', '_blank'); }")
+            await page.wait_for_timeout(900)
+            return len(context.pages), bool(await page.evaluate("() => document.title === 'Adblock fixture'"))
+        finally:
+            await engine.close()
+
+    open_pages, main_page_alive = _run(go())
+    assert open_pages == 1
+    assert main_page_alive is True
+    # Context-level routing aborted the popup document before it hit the server.
+    assert "/popup" not in handler.hits

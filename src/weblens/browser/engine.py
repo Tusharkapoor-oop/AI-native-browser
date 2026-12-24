@@ -126,22 +126,256 @@ MUTATING_WORDS = frozenset(
 _CHALLENGE_MARKERS = (
     "are you a robot",
     "verify you are human",
+    "verify you are a human",
     "prove your humanity",
+    "prove you are human",
+    "prove you are not a robot",
+    "confirm you are human",
+    "confirm you are not a robot",
     "additional verification required",
     "checking your browser",
+    "checking your browser before accessing",
     "checking if the site connection is secure",
     "cf-challenge",
     "cf-browser-verification",
     "challenge-platform",
+    "challenge-running",
     "enable javascript and cookies",
     "unusual traffic",
     "just a moment...",
     "attention required! | cloudflare",
     "ddos protection by cloudflare",
     "complete the challenge",
+    "complete the security check",
+    "solve the challenge",
+    "bot verification",
+    "security verification required",
     "human verification",
     "js_challenge=1",
     "jsc_token=",
+)
+
+# Localised challenge-page phrases. Each is a sentence-level prompt, not a
+# bare word like "captcha"/"security", and is only consulted for a page title
+# or a short page, so a long article quoting the phrase is not flagged.
+# Typographic apostrophes are normalised before matching.
+_LOCALIZED_CHALLENGE_MARKERS = (
+    # French
+    "vérifiez que vous êtes humain",
+    "vérifiez que vous êtes un humain",
+    "veuillez vérifier que vous êtes humain",
+    "vérifiez que vous n'êtes pas un robot",
+    "nous vérifions votre navigateur",
+    "vérification du navigateur",
+    "vérification anti-robot",
+    "vous devez confirmer que vous êtes humain",
+    # German
+    "bestätigen sie, dass sie ein mensch sind",
+    "überprüfen sie, ob sie ein mensch sind",
+    "überprüfen sie, dass sie kein roboter sind",
+    "bitte bestätigen sie, dass sie kein roboter sind",
+    "wir überprüfen ihren browser",
+    "ihr browser wird überprüft",
+    "browserüberprüfung",
+    "überprüfung des browsers",
+    "menschliche verifizierung",
+    # Spanish
+    "verifica que eres humano",
+    "verifique que es humano",
+    "verifica que no eres un robot",
+    "verifique que no es un robot",
+    "confirma que eres humano",
+    "confirme que es humano",
+    "estamos verificando tu navegador",
+    "estamos comprobando su navegador",
+    "comprobando tu navegador",
+    "verificación del navegador",
+    "verificación de seguridad requerida",
+    "verificación humana",
+    # Portuguese
+    "verifique se você é humano",
+    "verifique que você é humano",
+    "confirme que você é humano",
+    "confirme que você não é um robô",
+    "verifique se você não é um robô",
+    "estamos verificando seu navegador",
+    "verificando seu navegador",
+    "verificação do navegador",
+    "verificação de segurança necessária",
+    "verificação humana",
+    # Italian
+    "verifica di essere umano",
+    "conferma di essere umano",
+    "verificare di essere umano",
+    "conferma di non essere un robot",
+    "stiamo verificando il tuo browser",
+    "verifica del browser",
+    "controllo del browser",
+    "verifica di sicurezza richiesta",
+    "verifica umana",
+    # Dutch
+    "verifieer dat je een mens bent",
+    "bevestig dat je een mens bent",
+    "bevestig dat u een mens bent",
+    "controleer of u een mens bent",
+    "we controleren uw browser",
+    "uw browser wordt gecontroleerd",
+    "beveiligingscontrole vereist",
+    "menselijke verificatie",
+    # Polish
+    "potwierdź, że jesteś człowiekiem",
+    "sprawdź, czy jesteś człowiekiem",
+    "potwierdź, że nie jesteś robotem",
+    "sprawdzamy twoją przeglądarkę",
+    "weryfikacja przeglądarki",
+    "wymagana weryfikacja bezpieczeństwa",
+    "weryfikacja człowieka",
+    # Russian / Ukrainian
+    "подтвердите, что вы человек",
+    "проверьте, что вы человек",
+    "подтвердите, что вы не робот",
+    "проверьте, что вы не робот",
+    "проверяем ваш браузер",
+    "проверка браузера",
+    "требуется проверка безопасности",
+    "проверка на робота",
+    "підтвердьте, що ви людина",
+    "перевірте, що ви людина",
+    "підтвердьте, що ви не робот",
+    "перевіряємо ваш браузер",
+    "перевірка браузера",
+    "потрібна перевірка безпеки",
+    # Japanese
+    "人間であることを確認してください",
+    "ロボットではないことを確認してください",
+    "ブラウザを確認しています",
+    "ブラウザの確認中です",
+    "セキュリティチェックが必要です",
+    "アクセスを続行するには確認してください",
+    "人間確認",
+    # Chinese (simplified and traditional)
+    "请验证您是真人",
+    "请确认您是人类",
+    "请验证您不是机器人",
+    "请确认您不是机器人",
+    "请完成安全验证",
+    "正在检查您的浏览器",
+    "正在验证您的浏览器",
+    "需要安全验证",
+    "人机验证",
+    "請驗證您是真人",
+    "請確認您是人類",
+    "請驗證您不是機器人",
+    "請確認您不是機器人",
+    "請完成安全驗證",
+    "正在檢查您的瀏覽器",
+    "需要安全驗證",
+    "人機驗證",
+    # Korean
+    "사람인지 확인하세요",
+    "사람임을 확인하세요",
+    "로봇이 아님을 확인하세요",
+    "브라우저를 확인하는 중입니다",
+    "보안 확인이 필요합니다",
+    "사람 확인",
+    # Arabic
+    "يرجى التحقق من أنك إنسان",
+    "الرجاء التحقق من أنك إنسان",
+    "يرجى تأكيد أنك لست روبوتًا",
+    "تأكد من أنك لست روبوتًا",
+    "جارٍ التحقق من متصفحك",
+    "التحقق الأمني مطلوب",
+    "تحقق من أنك إنسان",
+    # Turkish
+    "insan olduğunuzu doğrulayın",
+    "insan olduğunuzu onaylayın",
+    "robot olmadığınızı doğrulayın",
+    "tarayıcınız kontrol ediliyor",
+    "tarayıcınız denetleniyor",
+    "güvenlik doğrulaması gerekli",
+    # Indonesian
+    "verifikasi bahwa anda adalah manusia",
+    "pastikan anda adalah manusia",
+    "pastikan anda bukan robot",
+    "memeriksa browser anda",
+    "pemeriksaan keamanan diperlukan",
+    "verifikasi manusia",
+    # Hindi
+    "सत्यापित करें कि आप मानव हैं",
+    "कृपया पुष्टि करें कि आप मानव हैं",
+    "जांचें कि आप रोबोट नहीं हैं",
+    "आपका ब्राउज़र जांचा जा रहा है",
+    "सुरक्षा सत्यापन आवश्यक है",
+    # Vietnamese
+    "xác minh bạn là con người",
+    "vui lòng xác minh bạn là con người",
+    "xác minh rằng bạn không phải là robot",
+    "đang kiểm tra trình duyệt của bạn",
+    "cần xác minh bảo mật",
+    # Thai
+    "โปรดยืนยันว่าคุณเป็นมนุษย์",
+    "ยืนยันว่าคุณเป็นมนุษย์",
+    "ยืนยันว่าคุณไม่ใช่หุ่นยนต์",
+    "กำลังตรวจสอบเบราว์เซอร์ของคุณ",
+    "ต้องมีการตรวจสอบความปลอดภัย",
+    # Nordic / Central European / Greek / Hebrew
+    "verifiera att du är en människa",
+    "bekräfta att du är en människa",
+    "verifiera att du inte är en robot",
+    "kontrollerar din webbläsare",
+    "säkerhetskontroll krävs",
+    "bekreft at du er et menneske",
+    "bekreft at du ikke er en robot",
+    "sjekker nettleseren din",
+    "sikkerhetskontroll kreves",
+    "bekræft, at du er et menneske",
+    "bekræft, at du ikke er en robot",
+    "kontrollerer din browser",
+    "sikkerhedskontrol påkrævet",
+    "vahvista, että olet ihminen",
+    "vahvista, että et ole robotti",
+    "tarkistamme selaimesi",
+    "tietoturvatarkistus vaaditaan",
+    "ověřte, že jste člověk",
+    "potvrďte, že nejste robot",
+    "kontrolujeme váš prohlížeč",
+    "vyžadováno bezpečnostní ověření",
+    "επιβεβαιώστε ότι είστε άνθρωπος",
+    "επιβεβαιώστε ότι δεν είστε ρομπότ",
+    "ελέγχουμε το πρόγραμμα περιήγησής σας",
+    "απαιτείται έλεγχος ασφαλείας",
+    "אנא אמת שאתה אנושי",
+    "אמת שאינך רובוט",
+    "בודקים את הדפדפן שלך",
+    "נדרש אימות אבטחה",
+)
+
+# Localised "one moment..." page titles. Checked against the title only (not
+# article body) so ordinary prose cannot trigger them.
+_TITLE_CHALLENGE_MARKERS = (
+    "un instant...",
+    "einen moment...",
+    "un momento...",
+    "um momento...",
+    "un attimo...",
+    "een moment...",
+    "chwileczkę...",
+    "подождите...",
+    "зачекайте...",
+    "しばらくお待ちください",
+    "请稍候",
+    "請稍候",
+    "잠시만 기다려 주십시오",
+    "لحظة من فضلك",
+    "bir dakika...",
+    "ett ögonblick...",
+    "vent et øjeblik...",
+    "vent et øyeblikk...",
+    "odsek...",
+    "περιμένετε...",
+    "אנא המתן...",
+    "vui lòng chờ...",
+    "กรุณารอสักครู่",
 )
 
 # Unambiguous challenge markers that are safe to look for in raw HTML when the
@@ -152,7 +386,11 @@ _HTML_CHALLENGE_MARKERS = (
     "cf-challenge",
     "cf-browser-verification",
     "challenge-platform",
+    "challenge-running",
+    "challenge-form",
+    "challenge-error-text",
     "cf_chl",
+    "cf-chl-",
     "just a moment...",
     "attention required! | cloudflare",
     "ddos protection by cloudflare",
@@ -160,34 +398,96 @@ _HTML_CHALLENGE_MARKERS = (
     "checking your browser",
     "are you a robot",
     "verify you are human",
+    "verify you are a human",
     "prove your humanity",
+    "prove you are not a robot",
     "additional verification required",
     "complete the challenge",
+    "complete the security check",
     "human verification",
+    "human verification required",
+    "bot verification",
+    "security verification required",
     "js_challenge=1",
     "jsc_token=",
     "captcha-delivery.com",
+    "geo.captcha-delivery.com",
     "px-captcha",
     "awswaf",
+    "aws-waf-token",
     "arkoselabs",
     "funcaptcha",
+    "incapsula incident id",
+    "request unsuccessful. incapsula",
+    "queue-it.net",
+    "ddos-guard.net",
+    "sucuri website firewall",
+    "vercel security checkpoint",
+    "wordfence",
 )
 
 # Best-effort vendor labels for an already-detected challenge page. Used only
 # for operator context (the manual handoff screen); it never changes the
 # outcome - a challenge is always ``blocked`` and is never solved or bypassed.
 _CHALLENGE_VENDOR_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("recaptcha", ("recaptcha", "g-recaptcha", "google.com/recaptcha")),
-    ("hcaptcha", ("hcaptcha",)),
-    ("arkose", ("arkoselabs", "funcaptcha", "arkose")),
-    ("datadome", ("datadome", "captcha-delivery.com")),
-    ("perimeterx", ("perimeterx", "px-captcha", "humansecurity", "_pxhd", "px-cloud")),
+    (
+        "recaptcha",
+        ("recaptcha", "g-recaptcha", "google.com/recaptcha", "recaptcha.net"),
+    ),
+    ("hcaptcha", ("hcaptcha", "h-captcha", "hcaptcha.com")),
+    ("arkose", ("arkoselabs", "funcaptcha", "funcaptcha.com", "arkose labs", "arkose")),
+    (
+        "datadome",
+        (
+            "datadome",
+            "captcha-delivery.com",
+            "geo.captcha-delivery.com",
+            "datadome.co",
+        ),
+    ),
+    (
+        "perimeterx",
+        (
+            "perimeterx",
+            "px-captcha",
+            "humansecurity",
+            "_pxhd",
+            "px-cloud",
+            "perimeterx.net",
+            "px-cdn.net",
+        ),
+    ),
     (
         "akamai",
-        ("akamai", "ak_bmsc", "bm-verify", "sec-if-cpt", "reference #18."),
+        (
+            "akamai",
+            "akamai bot manager",
+            "ak_bmsc",
+            "bm-verify",
+            "sec-if-cpt",
+            "reference #18.",
+        ),
     ),
-    ("aws-waf", ("awswaf", "aws-waf-token", "captcha.awswaf")),
-    ("imperva", ("incapsula", "_incap_ses", "imperva")),
+    (
+        "aws-waf",
+        (
+            "awswaf",
+            "aws-waf-token",
+            "captcha.awswaf",
+            "captcha.awswaf.com",
+            "aws waf",
+        ),
+    ),
+    (
+        "imperva",
+        (
+            "incapsula",
+            "_incap_ses",
+            "imperva",
+            "request unsuccessful. incapsula",
+            "incapsula incident id",
+        ),
+    ),
     ("kasada", ("kasada", "kpsdk", "x-kpsdk")),
     (
         "cloudflare",
@@ -198,6 +498,8 @@ _CHALLENGE_VENDOR_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "challenge-platform",
             "cdn-cgi/challenge",
             "cf_chl",
+            "cf-chl-",
+            "challenges.cloudflare.com",
             "turnstile",
             "just a moment...",
             "attention required!",
@@ -205,6 +507,45 @@ _CHALLENGE_VENDOR_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "checking if the site connection is secure",
         ),
     ),
+    (
+        "geetest",
+        ("geetest", "captcha.geetest.com", "gee-test"),
+    ),
+    (
+        "tencent-captcha",
+        (
+            "tencentcaptcha",
+            "captcha.qcloud.com",
+            "t.captcha.qq.com",
+            "tcaptcha.com",
+        ),
+    ),
+    (
+        "aliyun-captcha",
+        ("aliyuncaptcha", "aliyun-captcha", "nc_1_n1z"),
+    ),
+    (
+        "yandex-smartcaptcha",
+        ("smartcaptcha", "yandex smartcaptcha"),
+    ),
+    ("friendlycaptcha", ("friendlycaptcha", "friendly-captcha")),
+    ("altcha", ("altcha",)),
+    ("mcaptcha", ("mcaptcha",)),
+    ("queue-it", ("queue-it.net", "queue-it", "queueit")),
+    ("ddos-guard", ("ddos-guard", "ddosguard")),
+    (
+        "sucuri",
+        ("sucuri website firewall", "sucuri.net", "cloudproxy"),
+    ),
+    (
+        "vercel",
+        ("vercel security checkpoint", "vercel challenge", "vercel firewall"),
+    ),
+    ("wordfence", ("wordfence",)),
+    ("radware", ("radware bot manager", "captcha.radware.com", "radware")),
+    ("variti", ("variti", "js.variti.net")),
+    ("qrator", ("qrator", "qrator.net")),
+    ("stormwall", ("stormwall", "stormwall.pro")),
 )
 # The bare word "captcha" is weak evidence: ordinary login/contact pages embed a
 # reCAPTCHA widget and articles discuss CAPTCHA at length. In page text it only
@@ -224,6 +565,9 @@ _WEAK_CHALLENGE_PHRASES = (
     "human verification",
 )
 _WEAK_CHALLENGE_TEXT_LIMIT = 1200
+# A localised prompt can legitimately sit on a page with a little boilerplate,
+# but not on a multi-thousand-character article that happens to quote it.
+_LOCALIZED_CHALLENGE_TEXT_LIMIT = 3000
 _GENERIC_CHALLENGE_VENDOR = "generic"
 _HTML_CHALLENGE_SCAN_LIMIT = 200_000
 
@@ -310,6 +654,18 @@ class PageObservation:
         return None
 
 
+def _normalise_challenge_text(value: str) -> str:
+    """Fold typographic variants that differ between page templates."""
+    return (
+        str(value or "")
+        .lower()
+        .replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u2026", "...")
+        .replace("\u00a0", " ")
+    )
+
+
 def detect_challenge(text: str, url: str = "", title: str = "") -> bool:
     """Heuristic bot-wall detection. A challenge is ``blocked``, never success.
 
@@ -318,13 +674,22 @@ def detect_challenge(text: str, url: str = "", title: str = "") -> bool:
     instruction-like wording, so a long article about CAPTCHA or a login form
     that merely mentions it is not misreported as a bot wall.
     """
-    meta = f"{url}\n{title}".lower()
+    lowered_title = _normalise_challenge_text(title).strip()
+    if lowered_title and any(lowered_title.startswith(marker) for marker in _TITLE_CHALLENGE_MARKERS):
+        return True
+    if lowered_title and any(marker in lowered_title for marker in _LOCALIZED_CHALLENGE_MARKERS):
+        return True
+    meta = _normalise_challenge_text(f"{url}\n{title}")
     if any(marker in meta for marker in _CHALLENGE_MARKERS):
         return True
-    if _WEAK_CHALLENGE_MARKER in str(url or "").lower():
+    if _WEAK_CHALLENGE_MARKER in _normalise_challenge_text(str(url or "")):
         return True
-    body = f"{title}\n{text}".lower()
+    body = _normalise_challenge_text(f"{title}\n{text}")
     if any(marker in body for marker in _CHALLENGE_MARKERS):
+        return True
+    if len(body) <= _LOCALIZED_CHALLENGE_TEXT_LIMIT and any(
+        marker in body for marker in _LOCALIZED_CHALLENGE_MARKERS
+    ):
         return True
     return (
         _WEAK_CHALLENGE_MARKER in body
@@ -688,9 +1053,14 @@ class BrowserEngine:
                 await context.add_init_script(_STEALTH_INIT)
             if self.adblock_enabled and self.adblock_cosmetic:
                 generic_css = self.adblocker.generic_cosmetic_css() if self.adblocker is not None else None
+                skip_rules = (
+                    self.adblocker.generic_cosmetic_skip_rules() if self.adblocker is not None else []
+                )
                 with contextlib.suppress(Exception):
                     await context.add_init_script(
-                        cosmetic_init_script(generic_css) if generic_css is not None else cosmetic_init_script()
+                        cosmetic_init_script(generic_css, skip_rules=skip_rules)
+                        if generic_css is not None
+                        else cosmetic_init_script(skip_rules=skip_rules)
                     )
             page._weblens_state = {
                 "generation": 0,
@@ -699,9 +1069,28 @@ class BrowserEngine:
                 "url": str(getattr(page, "url", "") or ""),
             }
 
+            def _request_page(request: Any) -> Any:
+                frame = getattr(request, "frame", None)
+                if frame is None:
+                    return None
+                owner = getattr(frame, "page", None)
+                if callable(owner):
+                    owner = owner()
+                return owner
+
             async def route_handler(route: Any) -> None:
                 try:
                     request = route.request
+                    owner = _request_page(request)
+                    if owner is not None and owner is not page:
+                        # A popup/new tab is not part of the agent session.
+                        # Abort its traffic and close it instead of letting an
+                        # unexpected page inherit the session's cookies and
+                        # continue browsing outside the observation boundary.
+                        await route.abort()
+                        with contextlib.suppress(Exception):
+                            await owner.close()
+                        return
                     parts = urlsplit(request.url)
                     if parts.scheme not in {"http", "https"} or parts.username or parts.password:
                         await route.abort()
@@ -712,7 +1101,7 @@ class BrowserEngine:
                     # ``navigate``: a click, form post or script redirect can
                     # issue a request the runtime never sees. Abort it here, so
                     # the allowlist is a network boundary rather than advice.
-                    state = getattr(page, "_weblens_state", None)
+                    state = getattr(owner if owner is not None else page, "_weblens_state", None)
                     if not isinstance(state, dict):
                         # Fail closed: without session state the allowlist
                         # cannot be enforced, so never continue the request.
@@ -748,7 +1137,19 @@ class BrowserEngine:
                 except Exception:
                     await route.abort()
 
-            await page.route("**/*", route_handler)
+            async def popup_handler(popup: Any) -> None:
+                if popup is page:
+                    return
+                with contextlib.suppress(Exception):
+                    await popup.close()
+
+            # Context-level routing covers the main page *and* any popup or
+            # extra tab created by page script; page-level routes only saw the
+            # original page and left popups unfiltered. The popup listener
+            # additionally closes unexpected pages outright.
+            await context.route("**/*", route_handler)
+            if hasattr(context, "on"):
+                context.on("page", popup_handler)
             return page
         except Exception:
             # A failure after ``new_context`` would otherwise leak the context

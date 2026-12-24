@@ -56,6 +56,24 @@ def test_detect_challenge_covers_observed_live_walls() -> None:
     assert detect_challenge("", "https://x.test/?jsc_token=abc") is True
 
 
+def test_detect_challenge_multilingual_prompts_and_title_markers() -> None:
+    assert detect_challenge("Veuillez vérifier que vous êtes humain pour continuer.") is True
+    assert detect_challenge("Bitte bestätigen Sie, dass Sie ein Mensch sind.") is True
+    assert detect_challenge("Verifica que eres humano para continuar.") is True
+    assert detect_challenge("Confirme que você é humano para continuar.") is True
+    assert detect_challenge("Подтвердите, что вы человек, чтобы продолжить.") is True
+    assert detect_challenge("人間であることを確認してください") is True
+    assert detect_challenge("请验证您是真人后继续访问") is True
+    assert detect_challenge("사람인지 확인하세요") is True
+    assert detect_challenge("يرجى التحقق من أنك إنسان للمتابعة") is True
+    assert detect_challenge("Insan olduğunuzu doğrulayın") is True
+    assert detect_challenge("", "", "Un instant...") is True
+    assert detect_challenge("", "", "请稍候") is True
+    # A long article quoting a localised prompt is not a challenge page.
+    article = ("Vérifiez que vous êtes humain " + "ordinary words " * 400)
+    assert detect_challenge(article, "https://news.example/article", "Actualité") is False
+
+
 def test_classify_challenge_vendor_labels_detected_challenges() -> None:
     assert classify_challenge_vendor("Please complete the hCaptcha", "https://x.test/", "Verify") == "hcaptcha"
     assert classify_challenge_vendor("", "https://x.test/", "Just a moment...") == "cloudflare"
@@ -63,6 +81,35 @@ def test_classify_challenge_vendor_labels_detected_challenges() -> None:
         classify_challenge_vendor("Complete the challenge below", "https://www.reddit.com/?js_challenge=1") == "generic"
     )
     assert classify_challenge_vendor("Use g-recaptcha to continue", "https://x.test/") == "recaptcha"
+    assert (
+        classify_challenge_vendor(
+            "Verify you are human. Turnstile is checking your browser.",
+            "https://x.test/",
+            "Just a moment...",
+        )
+        == "cloudflare"
+    )
+    assert (
+        classify_challenge_vendor(
+            "Verify you are human before joining the queue.",
+            "https://queue-it.net/queue",
+            "Waiting room",
+        )
+        == "queue-it"
+    )
+    assert (
+        classify_challenge_vendor(
+            "Verify you are human",
+            "https://x.test/",
+            "DDoS-Guard",
+        )
+        == "ddos-guard"
+    )
+    assert classify_challenge_vendor("Please verify you are human", "https://x.test/geetest") == "geetest"
+    assert (
+        classify_challenge_vendor("Please verify you are human", "https://x.test/smartcaptcha")
+        == "yandex-smartcaptcha"
+    )
     # A normal page is never labelled, even if it mentions a vendor script.
     assert classify_challenge_vendor("A normal article about birds", "https://news.test/", "News") == ""
 
@@ -156,8 +203,9 @@ def test_verification_predicate_empty_and_dict() -> None:
 
 
 class StubRoute:
-    def __init__(self, url: str, resource_type: str = "document") -> None:
-        self.request = types.SimpleNamespace(url=url, resource_type=resource_type)
+    def __init__(self, url: str, resource_type: str = "document", *, page=None) -> None:
+        frame = types.SimpleNamespace(url=url, page=page) if page is not None else None
+        self.request = types.SimpleNamespace(url=url, resource_type=resource_type, frame=frame)
         self.aborted = False
         self.continued = False
 
@@ -254,13 +302,28 @@ class StubContext:
     def __init__(self, recorder: list) -> None:
         self.recorder = recorder
         self.options = None
+        self.routes: list = []
+        self.events: dict[str, list] = {}
         self.page = StubPage()
+        self.page.context = self
+        # The engine registers routing at context level; expose the same list
+        # on the stub page so existing route-handler tests stay concise.
+        self.page.routes = self.routes
 
     async def add_init_script(self, script) -> None:
         self.recorder.append(("add_init_script", script))
 
+    async def route(self, pattern, handler) -> None:
+        self.routes.append((pattern, handler))
+
+    def on(self, event, handler) -> None:
+        self.events.setdefault(event, []).append(handler)
+
     async def new_page(self) -> StubPage:
         return self.page
+
+    async def close(self) -> None:
+        self.recorder.append(("context_close",))
 
 
 class StubBrowser:
@@ -857,12 +920,40 @@ async def test_act_unknown_kind_raises(settings, stub_playwright) -> None:
         await engine.act(page, "teleport")  # type: ignore[arg-type]
 
 
+async def test_new_page_routes_and_closes_unexpected_popups(settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page(allowed_domains=["example.com"])
+    context = page.context
+    assert context.routes and context.routes[0][0] == "**/*"
+    assert context.events.get("page"), "context page listener must be registered"
+
+    popup = StubPage()
+    popup.url = "https://example.com/popup"
+    route = StubRoute("https://example.com/popup", resource_type="document", page=popup)
+    await context.routes[0][1](route)
+    assert route.aborted is True
+    assert route.continued is False
+    assert ("close",) in popup.calls
+
+    popup2 = StubPage()
+    for handler in context.events["page"]:
+        await handler(popup2)
+    assert ("close",) in popup2.calls
+
+    # The original page is never closed by the popup listener.
+    for handler in context.events["page"]:
+        await handler(page)
+    assert ("close",) not in page.calls
+
+
 async def test_close_page(settings, stub_playwright) -> None:
     recorder, holder = stub_playwright()
     engine = BrowserEngine(settings)
     page = await engine.new_page()
     await engine.close_page(page)
     assert ("close",) in page.calls
+    assert ("context_close",) in recorder
 
 
 async def test_close_tears_everything_down(settings, stub_playwright) -> None:

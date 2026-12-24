@@ -235,14 +235,121 @@ def test_filter_list_generic_patterns_and_regex_rules() -> None:
 def test_filter_list_unknown_options_are_skipped_conservatively() -> None:
     blocker = _list_blocker(
         "||ads.example.test^$popup\n"
-        "||ads.example.test^$redirect=noop.js\n"
+        "||tracker.example.test^$removeparam=utm_source\n"
+        "||csp.example.test^$csp=script-src\n"
         "||safe.example.test^$important\n"
         "||safe.example.test^$script,third-party\n"
     )
-    # Unknown options change semantics, so the rules are dropped, not guessed.
+    # Options that change semantics without a strict equivalent are dropped.
     assert blocker.blocks_url("https://ads.example.test/a.js", page_url="https://news.example/") is False
+    assert blocker.blocks_url("https://tracker.example.test/a.js") is False
+    assert blocker.blocks_url("https://csp.example.test/a.js") is False
     # Known options (including $important) still block.
     assert blocker.blocks_url("https://safe.example.test/a.js", resource_type="script") is True
+
+
+def test_filter_list_ubo_alias_options_and_all_types() -> None:
+    blocker = _list_blocker(
+        "||xhr.example.test^$xhr\n"
+        "||frame.example.test^$frame\n"
+        "||doc.example.test^$doc\n"
+        "||all.example.test^$all\n"
+    )
+    assert blocker.blocks_url("https://xhr.example.test/a", resource_type="xhr") is True
+    assert blocker.blocks_url("https://xhr.example.test/a", resource_type="fetch") is True
+    assert blocker.blocks_url("https://xhr.example.test/a", resource_type="image") is False
+    assert blocker.blocks_url("https://frame.example.test/f", resource_type="document") is True
+    assert blocker.blocks_url("https://frame.example.test/f", resource_type="image") is False
+    assert blocker.blocks_url("https://doc.example.test/", resource_type="document") is True
+    for resource_type in ("document", "script", "xhr", "image", "websocket", "other"):
+        assert (
+            blocker.blocks_url("https://all.example.test/a", resource_type=resource_type) is True
+        ), resource_type
+
+
+def test_filter_list_redirect_and_rewrite_block_rules_abort_strictly() -> None:
+    blocker = _list_blocker(
+        "||redirect.example.test^$redirect=noop.js\n"
+        "||rewrite.example.test^$script,rewrite=abp-resource:blank-js\n"
+        # A redirecting exception is not an allowlist entry; it is skipped, so
+        # the matching block rule still applies.
+        "||both.example.test^$redirect=noop.js\n"
+        "@@||both.example.test^$redirect=noop.js\n"
+    )
+    assert blocker.blocks_url("https://redirect.example.test/a.js") is True
+    assert blocker.blocks_url("https://rewrite.example.test/a.js", resource_type="script") is True
+    assert blocker.blocks_url("https://rewrite.example.test/a.js", resource_type="image") is False
+    assert blocker.blocks_url("https://both.example.test/a.js") is True
+    assert blocker.match_url("https://redirect.example.test/a.js").source in {"host", "rule"}
+
+
+def test_filter_list_badfilter_disables_exact_rule_before_or_after() -> None:
+    blocker = _list_blocker(
+        "||off.example.test^$script,third-party\n"
+        "||off.example.test^$third-party,script,badfilter\n"
+        "@@||off2.example.test^\n"
+        "@@||off2.example.test^$badfilter\n"
+        "||off3.example.test^$badfilter\n"
+        "||off3.example.test^$script\n"
+        "||keep.example.test^$script\n"
+        "||keep.example.test^$image,badfilter\n"
+    )
+    assert (
+        blocker.blocks_url(
+            "https://off.example.test/a.js",
+            resource_type="script",
+            page_url="https://news.example/",
+        )
+        is False
+    )
+    assert blocker.match_url("https://off2.example.test/a.js", resource_type="script").source != "exception"
+    assert blocker.blocks_url("https://off3.example.test/a.js", resource_type="script") is True
+    # The image-only badfilter must not disable the unrelated script rule.
+    assert blocker.blocks_url("https://keep.example.test/a.js", resource_type="script") is True
+
+
+def test_filter_list_cosmetic_toggle_exceptions_are_site_scoped() -> None:
+    blocker = _list_blocker(
+        "##.generic-ad\n"
+        "~other.test##.sitewide-ad\n"
+        "site-gh.test##.site-ad\n"
+        "site-eh.test##.site-ad\n"
+        "site-sh.test##.site-ad\n"
+        "@@||site-gh.test^$generichide\n"
+        "@@||site-eh.test^$elemhide\n"
+        "@@||site-sh.test^$specifichide\n"
+        "@@||example.test^$generichide,domain=news.example.test\n"
+    )
+    assert blocker.cosmetic_exemptions("sub.site-gh.test") == {
+        "generichide": True,
+        "elemhide": False,
+        "specifichide": False,
+    }
+    assert blocker.cosmetic_exemptions("site-eh.test")["elemhide"] is True
+    assert blocker.cosmetic_exemptions("site-sh.test")["specifichide"] is True
+    # The domain= qualifier scopes the exemption to that page domain only.
+    assert blocker.cosmetic_exemptions("news.example.test")["generichide"] is True
+    assert blocker.cosmetic_exemptions("example.test")["generichide"] is False
+
+    # $generichide keeps site-specific hiding but drops generic selectors.
+    gh_site = blocker.cosmetic_css_for("site-gh.test")
+    assert ".site-ad{display:none!important;}" in gh_site
+    assert ".sitewide-ad" not in gh_site
+    # $elemhide turns off all cosmetic hiding for the site.
+    assert blocker.cosmetic_css_for("site-eh.test") == ""
+    # $specifichide drops domain-specific selectors but keeps generic ones.
+    sh_site = blocker.cosmetic_css_for("site-sh.test")
+    assert ".site-ad" not in sh_site
+    assert ".sitewide-ad{display:none!important;}" in sh_site
+
+    skip_hosts = [rule["host"] for rule in blocker.generic_cosmetic_skip_rules()]
+    assert "site-gh.test" in skip_hosts
+    assert "site-eh.test" in skip_hosts
+    assert "site-sh.test" not in skip_hosts
+    script = cosmetic_init_script(skip_rules=blocker.generic_cosmetic_skip_rules())
+    assert "skipRules" in script
+    assert "site-gh.test" in script
+    assert "example.test" in script
 
 
 def test_filter_list_important_block_beats_plain_exception_but_not_allow_list() -> None:
@@ -302,6 +409,15 @@ def test_from_settings_loads_local_filter_list_file(tmp_path) -> None:
         browser_adblock_filter_lists=str(list_path),
     )
     blocker = AdBlocker.from_settings(settings)
+    assert blocker.blocks_url("https://ads.example.test/a.js") is True
+    assert blocker.warnings == []
+
+
+def test_filter_list_paths_accepts_bare_string(tmp_path) -> None:
+    list_path = tmp_path / "filters.txt"
+    list_path.write_text("||ads.example.test^\n", encoding="utf-8")
+    blocker = AdBlocker(filter_list_paths=str(list_path), bundled_lists=False)
+    assert blocker.filter_list_rules == 1
     assert blocker.blocks_url("https://ads.example.test/a.js") is True
     assert blocker.warnings == []
 
