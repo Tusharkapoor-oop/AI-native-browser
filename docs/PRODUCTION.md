@@ -17,7 +17,7 @@ fresh-install smoke job.
 | Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 89 source files / 0 pyright errors |
 | Static security | `bandit -r src/weblens -ll -q` (bandit 1.9.4 in the clean Python 3.13 venv; the Python 3.14 project venv hangs at import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) |
 | Offline tests | `pytest tests -q --timeout=120` | 2041 collected, 0 failed, exit 0: Python 3.14 → 2022 passed, 19 skipped (skips are live-Chromium tests plus optional-dependency/platform guards) |
-| Coverage gate | `coverage run -m pytest tests` then `coverage report --fail-under=90` | pass on Python 3.14: **92.05%** (14727 / 15999 statements, 1272 missing) |
+| Coverage gate | `coverage run -m pytest tests` then `coverage report --fail-under=90` | pass on Python 3.14: **92.04%** (14726 / 16000 statements, 1274 missing) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py` | 16 passed in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), including all three adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting) |
 | Packaging | `uv build` (hatchling) | `ai_native_browser-0.3.0.tar.gz` (236 files, 1,764,435 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (100 entries, 1,371,768 bytes) |
 | Fresh install | clean Python 3.13 venv, `uv pip install <wheel>` | import ok, `weblens --version` → `weblens 0.3.0`; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` scripts, allows `example.com/app.js` |

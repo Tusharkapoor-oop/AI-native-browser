@@ -26,6 +26,7 @@ Security notes:
 from __future__ import annotations
 
 import ctypes
+import ntpath
 import os
 import shutil
 import subprocess
@@ -213,14 +214,14 @@ def _browser_paths(env: Mapping[str, str], platform: str) -> list[str]:
             env.get("LOCALAPPDATA", ""),
         ]
         relatives = (
-            os.path.join("Microsoft", "Edge", "Application", "msedge.exe"),
-            os.path.join("Google", "Chrome", "Application", "chrome.exe"),
+            ntpath.join("Microsoft", "Edge", "Application", "msedge.exe"),
+            ntpath.join("Google", "Chrome", "Application", "chrome.exe"),
         )
         for root in roots:
             if not root:
                 continue
             for rel in relatives:
-                paths.append(os.path.join(root, rel))
+                paths.append(ntpath.join(root, rel))
     elif platform == "darwin":
         paths.extend(
             [
