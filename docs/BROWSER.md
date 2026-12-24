@@ -136,17 +136,70 @@ The opt-in browser includes a request-level ad/tracker content filter:
   `WEBLENS_BROWSER_ADBLOCK_ALLOW_DOMAINS` overrides both for specific hosts.
   Matching is on label boundaries: `notdoubleclick.net` is never matched by
   `doubleclick.net`.
+- **Bundled snapshot** — the package ships a local point-in-time derivation of
+  EasyList and EasyPrivacy (`src/weblens/data/adblock/`: 94,572 host rules plus
+  a conservative cosmetic subset, attributed in `NOTICE.md` under
+  CC-BY-SA-3.0-or-later / GPL-3.0-or-later). It is enabled by
+  `WEBLENS_BROWSER_ADBLOCK_BUNDLED_LISTS=true` and can be turned off when only
+  the curated list and local filter files are wanted. It is read from package
+  data, never fetched at runtime. If the bundled data is missing or corrupt the
+  loader degrades to the curated list instead of failing engine startup.
+- **Local filter lists** — `WEBLENS_BROWSER_ADBLOCK_FILTER_LISTS` takes
+  newline/semicolon/comma-separated paths to local Adblock Plus / uBlock Origin
+  filter-list files (for example EasyList). Supported syntax includes `||host^`
+  domain rules, path and generic URL patterns, `@@` exceptions, `$domain=`,
+  third-party/first-party and resource-type options (including `~` exclusions),
+  `/regex/` rules, and `##` / `#@#` cosmetic rules with domain scoping. Lists
+  are read from the local filesystem only; the browser never downloads a list.
+  Unknown options, scriptlets and extended CSS are ignored conservatively so an
+  unsupported rule cannot over-block. Rule counts, per-host rule lists and list
+  sizes are bounded, lists are parsed one at a time, and pathological regex
+  shapes (nested or stacked unbounded quantifiers, quantified alternations or
+  optional groups) are rejected so a list cannot stall the request handler;
+  the first limits hit produce non-fatal warnings. Third-party/first-party
+  classification uses a
+  curated shared second-level registry list plus a ccTLD fallback heuristic —
+  an approximation, not the full Public Suffix List. `blocks_host()` follows
+  the same allow/exception/block precedence as `match_url()`.
 - **Cosmetic hiding** — `WEBLENS_BROWSER_ADBLOCK_COSMETIC=true` injects a small
-  init script with conservative CSS (`.adsbygoogle`, `[data-ad-slot]`, common
-  ad containers and known ad iframes). It avoids broad substring selectors that
-  would hide unrelated content.
+  init script with conservative built-in CSS (`.adsbygoogle`, `[data-ad-slot]`,
+  common ad containers and known ad iframes) plus generic filter-list cosmetic
+  rules. Domain-specific rules and exclusion-only (`~domain##selector`) rules
+  are applied per site after navigation in a separate style tag; `#@#`
+  exceptions for that site win with `display:revert!important`.
+  Broad substring selectors are rejected to avoid hiding unrelated content.
 - **Scope and limits** — this is a content filter, not an anti-bot or
   challenge-bypass feature. It does not solve CAPTCHAs or work around bot walls,
   does not disable the domain allowlist/egress policy, and cannot guarantee
   blocking every advert: first-party sponsored content, ad creatives served
-  from a site's own host, and networks not on the list/custom config still pass
+  from a site's own host, and networks not on any loaded list still pass
   through. Inline `<style>` injection may be ignored on pages with a strict
-  Content-Security-Policy; request-level host blocking still applies.
+  Content-Security-Policy; request-level host blocking still applies. Filter
+  lists are point-in-time snapshots; refresh the local files to update them.
+- **Live evidence** — `tests/test_browser_adblock_live.py` drives real headless
+  Chromium against a local fixture origin and asserts blocked requests never
+  reach the server, allowed scripts still run, generic/domain cosmetic selectors
+  apply, and a site exception rescues only its site. It also confirms a CAPTCHA
+  page is reported as a challenge and never bypassed. The opt-in
+  `examples/adblock_live_probe.py` visits public sites once and reports matched
+  request counts, engine-aborted counts (`BrowserEngine.adblock_metrics()`),
+  timings and challenge status with a best-effort vendor label.
+- **Public-site probe** — one run of `examples/adblock_live_probe.py` with the
+  bundled snapshot (94,572 host rules, no external list) visited 12 public
+  sites across US, UK, FR, DE, ES, IN, AU and QA news/community properties: 10
+  loaded normally and 2 returned a challenge page, reported as
+  `challenge_reported` with vendor labels `recaptcha` (reddit.com) and
+  `cloudflare` (indeed.com) — never solved or bypassed. Across all 12 sites, 79
+  requests matched the filter and 74 were aborted at the engine's route handler.
+  The sanitized report is in `benchmarks/results/adblock_live_probe.json`; a
+  single run is an observation, not a deterministic test, and public sites
+  change.
+- **Metrics** — `BrowserEngine.adblock_metrics()` returns bounded counters for
+  the process (`checked`, `blocked`, `sources` by rule kind, up to 500
+  `blocked_hosts` and 100 `blocked_samples`). `blocked_samples` URLs pass
+  through the same query-secret redaction as observations and evidence.
+  `checked` only counts requests that reached the filter; images, media, fonts
+  and stylesheets are aborted earlier by the static-subresource boundary.
 - Images, media, fonts and stylesheets are aborted by the engine independently
   of this filter.
 
@@ -216,7 +269,12 @@ This is the core loop. Prepare never touches the page.
 
 If the post-condition does not appear, the same call returns
 `{"dispatched": true, "verified": false, "semantic_status": "unverified"}`. If a
-challenge page loads, `"semantic_status": "blocked"`.
+challenge page loads, `"semantic_status": "blocked"`; the evidence list keeps
+`challenge=detected` and adds `challenge_vendor=<label>` when the page matches a
+known challenge vendor (`recaptcha`, `hcaptcha`, `arkose`, `datadome`,
+`perimeterx`, `akamai`, `aws-waf`, `imperva`, `kasada`, `cloudflare`, or
+`generic`). Detection is heuristic and only labels a page that already tripped
+the challenge detector; it is not proof of the underlying product.
 
 A sensitive `type` never echoes its value: `preview` carries `value_length`
 only, and the value is held server-side until dispatch.
@@ -261,7 +319,8 @@ verification miss.
 With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
 
 - `GET /browser` — a live view: session list, approvals panel, current URL, page
-  text, challenge badge. Opened in a browser without a key, it serves a static
+  text, challenge badge (with a best-effort vendor label when one was
+  classified). Opened in a browser without a key, it serves a static
   sign-in form; `POST /browser/api/login` exchanges the API key for an opaque,
   HttpOnly, SameSite=Strict cookie held in process memory, and
   `POST /browser/api/logout` revokes it. The key is never stored in the page or
@@ -414,8 +473,10 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
 | `WEBLENS_BROWSER_JOURNAL_MAX_ENTRIES` | `500` | Retention cap for resolved entries. |
 | `WEBLENS_BROWSER_ADBLOCK_ENABLED` | `true` | Abort requests to known ad/tracker hosts (content filter, not CAPTCHA bypass). |
 | `WEBLENS_BROWSER_ADBLOCK_COSMETIC` | `true` | Inject conservative CSS to hide common ad containers. |
+| `WEBLENS_BROWSER_ADBLOCK_BUNDLED_LISTS` | `true` | Load the bundled EasyList/EasyPrivacy-derived snapshot (local package data). |
 | `WEBLENS_BROWSER_ADBLOCK_EXTRA_DOMAINS` | empty | Extra blocked host suffixes (comma/whitespace separated). |
 | `WEBLENS_BROWSER_ADBLOCK_ALLOW_DOMAINS` | empty | Host suffixes exempt from the filter. |
+| `WEBLENS_BROWSER_ADBLOCK_FILTER_LISTS` | empty | Local EasyList/uBO-style filter-list paths (newline/semicolon/comma separated; disk only, bounded). |
 | `WEBLENS_BROWSER_TEMP_DIR` | empty (system temp) | Writable directory for throwaway Chromium profiles; set when a sandbox denies `mkdtemp`. |
 
 ## Operator checks
@@ -487,6 +548,10 @@ without replaying it. No comparative leadership claim is made.
 | File | Role |
 |---|---|
 | `browser/engine.py` | `BrowserAdapter` protocol, hardened Chromium engine, pinned egress proxy, deterministic fake. |
+| `browser/adblock.py` | Adblock Plus/uBO-style request + cosmetic filter engine and bundled-snapshot loader. |
+| `data/adblock/` | Bundled EasyList/EasyPrivacy-derived snapshot (gzip data + provenance + `NOTICE.md` licence). |
+| `benchmarks/build_adblock_snapshot.py` | Offline maintainer script that regenerates the bundled snapshot. |
+| `examples/adblock_live_probe.py` | Opt-in live probe over public sites with bundled lists or a local filter list. |
 | `browser/runtime.py` | Sessions, leases, policy, budgets, approvals, verification, handoff, recovery hooks. |
 | `browser/jobs.py` | Background goal runner; stops on `awaiting_approval`/blocked/unverified. |
 | `browser/journal.py` | Secret-free JSONL task journal and uncertain-effect recovery report. |
@@ -503,6 +568,7 @@ without replaying it. No comparative leadership claim is made.
 
 ```bash
 pytest tests/test_browser_engine.py \
+       tests/test_browser_adblock.py \
        tests/test_browser_runtime.py \
        tests/test_browser_jobs.py \
        tests/test_browser_handoff.py \
@@ -515,7 +581,8 @@ pytest tests/test_browser_engine.py \
 # when Chromium lives in a non-default cache)
 WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
        tests/test_browser_live_security.py \
-       tests/test_browser_hostile_live.py
+       tests/test_browser_hostile_live.py \
+       tests/test_browser_adblock_live.py
 ```
 
 `test_browser_engine.py` runs the real engine against a stub Playwright, so the

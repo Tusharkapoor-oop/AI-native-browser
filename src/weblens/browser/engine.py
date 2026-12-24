@@ -29,7 +29,8 @@ from ..errors import BrowserDomainBlocked, BrowserStaleElement
 from ..net.browser_proxy import BrowserEgressProxy
 from ..net.headers import HeaderRotator
 from ..net.ssrf import DestinationPolicy
-from .adblock import AdBlocker, cosmetic_init_script
+from .adblock import AdBlocker, cosmetic_init_script, site_cosmetic_script
+from .redaction import redact_url
 
 # --- action vocabulary ---------------------------------------------------------
 
@@ -126,11 +127,103 @@ _CHALLENGE_MARKERS = (
     "captcha",
     "are you a robot",
     "verify you are human",
+    "prove your humanity",
+    "additional verification required",
     "checking your browser",
+    "checking if the site connection is secure",
     "cf-challenge",
+    "cf-browser-verification",
+    "challenge-platform",
     "enable javascript and cookies",
     "unusual traffic",
+    "just a moment...",
+    "attention required! | cloudflare",
+    "ddos protection by cloudflare",
+    "complete the challenge",
+    "human verification",
+    "js_challenge=1",
+    "jsc_token=",
 )
+
+# Unambiguous challenge markers that are safe to look for in raw HTML when the
+# extracted text is empty (client-rendered interstitial pages). Deliberately
+# excludes the bare word "captcha": ordinary login/contact pages embed a
+# reCAPTCHA widget without being a bot wall.
+_HTML_CHALLENGE_MARKERS = (
+    "cf-challenge",
+    "cf-browser-verification",
+    "challenge-platform",
+    "cf_chl",
+    "just a moment...",
+    "attention required! | cloudflare",
+    "ddos protection by cloudflare",
+    "checking if the site connection is secure",
+    "checking your browser",
+    "are you a robot",
+    "verify you are human",
+    "prove your humanity",
+    "additional verification required",
+    "complete the challenge",
+    "human verification",
+    "js_challenge=1",
+    "jsc_token=",
+    "captcha-delivery.com",
+    "px-captcha",
+    "awswaf",
+    "arkoselabs",
+    "funcaptcha",
+)
+
+# Best-effort vendor labels for an already-detected challenge page. Used only
+# for operator context (the manual handoff screen); it never changes the
+# outcome - a challenge is always ``blocked`` and is never solved or bypassed.
+_CHALLENGE_VENDOR_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("recaptcha", ("recaptcha", "g-recaptcha", "google.com/recaptcha")),
+    ("hcaptcha", ("hcaptcha",)),
+    ("arkose", ("arkoselabs", "funcaptcha", "arkose")),
+    ("datadome", ("datadome", "captcha-delivery.com")),
+    ("perimeterx", ("perimeterx", "px-captcha", "humansecurity", "_pxhd", "px-cloud")),
+    (
+        "akamai",
+        ("akamai", "ak_bmsc", "bm-verify", "sec-if-cpt", "reference #18."),
+    ),
+    ("aws-waf", ("awswaf", "aws-waf-token", "captcha.awswaf")),
+    ("imperva", ("incapsula", "_incap_ses", "imperva")),
+    ("kasada", ("kasada", "kpsdk", "x-kpsdk")),
+    (
+        "cloudflare",
+        (
+            "cloudflare",
+            "cf-challenge",
+            "cf-browser-verification",
+            "challenge-platform",
+            "cdn-cgi/challenge",
+            "cf_chl",
+            "turnstile",
+            "just a moment...",
+            "attention required!",
+            "ddos protection",
+            "checking if the site connection is secure",
+        ),
+    ),
+)
+_GENERIC_CHALLENGE_VENDOR = "generic"
+_HTML_CHALLENGE_SCAN_LIMIT = 200_000
+
+
+def _detect_challenge_in_html(html: str) -> bool:
+    """Strong-marker-only challenge check for raw HTML (empty when unknown)."""
+    if not html:
+        return False
+    sample = html[:_HTML_CHALLENGE_SCAN_LIMIT].lower()
+    return any(marker in sample for marker in _HTML_CHALLENGE_MARKERS)
+
+
+def _vendor_from_haystack(haystack: str) -> str:
+    for vendor, markers in _CHALLENGE_VENDOR_MARKERS:
+        if any(marker in haystack for marker in markers):
+            return vendor
+    return _GENERIC_CHALLENGE_VENDOR
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +261,7 @@ class PageObservation:
     generation: int = 0
     dom_hash: str = ""
     challenge: bool = False
+    challenge_vendor: str = ""
     warnings: list[str] = field(default_factory=list)
     rendered: bool = True
     # Prompt-injection signals found in the *page's own content*. This is the
@@ -186,6 +280,7 @@ class PageObservation:
             "generation": self.generation,
             "dom_hash": self.dom_hash,
             "challenge": self.challenge,
+            "challenge_vendor": self.challenge_vendor,
             "warnings": list(self.warnings),
             "rendered": self.rendered,
             "injection": list(self.injection),
@@ -198,10 +293,21 @@ class PageObservation:
         return None
 
 
-def detect_challenge(text: str, url: str = "") -> bool:
+def detect_challenge(text: str, url: str = "", title: str = "") -> bool:
     """Heuristic bot-wall detection. A challenge is ``blocked``, never success."""
-    haystack = f"{url}\n{text}".lower()
+    haystack = f"{url}\n{title}\n{text}".lower()
     return any(marker in haystack for marker in _CHALLENGE_MARKERS)
+
+
+def classify_challenge_vendor(text: str, url: str = "", title: str = "") -> str:
+    """Best-effort vendor label for a detected challenge page.
+
+    Returns ``""`` when no challenge is detected, otherwise a stable lowercase
+    label such as ``cloudflare``, ``recaptcha``, ``datadome`` or ``generic``.
+    """
+    if not detect_challenge(text, url, title):
+        return ""
+    return _vendor_from_haystack(f"{url}\n{title}\n{text}".lower())
 
 
 def _digest(*parts: str) -> str:
@@ -399,10 +505,11 @@ class FakeBrowserEngine:
         page.generation += 1
         page.document_id = f"doc-{self._seq}-{page.generation}"
         page.dom_hash = _digest(page.document_id, url)
-        page.challenge = detect_challenge(page.text, url)
+        page.challenge = detect_challenge(page.text, url, page.title)
 
     async def observe(self, page: FakePage, *, max_chars: int = 8000) -> PageObservation:
-        page.challenge = page.challenge or detect_challenge(page.text, page.url)
+        page.challenge = page.challenge or detect_challenge(page.text, page.url, page.title)
+        vendor = _vendor_from_haystack(f"{page.url}\n{page.title}\n{page.text}".lower()) if page.challenge else ""
         return PageObservation(
             url=page.url,
             title=page.title,
@@ -412,6 +519,7 @@ class FakeBrowserEngine:
             generation=page.generation,
             dom_hash=page.dom_hash,
             challenge=page.challenge,
+            challenge_vendor=vendor,
         )
 
     async def act(self, page: FakePage, kind: ActionKind, *, node: str = "", value: str = "") -> None:
@@ -441,6 +549,15 @@ class BrowserEngine:
         self.adblock_enabled = bool(getattr(settings, "browser_adblock_enabled", True))
         self.adblock_cosmetic = bool(getattr(settings, "browser_adblock_cosmetic", True))
         self.adblocker = AdBlocker.from_settings(settings) if self.adblock_enabled else None
+        # Bounded evidence counters: how many requests the ad/tracker filter
+        # actually aborted, by match source, and which hosts it stopped.
+        self._adblock_metrics: dict[str, Any] = {
+            "checked": 0,
+            "blocked": 0,
+            "sources": {},
+            "blocked_hosts": {},
+            "blocked_samples": [],
+        }
         self._pw: Any = None
         self._browser: Any = None
         self._proxy: BrowserEgressProxy | None = None
@@ -536,8 +653,11 @@ class BrowserEngine:
             with contextlib.suppress(Exception):
                 await context.add_init_script(_STEALTH_INIT)
             if self.adblock_enabled and self.adblock_cosmetic:
+                generic_css = self.adblocker.generic_cosmetic_css() if self.adblocker is not None else None
                 with contextlib.suppress(Exception):
-                    await context.add_init_script(cosmetic_init_script())
+                    await context.add_init_script(
+                        cosmetic_init_script(generic_css) if generic_css is not None else cosmetic_init_script()
+                    )
             page._weblens_state = {
                 "generation": 0,
                 "document_id": "doc-1",
@@ -559,16 +679,37 @@ class BrowserEngine:
                     # issue a request the runtime never sees. Abort it here, so
                     # the allowlist is a network boundary rather than advice.
                     state = getattr(page, "_weblens_state", None)
-                    allowed = list(state.get("allowed") or []) if isinstance(state, dict) else []
+                    if not isinstance(state, dict):
+                        # Fail closed: without session state the allowlist
+                        # cannot be enforced, so never continue the request.
+                        await route.abort()
+                        return
+                    allowed = list(state.get("allowed") or [])
                     if not host_allowed(parts.hostname or "", allowed):
                         await route.abort()
                         return
                     if request.resource_type in {"image", "media", "font", "stylesheet"}:
                         await route.abort()
                         return
-                    if self.adblocker is not None and self.adblocker.blocks_url(request.url):
-                        await route.abort()
-                        return
+                    blocker = getattr(self, "adblocker", None)
+                    if blocker is not None:
+                        page_url = ""
+                        frame = getattr(request, "frame", None)
+                        if frame is not None:
+                            page_url = str(getattr(frame, "url", "") or "")
+                        if not page_url and isinstance(state, dict):
+                            page_url = str(state.get("url") or "")
+                        if not page_url:
+                            page_url = str(getattr(page, "url", "") or "")
+                        match = blocker.match_url(
+                            request.url,
+                            resource_type=request.resource_type,
+                            page_url=page_url,
+                        )
+                        self._record_adblock(request.url, match.source, blocked=match.blocked)
+                        if match.blocked:
+                            await route.abort()
+                            return
                     await route.continue_()
                 except Exception:
                     await route.abort()
@@ -582,6 +723,50 @@ class BrowserEngine:
                 await context.close()
             raise
 
+    def _record_adblock(self, url: str, source: str, *, blocked: bool) -> None:
+        """Update bounded ad-block evidence counters for one checked request."""
+        metrics = getattr(self, "_adblock_metrics", None)
+        if not isinstance(metrics, dict):
+            return
+        metrics["checked"] = int(metrics.get("checked", 0)) + 1
+        if not blocked:
+            return
+        metrics["blocked"] = int(metrics.get("blocked", 0)) + 1
+        sources = metrics.setdefault("sources", {})
+        sources[source or "rule"] = int(sources.get(source or "rule", 0)) + 1
+        try:
+            host = str(urlsplit(url).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host:
+            hosts = metrics.setdefault("blocked_hosts", {})
+            if host in hosts or len(hosts) < 500:
+                hosts[host] = int(hosts.get(host, 0)) + 1
+            samples = metrics.setdefault("blocked_samples", [])
+            if len(samples) < 100:
+                # Same URL redaction as observations/evidence: blocked tracker
+                # URLs routinely carry session or token query parameters.
+                samples.append(redact_url(url)[:300])
+
+    def adblock_metrics(self) -> dict[str, Any]:
+        """Copy of the ad/tracker filter counters for this engine process.
+
+        ``checked`` counts requests that reached the filter (static assets such
+        as images/media/fonts/stylesheets are aborted earlier by the engine's
+        subresource boundary and are not included). ``sources`` maps the
+        deciding rule kind (``host``, ``rule``, ``important-rule``) to counts.
+        """
+        metrics = getattr(self, "_adblock_metrics", None)
+        if not isinstance(metrics, dict):
+            return {"checked": 0, "blocked": 0, "sources": {}, "blocked_hosts": {}, "blocked_samples": []}
+        return {
+            "checked": int(metrics.get("checked", 0)),
+            "blocked": int(metrics.get("blocked", 0)),
+            "sources": dict(metrics.get("sources", {})),
+            "blocked_hosts": dict(metrics.get("blocked_hosts", {})),
+            "blocked_samples": list(metrics.get("blocked_samples", [])),
+        }
+
     async def close_page(self, page: Any) -> None:
         context = getattr(page, "context", None)
         try:
@@ -593,16 +778,35 @@ class BrowserEngine:
                 with contextlib.suppress(Exception):
                     await context.close()
 
+    async def _apply_site_cosmetic(self, page: Any, url: str) -> None:
+        """Inject domain-specific cosmetic CSS after the document lands."""
+        if not (getattr(self, "adblock_enabled", False) and getattr(self, "adblock_cosmetic", False)):
+            return
+        blocker = getattr(self, "adblocker", None)
+        if blocker is None:
+            return
+        try:
+            host = urlsplit(url).hostname or ""
+        except ValueError:
+            return
+        css = blocker.cosmetic_css_for(host)
+        if not css:
+            return
+        with contextlib.suppress(Exception):
+            await page.evaluate(site_cosmetic_script(css))
+
     async def navigate(self, page: Any, url: str) -> None:
         self.policy.check_url(url)
         await page.goto(url, wait_until="domcontentloaded", timeout=self.s.browser_timeout_s * 1000)
+        landed_url = str(getattr(page, "url", "") or url)
+        await self._apply_site_cosmetic(page, landed_url)
         with contextlib.suppress(Exception):
             await page.wait_for_timeout(350)
         state = getattr(page, "_weblens_state", None)
         if isinstance(state, dict):
             state["generation"] = int(state.get("generation", 0)) + 1
             state["document_id"] = f"doc-{state['generation']}"
-            state["url"] = str(getattr(page, "url", "") or "")
+            state["url"] = landed_url
             # A redirect is a second request to a host the caller never named.
             # Check where we actually landed, not just where we asked to go.
             allowed = list(state.get("allowed") or [])
@@ -631,7 +835,13 @@ class BrowserEngine:
             state["generation"] = int(state.get("generation", 0)) + 1
             state["document_id"] = f"doc-{state['generation']}"
             state["url"] = current_url
+            await self._apply_site_cosmetic(page, current_url)
         text = (snap.text or "")[:max_chars]
+        challenge = detect_challenge(text, page.url, snap.title) or _detect_challenge_in_html(html)
+        vendor = ""
+        if challenge:
+            haystack = (f"{page.url}\n{snap.title}\n{text}\n{html[:_HTML_CHALLENGE_SCAN_LIMIT]}").lower()
+            vendor = _vendor_from_haystack(haystack)
         return PageObservation(
             url=page.url,
             title=snap.title,
@@ -640,7 +850,8 @@ class BrowserEngine:
             document_id=str(state.get("document_id", "doc-1")),
             generation=int(state.get("generation", 0)),
             dom_hash=_digest(html),
-            challenge=detect_challenge(text, page.url),
+            challenge=challenge,
+            challenge_vendor=vendor,
             warnings=list(snap.warnings),
         )
 
@@ -797,6 +1008,7 @@ __all__ = [
     "PageObservation",
     "READ_ONLY_ACTIONS",
     "VerificationPredicate",
+    "classify_challenge_vendor",
     "detect_challenge",
     "is_mutating",
 ]

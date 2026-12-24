@@ -19,6 +19,7 @@ from weblens.browser.engine import (
     ActionKind,
     BrowserEngine,
     VerificationPredicate,
+    classify_challenge_vendor,
     detect_challenge,
     fatal_redirect,
     host_allowed,
@@ -37,6 +38,33 @@ def test_detect_challenge_markers() -> None:
     assert detect_challenge("Suspicious unusual traffic detected") is True
     assert detect_challenge("A perfectly normal article about birds") is False
     assert detect_challenge("") is False
+
+
+def test_detect_challenge_covers_observed_live_walls() -> None:
+    # Observed on reddit.com in Dec 2026: title plus a body challenge prompt.
+    assert (
+        detect_challenge(
+            "We're committed to safety and security. But not for bots. "
+            "Complete the challenge below and let us know you're a real person.",
+            "https://www.reddit.com/?js_challenge=1&jsc_token=abc",
+        )
+        is True
+    )
+    # Title-only detection (Cloudflare "Just a moment..." / Indeed).
+    assert detect_challenge("", "https://www.indeed.com/", "Just a moment...") is True
+    assert detect_challenge("", "", "Reddit - Prove your humanity") is True
+    assert detect_challenge("", "https://x.test/?jsc_token=abc") is True
+
+
+def test_classify_challenge_vendor_labels_detected_challenges() -> None:
+    assert classify_challenge_vendor("Please complete the hCaptcha", "https://x.test/", "Verify") == "hcaptcha"
+    assert classify_challenge_vendor("", "https://x.test/", "Just a moment...") == "cloudflare"
+    assert (
+        classify_challenge_vendor("Complete the challenge below", "https://www.reddit.com/?js_challenge=1") == "generic"
+    )
+    assert classify_challenge_vendor("Use g-recaptcha to continue", "https://x.test/") == "recaptcha"
+    # A normal page is never labelled, even if it mentions a vendor script.
+    assert classify_challenge_vendor("A normal article about birds", "https://news.test/", "News") == ""
 
 
 def test_is_mutating_by_name() -> None:
@@ -192,6 +220,10 @@ class StubPage:
 
     async def content(self) -> str:
         return self.html
+
+    async def evaluate(self, script, *args):
+        self.calls.append(("evaluate", script, *args))
+        return None
 
     async def wait_for_timeout(self, ms) -> None:
         self.calls.append(("wait", ms))
@@ -494,6 +526,70 @@ async def test_cosmetic_adblock_script_is_injected_only_when_enabled(tmp_path, s
     scripts = [entry[1] for entry in recorder if entry[0] == "add_init_script"]
     assert any("weblens-adblock-style" in script for script in scripts)
 
+    disabled = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_timeout_s=5.0,
+        browser_adblock_cosmetic=False,
+    )
+    recorder.clear()
+    engine2 = BrowserEngine(disabled)
+    await engine2.new_page()
+    scripts2 = [entry[1] for entry in recorder if entry[0] == "add_init_script"]
+    assert not any("weblens-adblock-style" in script for script in scripts2)
+
+
+async def test_route_handler_uses_page_url_for_domain_scoped_filter_rules(tmp_path, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    list_path = tmp_path / "rules.txt"
+    list_path.write_text("||track.example.test^$domain=example.com\n", encoding="utf-8")
+    custom = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_timeout_s=5.0,
+        allow_private_networks=True,
+        browser_adblock_filter_lists=str(list_path),
+    )
+    engine = BrowserEngine(custom)
+    page = await engine.new_page()
+    await engine.navigate(page, "https://example.com/article")
+    handler = page.routes[0][1]
+
+    blocked = StubRoute("https://track.example.test/a.js", resource_type="script")
+    await handler(blocked)
+    assert blocked.aborted is True
+
+    other = await engine.new_page()
+    await engine.navigate(other, "https://other.example/article")
+    other_handler = other.routes[0][1]
+    untouched = StubRoute("https://track.example.test/a.js", resource_type="script")
+    await other_handler(untouched)
+    assert untouched.continued is True
+    assert untouched.aborted is False
+
+
+async def test_navigate_injects_domain_cosmetic_css_from_filter_list(tmp_path, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    list_path = tmp_path / "rules.txt"
+    list_path.write_text(
+        "example.com##.site-sponsored\nexample.com#@#.generic-ad\n##.generic-ad\n",
+        encoding="utf-8",
+    )
+    custom = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_timeout_s=5.0,
+        browser_adblock_filter_lists=str(list_path),
+    )
+    engine = BrowserEngine(custom)
+    page = await engine.new_page()
+    await engine.navigate(page, "https://example.com/article")
+    evaluations = [entry[1] for entry in page.calls if entry[0] == "evaluate"]
+    assert evaluations
+    assert "weblens-adblock-site-style" in evaluations[0]
+    assert ".site-sponsored" in evaluations[0]
+    assert ".generic-ad{display:revert!important;}" in evaluations[0]
+
     recorder.clear()
     no_cosmetic = Settings(
         cache_dir=tmp_path / "cache",
@@ -579,6 +675,119 @@ async def test_observe_detects_challenge(settings, stub_playwright) -> None:
     page.html = "<html><head><title>Just a moment</title></head><body>checking your browser</body></html>"
     observation = await engine.observe(page)
     assert observation.challenge is True
+
+
+async def test_observe_detects_title_only_challenge(settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page()
+    page.html = "<html><head><title>Just a moment...</title></head><body>Loading</body></html>"
+    observation = await engine.observe(page)
+    assert observation.challenge is True
+
+
+async def test_observe_classifies_challenge_vendor(settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page()
+    page.html = (
+        "<html><head><title>Just a moment...</title></head><body>"
+        "checking your browser"
+        "<script src='https://challenges.cloudflare.com/turnstile/v0/api.js'></script>"
+        "</body></html>"
+    )
+    observation = await engine.observe(page)
+    assert observation.challenge is True
+    assert observation.challenge_vendor == "cloudflare"
+    assert observation.to_dict()["challenge_vendor"] == "cloudflare"
+
+
+async def test_observe_detects_html_only_challenge_marker(settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page()
+    page.html = "<html><head><title>Stub</title></head><body><div id='cf-challenge'></div></body></html>"
+    observation = await engine.observe(page)
+    assert observation.challenge is True
+    assert observation.challenge_vendor == "cloudflare"
+
+
+async def test_observe_normal_page_with_recaptcha_widget_is_not_a_challenge(settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page()
+    page.html = (
+        "<html><head><title>Contact</title></head><body><p>Contact us</p>"
+        "<script src='https://www.google.com/recaptcha/api.js'></script></body></html>"
+    )
+    observation = await engine.observe(page)
+    assert observation.challenge is False
+    assert observation.challenge_vendor == ""
+
+
+async def test_route_handler_records_adblock_metrics(tmp_path, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    list_path = tmp_path / "rules.txt"
+    list_path.write_text("||track.example.test^$script\n", encoding="utf-8")
+    custom = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_timeout_s=5.0,
+        allow_private_networks=True,
+        browser_adblock_filter_lists=str(list_path),
+    )
+    engine = BrowserEngine(custom)
+    page = await engine.new_page()
+    await engine.navigate(page, "https://example.com/article")
+    handler = page.routes[0][1]
+    blocked = StubRoute("https://track.example.test/a.js", resource_type="script")
+    await handler(blocked)
+    allowed = StubRoute("https://cdn.example.com/app.js", resource_type="script")
+    await handler(allowed)
+    assert blocked.aborted is True
+    assert allowed.continued is True
+    metrics = engine.adblock_metrics()
+    assert metrics["checked"] == 2
+    assert metrics["blocked"] == 1
+    assert metrics["sources"].get("rule") == 1
+    assert metrics["blocked_hosts"].get("track.example.test") == 1
+    assert metrics["blocked_samples"] == ["https://track.example.test/a.js"]
+
+
+async def test_route_handler_redacts_blocked_sample_urls(tmp_path, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    list_path = tmp_path / "rules.txt"
+    list_path.write_text("||track.example.test^$script\n", encoding="utf-8")
+    custom = Settings(
+        cache_dir=tmp_path / "cache",
+        browser_agent_enabled=True,
+        browser_timeout_s=5.0,
+        allow_private_networks=True,
+        browser_adblock_filter_lists=str(list_path),
+    )
+    engine = BrowserEngine(custom)
+    page = await engine.new_page()
+    await engine.navigate(page, "https://example.com/article")
+    handler = page.routes[0][1]
+    blocked = StubRoute("https://track.example.test/a.js?token=supersecret&x=1", resource_type="script")
+    await handler(blocked)
+    assert blocked.aborted is True
+    samples = engine.adblock_metrics()["blocked_samples"]
+    assert len(samples) == 1
+    assert "supersecret" not in samples[0]
+    assert "REDACTED" in samples[0]
+
+
+async def test_route_handler_fails_closed_without_session_state(settings, stub_playwright) -> None:
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page()
+    page._weblens_state = None
+    handler = page.routes[0][1]
+    request = StubRoute("https://example.com/app.js", resource_type="script")
+    await handler(request)
+    assert request.aborted is True
+    assert request.continued is False
 
 
 async def test_act_dispatches_each_kind(settings, stub_playwright) -> None:

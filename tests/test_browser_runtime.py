@@ -496,6 +496,21 @@ async def test_challenge_detection_blocks(runtime: BrowserRuntime) -> None:
     assert result.semantic_status == "blocked"
 
 
+async def test_challenge_evidence_names_vendor(runtime: BrowserRuntime) -> None:
+    created = await runtime.create_session(TENANT)
+    sid, lease = created["session_id"], created["lease"]
+    session = await _session_obj(runtime, sid)
+    session.page.text = "Please complete the hCaptcha to continue"
+    predicate = VerificationPredicate(text_contains="success")
+    prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.CLICK, node="button", verification=predicate)
+    result = await runtime.execute_action(
+        TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash
+    )
+    assert result.semantic_status == "blocked"
+    assert "challenge=detected" in result.evidence
+    assert "challenge_vendor=hcaptcha" in result.evidence
+
+
 async def test_sensitive_value_not_exposed(runtime: BrowserRuntime) -> None:
     created = await runtime.create_session(TENANT)
     prepared = await runtime.prepare_action(

@@ -1453,6 +1453,10 @@ class BrowserRuntime:
                     f"generation={observation.generation}",
                 ]
                 if observation.challenge:
+                    challenge_evidence = ["challenge=detected"]
+                    vendor = str(getattr(observation, "challenge_vendor", "") or "")
+                    if vendor:
+                        challenge_evidence.append(f"challenge_vendor={vendor}")
                     result = ActionResult(
                         dispatched=True,
                         verified=False,
@@ -1461,7 +1465,7 @@ class BrowserRuntime:
                         node=prepared.node,
                         url=observation.url,
                         title=observation.title,
-                        evidence=evidence + ["challenge=detected"],
+                        evidence=evidence + challenge_evidence,
                         warnings=["a bot wall or challenge was detected; the action did not prove success"]
                         + list(observation.warnings),
                         injection=list(observation.injection),

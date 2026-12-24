@@ -1,0 +1,47 @@
+{
+  "name": "weblens-adblock-snapshot",
+  "generated_at": "2026-12-24T08:00:00Z",
+  "attribution": "The EasyList authors (https://easylist.to/)",
+  "licence": "GPL-3.0-or-later OR CC-BY-SA-3.0-or-later",
+  "licence_url": "https://easylist.to/pages/licence.html",
+  "derivation": "Extracted pure `||host^` network block rules and a conservative, sanitized subset of cosmetic selectors (class/id/attribute scoped; extended CSS, scriptlets and procedural filters removed).",
+  "sources": [
+    {
+      "title": "EasyList",
+      "version": "202612240706",
+      "commit": "6142dc047d5b580654d059fd42825a94c798d97b",
+      "last_modified": "24 Dec 2026 07:06 UTC",
+      "url": "https://easylist.to/easylist/easylist.txt"
+    },
+    {
+      "title": "EasyPrivacy",
+      "version": "202612240706",
+      "commit": "6142dc047d5b580654d059fd42825a94c798d97b",
+      "last_modified": "24 Dec 2026 07:06 UTC",
+      "url": "https://easylist.to/easylist/easyprivacy.txt"
+    }
+  ],
+  "counts": {
+    "hosts": 94572,
+    "cosmetic_generic": 13428,
+    "cosmetic_generic_exceptions": 0,
+    "cosmetic_domain": 15372
+  },
+  "files": {
+    "hosts.txt.gz": {
+      "sha256": "f4f17f3c255b451ebf356ac85b63bebbd47f8d9652cc635da9bb3a05aebbe710",
+      "uncompressed_bytes": 1925602,
+      "compressed_bytes": 780638
+    },
+    "cosmetic_generic.txt.gz": {
+      "sha256": "450f3fe6a7e4d8246f233c647a78b8e0fd0a8c6adaa1a9a21a05345ba4e4104c",
+      "uncompressed_bytes": 226043,
+      "compressed_bytes": 56065
+    },
+    "cosmetic_domain.txt.gz": {
+      "sha256": "b9f5ad9c9baedada7e10a62d32c126373c220e2858743be2415ac2cb1f33661d",
+      "uncompressed_bytes": 510702,
+      "compressed_bytes": 149167
+    }
+  }
+}

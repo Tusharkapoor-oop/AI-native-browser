@@ -378,7 +378,8 @@ async function watch() {
       method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, H),
       body: JSON.stringify({session_id: current.session_id, lease: current.lease})
     });
-    const badge = o.challenge ? ' · BLOCKED' : '';
+    const vendor = o.challenge_vendor ? ' (' + o.challenge_vendor + ')' : '';
+    const badge = o.challenge ? ' · BLOCKED' + vendor : '';
     meta.textContent = (o.title || '(untitled)') + ' — ' + o.url + badge;
     meta.className = o.challenge ? 'blocked' : '';
     text.textContent = (o.text || '').slice(0, 20000) || '(no readable text)';

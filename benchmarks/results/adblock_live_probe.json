@@ -1,0 +1,457 @@
+{
+  "generated_at": "2026-12-24T08:39:41Z",
+  "adblock": {
+    "enabled": true,
+    "cosmetic": true,
+    "bundled_lists": true,
+    "bundled_hosts": 94572,
+    "filter_list": "",
+    "filter_list_rules_loaded": 0,
+    "filter_warnings": [],
+    "snapshot": {
+      "name": "weblens-adblock-snapshot",
+      "generated_at": "2026-12-24T08:00:00Z",
+      "attribution": "The EasyList authors (https://easylist.to/)",
+      "licence": "GPL-3.0-or-later OR CC-BY-SA-3.0-or-later",
+      "licence_url": "https://easylist.to/pages/licence.html",
+      "counts": {
+        "hosts": 94572,
+        "cosmetic_generic": 13428,
+        "cosmetic_generic_exceptions": 0,
+        "cosmetic_domain": 15372
+      },
+      "sources": [
+        {
+          "title": "EasyList",
+          "version": "202612240706",
+          "commit": "6142dc047d5b580654d059fd42825a94c798d97b",
+          "last_modified": "24 Dec 2026 07:06 UTC"
+        },
+        {
+          "title": "EasyPrivacy",
+          "version": "202612240706",
+          "commit": "6142dc047d5b580654d059fd42825a94c798d97b",
+          "last_modified": "24 Dec 2026 07:06 UTC"
+        }
+      ]
+    }
+  },
+  "notes": [
+    "CHALLENGE/CAPTCHA pages are detected and reported as challenge_reported with a best-effort challenge_vendor; this probe never solves or bypasses them.",
+    "requests_matched counts attempted requests whose URL matches the ad/tracker filter, including static subresources the engine aborts at its boundary.",
+    "route_blocked counts requests the engine's ad/tracker filter actually aborted (non-static requests that reached the filter).",
+    "empty_page means the document produced no visible text (for example an unrendered shell or a consent/anti-bot stub); it is not counted as ok.",
+    "No filter list is downloaded at runtime; the bundled snapshot is package data."
+  ],
+  "sites": [
+    {
+      "url": "https://news.ycombinator.com/",
+      "status": "ok",
+      "final_url": "https://news.ycombinator.com/",
+      "title": "Hacker News",
+      "text_len": 1508,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 9.874,
+      "requests_seen": 5,
+      "requests_matched": 0,
+      "matched_domains": [],
+      "blocked_samples": [],
+      "route_checked": 2,
+      "route_blocked": 0,
+      "route_sources": {},
+      "route_blocked_domains": [],
+      "error": ""
+    },
+    {
+      "url": "https://www.bbc.com/",
+      "status": "ok",
+      "final_url": "https://www.bbc.com/",
+      "title": "BBC Home | Breaking News, World News, US News, Sports, Business, Innovation, Climate, Culture, Travel, Video & Audio",
+      "text_len": 305,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 6.453,
+      "requests_seen": 136,
+      "requests_matched": 3,
+      "matched_domains": [
+        "a1.api.bbc.com (3)"
+      ],
+      "blocked_samples": [
+        "https://a1.api.bbc.com/event?s=638824&idclient=a8f94bb2-e18d-473c-8b1e-125f36f0ece1",
+        "https://a1.api.bbc.com/event?s=638824&idclient=a8f94bb2-e18d-473c-8b1e-125f36f0ece1",
+        "https://a1.api.bbc.com/event?s=638824&idclient=a8f94bb2-e18d-473c-8b1e-125f36f0ece1"
+      ],
+      "route_checked": 86,
+      "route_blocked": 3,
+      "route_sources": {
+        "host": 3
+      },
+      "route_blocked_domains": [
+        "a1.api.bbc.com (3)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.cnn.com/",
+      "status": "ok",
+      "final_url": "https://edition.cnn.com/",
+      "title": "Breaking News, Latest News and Videos | CNN",
+      "text_len": 2000,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 11.218,
+      "requests_seen": 144,
+      "requests_matched": 26,
+      "matched_domains": [
+        "ads.stickyadstv.com (2)",
+        "logx.optimizely.com (2)",
+        "static.chartbeat.com (2)",
+        "z.cdp-dev.cnn.com (2)",
+        "8512b548-2306-4976-a576-a880f2c35e4e.edge.permutive.app (1)",
+        "btloader.com (1)",
+        "cadmus.script.ac (1)",
+        "cdn.cxense.com (1)",
+        "cdn.ml314.com (1)",
+        "imasdk.googleapis.com (1)"
+      ],
+      "blocked_samples": [
+        "https://z.cdp-dev.cnn.com/zion-web-client/3.0/zion-web-client.min.js",
+        "https://static.chartbeat.com/js/chartbeat_mab.js",
+        "https://secure-us.imrworldwide.com/cgi-bin/m?ci=us-204044h&cg=0&cc=1&si=https%3A//edition.cnn.com/&rp=&ts=compact&rnd=1798101478766",
+        "https://cdn.ml314.com/taglw.js",
+        "https://vi.ml314.com/get?eid=64240&tk=GBYTTE9dUG2OqHj1Rk9DPOaLspvMWfLqV236sdkHgf03d&fp="
+      ],
+      "route_checked": 66,
+      "route_blocked": 25,
+      "route_sources": {
+        "host": 25
+      },
+      "route_blocked_domains": [
+        "ads.stickyadstv.com (2)",
+        "logx.optimizely.com (2)",
+        "static.chartbeat.com (2)",
+        "z.cdp-dev.cnn.com (2)",
+        "8512b548-2306-4976-a576-a880f2c35e4e.edge.permutive.app (1)",
+        "btloader.com (1)",
+        "cadmus.script.ac (1)",
+        "cdn.cxense.com (1)",
+        "cdn.ml314.com (1)",
+        "imasdk.googleapis.com (1)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.theverge.com/",
+      "status": "ok",
+      "final_url": "https://www.theverge.com/",
+      "title": "The Verge",
+      "text_len": 554,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 12.88,
+      "requests_seen": 219,
+      "requests_matched": 7,
+      "matched_domains": [
+        "btloader.com (1)",
+        "c.amazon-adsystem.com (1)",
+        "sb.scorecardresearch.com (1)",
+        "securepubads.g.doubleclick.net (1)",
+        "www.google-analytics.com (1)",
+        "www.googletagmanager.com (1)",
+        "www.googletagservices.com (1)"
+      ],
+      "blocked_samples": [
+        "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
+        "https://c.amazon-adsystem.com/aax2/apstag.js",
+        "https://www.googletagservices.com/tag/js/gpt.js",
+        "https://www.googletagmanager.com/gtm.js?id=GTM-WQ5FM5W&gtg_health=1",
+        "https://sb.scorecardresearch.com/cs/7976662/beacon.js"
+      ],
+      "route_checked": 90,
+      "route_blocked": 7,
+      "route_sources": {
+        "host": 7
+      },
+      "route_blocked_domains": [
+        "btloader.com (1)",
+        "c.amazon-adsystem.com (1)",
+        "sb.scorecardresearch.com (1)",
+        "securepubads.g.doubleclick.net (1)",
+        "www.google-analytics.com (1)",
+        "www.googletagmanager.com (1)",
+        "www.googletagservices.com (1)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.france24.com/en/",
+      "status": "ok",
+      "final_url": "https://www.france24.com/en/",
+      "title": "France 24 - International breaking news, top stories and headlines",
+      "text_len": 507,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 5.724,
+      "requests_seen": 35,
+      "requests_matched": 1,
+      "matched_domains": [
+        "tms.fmm.io (1)"
+      ],
+      "blocked_samples": [
+        "https://tms.fmm.io/f24/en.js"
+      ],
+      "route_checked": 16,
+      "route_blocked": 1,
+      "route_sources": {
+        "host": 1
+      },
+      "route_blocked_domains": [
+        "tms.fmm.io (1)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.spiegel.de/",
+      "status": "ok",
+      "final_url": "https://www.spiegel.de/",
+      "title": "DER SPIEGEL | Online-Nachrichten",
+      "text_len": 1133,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 10.502,
+      "requests_seen": 46,
+      "requests_matched": 2,
+      "matched_domains": [
+        "sams.spiegel.de (2)"
+      ],
+      "blocked_samples": [
+        "https://sams.spiegel.de/ee/v1/identity/acquire?configId=e79bddca-b217-449f-9523-b2936763bbdb&requestId=9eedab6a-43da-4706-a22a-5f79e4c6031a",
+        "https://sams.spiegel.de/ee/v1/interact?configId=e45e7243-b241-40dd-8440-4b699d5ec514&requestId=2c355805-1f3d-4a57-bc67-f1ebc2eb5d50"
+      ],
+      "route_checked": 28,
+      "route_blocked": 2,
+      "route_sources": {
+        "host": 2
+      },
+      "route_blocked_domains": [
+        "sams.spiegel.de (2)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.elpais.com/",
+      "status": "ok",
+      "final_url": "https://elpais.com/",
+      "title": "EL PA\u00cdS: el peri\u00f3dico global",
+      "text_len": 1803,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 9.131,
+      "requests_seen": 97,
+      "requests_matched": 9,
+      "matched_domains": [
+        "dpm.demdex.net (4)",
+        "prisacom.tt.omtrdc.net (2)",
+        "adobedc.demdex.net (1)",
+        "sb.scorecardresearch.com (1)",
+        "smetrics.elpais.com (1)"
+      ],
+      "blocked_samples": [
+        "https://dpm.demdex.net/id?d_visid_ver=5.5.0&d_fieldgroup=MC&d_rtbd=json&d_ver=2&d_verify=1&d_orgid=2387401053DB208C0A490D4C%40AdobeOrg&d_nsid=0&ts=1798101530679",
+        "https://smetrics.elpais.com/id?d_visid_ver=5.5.0&d_fieldgroup=A&mcorgid=2387401053DB208C0A490D4C%40AdobeOrg&mid=73803569812966812563590755317154505671&ts=1798101530839",
+        "https://prisacom.tt.omtrdc.net/rest/v1/delivery?client=prisacom&sessionId=REDACTED&version=2.11.4",
+        "https://dpm.demdex.net/id?d_visid_ver=5.5.0&d_fieldgroup=AAM&d_rtbd=json&d_ver=2&d_orgid=2387401053DB208C0A490D4C%40AdobeOrg&d_nsid=0&d_mid=73803569812966812563590755317154505671&d_cid_ic=user_id%01not-set%011&d_cid_ic=AdobeCampaignID%01not-set%011&ts=1798101530943",
+        "https://dpm.demdex.net/id?d_visid_ver=5.5.0&d_fieldgroup=AAM&d_rtbd=json&d_ver=2&d_orgid=2387401053DB208C0A490D4C%40AdobeOrg&d_nsid=0&d_mid=73803569812966812563590755317154505671&d_cid_ic=user_id%01not-set%011&d_cid_ic=AdobeCampaignID%01not-set%011&ts=1798101531055"
+      ],
+      "route_checked": 62,
+      "route_blocked": 9,
+      "route_sources": {
+        "host": 9
+      },
+      "route_blocked_domains": [
+        "dpm.demdex.net (4)",
+        "prisacom.tt.omtrdc.net (2)",
+        "adobedc.demdex.net (1)",
+        "sb.scorecardresearch.com (1)",
+        "smetrics.elpais.com (1)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.thehindu.com/",
+      "status": "ok",
+      "final_url": "https://www.thehindu.com/",
+      "title": "The Hindu: Latest News today from India and the World, Breaking news, Top Headlines and Trending News Videos. | The Hindu",
+      "text_len": 2000,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 6.706,
+      "requests_seen": 110,
+      "requests_matched": 9,
+      "matched_domains": [
+        "static.chartbeat.com (2)",
+        "cdn.cxense.com (1)",
+        "cdn.id5-sync.com (1)",
+        "id5-sync.com (1)",
+        "sb.scorecardresearch.com (1)",
+        "securepubads.g.doubleclick.net (1)",
+        "www.google-analytics.com (1)",
+        "www.googletagmanager.com (1)"
+      ],
+      "blocked_samples": [
+        "https://www.googletagmanager.com/gtm.js?id=GTM-W5VV9N",
+        "https://www.google-analytics.com/analytics.js",
+        "https://sb.scorecardresearch.com/cs/11398210/beacon.js",
+        "https://cdn.cxense.com/cx.cce.js",
+        "https://static.chartbeat.com/js/chartbeat.js"
+      ],
+      "route_checked": 54,
+      "route_blocked": 9,
+      "route_sources": {
+        "host": 9
+      },
+      "route_blocked_domains": [
+        "static.chartbeat.com (2)",
+        "cdn.cxense.com (1)",
+        "cdn.id5-sync.com (1)",
+        "id5-sync.com (1)",
+        "sb.scorecardresearch.com (1)",
+        "securepubads.g.doubleclick.net (1)",
+        "www.google-analytics.com (1)",
+        "www.googletagmanager.com (1)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.abc.net.au/news",
+      "status": "ok",
+      "final_url": "https://www.abc.net.au/",
+      "title": "ABC News & Headlines \u2013 Australian Broadcasting Corporation",
+      "text_len": 2000,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 8.026,
+      "requests_seen": 142,
+      "requests_matched": 3,
+      "matched_domains": [
+        "static.chartbeat.com (2)",
+        "www.googletagmanager.com (1)"
+      ],
+      "blocked_samples": [
+        "https://www.googletagmanager.com/gtm.js?id=GTM-NZ6NQM6F",
+        "https://static.chartbeat.com/js/chartbeat_video.js",
+        "https://static.chartbeat.com/js/chartbeat_mab.js"
+      ],
+      "route_checked": 56,
+      "route_blocked": 3,
+      "route_sources": {
+        "host": 3
+      },
+      "route_blocked_domains": [
+        "static.chartbeat.com (2)",
+        "www.googletagmanager.com (1)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.aljazeera.com/",
+      "status": "ok",
+      "final_url": "https://www.aljazeera.com/",
+      "title": "Breaking News, World News and Video from Al Jazeera",
+      "text_len": 955,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 5.255,
+      "requests_seen": 125,
+      "requests_matched": 12,
+      "matched_domains": [
+        "static.chartbeat.com (4)",
+        "a.pub.network (2)",
+        "cdn.amplitude.com (2)",
+        "secure.quantserve.com (2)",
+        "www.googletagmanager.com (2)"
+      ],
+      "blocked_samples": [
+        "https://www.googletagmanager.com/gtag/js?id=G-XN9JB9Q0M1",
+        "https://static.chartbeat.com/js/chartbeat.js",
+        "https://cdn.amplitude.com/libs/analytics-browser-2.0.0-min.js.gz",
+        "https://static.chartbeat.com/js/chartbeat_mab.js",
+        "https://secure.quantserve.com/quant.js"
+      ],
+      "route_checked": 80,
+      "route_blocked": 12,
+      "route_sources": {
+        "host": 12
+      },
+      "route_blocked_domains": [
+        "static.chartbeat.com (4)",
+        "a.pub.network (2)",
+        "cdn.amplitude.com (2)",
+        "secure.quantserve.com (2)",
+        "www.googletagmanager.com (2)"
+      ],
+      "error": ""
+    },
+    {
+      "url": "https://www.reddit.com/",
+      "status": "challenge_reported",
+      "final_url": "https://www.reddit.com/?solution=fbfdb302bb49bdcffbfdb302bb49bdcf&js_challenge=1&jsc_token=2824be10929bdc604753c70a67a1c3314c35aabb80038f08ef149ba701c74b03&jsc_orig_r=",
+      "title": "Reddit - Prove your humanity",
+      "text_len": 147,
+      "challenge": true,
+      "challenge_vendor": "recaptcha",
+      "elapsed_s": 4.249,
+      "requests_seen": 7,
+      "requests_matched": 0,
+      "matched_domains": [],
+      "blocked_samples": [],
+      "route_checked": 6,
+      "route_blocked": 0,
+      "route_sources": {},
+      "route_blocked_domains": [],
+      "error": ""
+    },
+    {
+      "url": "https://www.indeed.com/",
+      "status": "challenge_reported",
+      "final_url": "https://www.indeed.com/",
+      "title": "Just a moment...",
+      "text_len": 147,
+      "challenge": true,
+      "challenge_vendor": "cloudflare",
+      "elapsed_s": 4.197,
+      "requests_seen": 9,
+      "requests_matched": 1,
+      "matched_domains": [
+        "t.indeed.com (1)"
+      ],
+      "blocked_samples": [
+        "https://t.indeed.com/signals/v1/log?signalAppId=cloudflare-static-pages&from=cloudflare-static-pages--captcha"
+      ],
+      "route_checked": 6,
+      "route_blocked": 1,
+      "route_sources": {
+        "host": 1
+      },
+      "route_blocked_domains": [
+        "t.indeed.com (1)"
+      ],
+      "error": ""
+    }
+  ],
+  "summary": {
+    "sites": 12,
+    "ok": 10,
+    "empty_page": 0,
+    "challenge_reported": 2,
+    "nav_error": 0,
+    "blocked_by_policy": 0,
+    "requests_matched": 73,
+    "route_blocked": 72,
+    "challenge_vendors": [
+      "cloudflare",
+      "recaptcha"
+    ]
+  }
+}

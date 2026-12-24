@@ -206,8 +206,16 @@ class Settings(BaseSettings):
     # both. Values are comma/whitespace-separated hostnames.
     browser_adblock_enabled: bool = True
     browser_adblock_cosmetic: bool = True
+    # Bundled point-in-time EasyList/EasyPrivacy-derived host and cosmetic
+    # snapshot (local package data, attribution in data/adblock/NOTICE.md).
+    browser_adblock_bundled_lists: bool = True
     browser_adblock_extra_domains: str = ""
     browser_adblock_allow_domains: str = ""
+    # Newline/semicolon/comma-separated paths to local Adblock Plus / uBlock
+    # Origin filter-list files (for example EasyList). Lists are read from the
+    # local filesystem only - the browser never fetches a filter list over the
+    # network. Unsupported or unknown options are ignored conservatively.
+    browser_adblock_filter_lists: str = ""
 
     # --- cache ------------------------------------------------------------
     cache_dir: Path = Field(default_factory=lambda: Path.home() / ".weblens")

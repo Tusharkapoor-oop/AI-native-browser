@@ -74,9 +74,12 @@ cannot disable any of them from a tool argument.
    in the URL and backslashes in the authority are refused. Redirects are
    re-checked; a navigation that lands on an unnamed host fails as
    `browser_domain_blocked`. Subresources such as images, media, fonts and
-   stylesheets are aborted; a default-on host filter also blocks known ad/tracker
-   networks (configurable via `WEBLENS_BROWSER_ADBLOCK_*`) and hides common ad
-   containers cosmetically. Service workers and downloads are disabled;
+   stylesheets are aborted; a default-on ad/tracker filter also blocks known
+   ad/tracker networks, ships a local EasyList/EasyPrivacy-derived snapshot
+   (`WEBLENS_BROWSER_ADBLOCK_BUNDLED_LISTS`), supports local EasyList/uBO-style
+   filter lists via `WEBLENS_BROWSER_ADBLOCK_FILTER_LISTS` (local files only,
+   never downloaded), and hides common ad containers cosmetically. Service
+   workers and downloads are disabled;
    `ignore_https_errors` stays `false`, and TLS is never intercepted.
 5. **Budgets** — navigations, actions, typed bytes (UTF-8 bytes, not characters),
    and page text are each hard-capped. Exhaustion is an error, never a silent
@@ -306,8 +309,10 @@ free-form page JavaScript.
 | `WEBLENS_BROWSER_JOURNAL_MAX_ENTRIES` | `500` | Retention cap for resolved journal entries. |
 | `WEBLENS_BROWSER_ADBLOCK_ENABLED` | `true` | Abort requests to known ad/tracker hosts (content filter, not CAPTCHA bypass). |
 | `WEBLENS_BROWSER_ADBLOCK_COSMETIC` | `true` | Inject conservative CSS to hide common ad containers. |
+| `WEBLENS_BROWSER_ADBLOCK_BUNDLED_LISTS` | `true` | Load the bundled EasyList/EasyPrivacy-derived snapshot (local package data). |
 | `WEBLENS_BROWSER_ADBLOCK_EXTRA_DOMAINS` | empty | Extra blocked host suffixes (comma/whitespace separated). |
 | `WEBLENS_BROWSER_ADBLOCK_ALLOW_DOMAINS` | empty | Host suffixes exempt from the filter. |
+| `WEBLENS_BROWSER_ADBLOCK_FILTER_LISTS` | empty | Local EasyList/uBO-style filter-list paths (newline/semicolon/comma separated; disk only, bounded). |
 
 See [.env.example](.env.example).
 
