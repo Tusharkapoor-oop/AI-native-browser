@@ -50,10 +50,18 @@ weblens serve --http --profile full --tray
 
 The `/browser` dashboard includes a live **AI activity** timeline (polling
 `/browser/api/activity` every 1.5s) that shows each agent step as it happens:
-navigate, scroll/read with a short redacted excerpt, prepare, approve, execute
-with its semantic status, handoff, challenge detections and adblock counters.
-The tray icon only ever holds the loopback dashboard URL — never API keys or
-session leases.
+navigate, scroll (`scroll down 800 px`), read (chars, paragraph count and a
+redacted excerpt you can click to expand), type/click/submit/select/press with
+their target, best-effort intent tags (`email`, `application`, `sign-in`,
+`purchase`), prepare, approve, execute with its semantic status, handoff,
+challenge detections and adblock counters. Filter buttons (navigate/read/
+actions/approvals/alerts), a text search box and click-to-expand excerpts make
+it easy to follow. The tray icon only ever holds the loopback dashboard URL —
+never API keys or session leases. The tray is opt-in and requires `--http`
+(`weblens serve --tray` without `--http` exits 2 with a message), and it needs
+an interactive Windows desktop session; if the shell denies `Shell_NotifyIconW`
+(for example error 5 in a sandboxed or lower-integrity process) the error is
+reported and the HTTP server keeps running without an icon.
 
 Optional extras: `[browser]` (Playwright), `[pdf]` (PyMuPDF PDF extraction),
 `[redis]` (Redis cache backend), `[hybrid]` (local hybrid retrieval), `[dev]`
@@ -295,7 +303,10 @@ With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true` and a key registry:
 Every dashboard call needs a valid API key; mutating calls also need
 `X-WebLens-CSRF`, a same-origin `Origin`, and a JSON body. The `Host` header is
 checked against `WEBLENS_ALLOWED_HOSTS`, closing the DNS-rebinding path into a
-loopback listener.
+loopback listener. The MCP HTTP auth middleware hands `/browser` and its
+subpaths to that dashboard gate (refusing traversal, dot segments and duplicate
+slashes), so the sign-in form is reachable without an API-key header while
+every other HTTP route still needs the MCP credential.
 
 The dashboard is watch/approve-only: it cannot prepare an arbitrary action or run
 free-form page JavaScript.

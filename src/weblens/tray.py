@@ -576,9 +576,16 @@ class _WindowsTray:
         nid.hIcon = user32.LoadIconW(None, _IDI_APPLICATION)
         nid.szTip = self._title
         if not self._shell32.Shell_NotifyIconW(_NIM_ADD, ctypes.byref(nid)):
+            error = int(kernel32.GetLastError())
             user32.DestroyWindow(hwnd)
             self._hwnd = None
-            raise OSError("Shell_NotifyIconW failed to add the tray icon")
+            message = f"Shell_NotifyIconW failed to add the tray icon (error {error})"
+            if error == 5:
+                message += (
+                    ": access denied by the desktop shell "
+                    "(a sandboxed or lower-integrity process cannot add tray icons)"
+                )
+            raise OSError(message)
         self._nid = nid
         self._icon_added = True
 

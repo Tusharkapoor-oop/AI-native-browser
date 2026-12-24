@@ -315,9 +315,18 @@ border-radius:999px;border:1px solid #30363d;color:#8b949e;white-space:nowrap}
 .ev .u{color:#58a6ff;font-size:10px;word-break:break-all;margin-top:1px}
 .ev .x{color:#8b949e;font-size:11px;margin-top:3px;white-space:pre-wrap;word-break:break-word;
 background:#0d1117;border-left:2px solid #21262d;padding:2px 6px;max-height:74px;overflow:hidden}
+.ev .x.clickable{cursor:pointer}
+.ev .x.open{max-height:none}
+.ev .intent{border-color:#6e7681;color:#c9d1d9;text-transform:none}
+#act-tools{display:flex;gap:5px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid #161b22;background:#0d1117}
+#act-tools input{flex:1 1 100%;background:#0d1117;color:#c9d1d9;border:1px solid #30363d;
+border-radius:6px;padding:3px 7px;font:inherit;font-size:11px}
+#act-tools button{font-size:10px;padding:2px 7px}
+#act-tools button[aria-pressed="true"]{border-color:#58a6ff;color:#58a6ff}
 .k-navigate{color:#58a6ff;border-color:#58a6ff}
 .k-read{color:#3fb950;border-color:#3fb950}
 .k-action{color:#d2a8ff;border-color:#d2a8ff}
+.k-scroll{color:#79c0ff;border-color:#79c0ff}
 .k-approval{color:#d29922;border-color:#d29922}
 .k-challenge{color:#f85149;border-color:#f85149}
 .k-error{color:#f85149;border-color:#f85149}
@@ -350,6 +359,15 @@ button.live-off{color:#8b949e}
 <div id="meta"></div><div id="text"></div></div>
 <div id="activity" aria-label="AI activity">
 <div class="panel-h" id="act-head"><span>AI activity</span><span id="act-status"></span></div>
+<div id="act-tools">
+<input id="q" type="search" placeholder="search activity (url, node, text)" aria-label="Search activity">
+<button class="chip" data-cat="all" aria-pressed="true">all</button>
+<button class="chip" data-cat="nav" aria-pressed="false">navigate</button>
+<button class="chip" data-cat="read" aria-pressed="false">read</button>
+<button class="chip" data-cat="action" aria-pressed="false">actions</button>
+<button class="chip" data-cat="approval" aria-pressed="false">approvals</button>
+<button class="chip" data-cat="alert" aria-pressed="false">alerts</button>
+</div>
 <div id="feed"><div id="empty">Waiting for the agent to start…</div></div>
 <div id="act-foot"><span id="adblock">adblock: no requests yet</span></div>
 </div>
@@ -360,6 +378,8 @@ let current = null;
 let liveOn = true;
 let activitySince = 0;
 let activityEvents = [];
+let activityFilter = 'all';
+let activityQuery = '';
 const KIND = {
   session_open: ['session', 'k-session'], session_close: ['closed', 'k-session'],
   navigate: ['navigate', 'k-navigate'], read: ['read', 'k-read'],
@@ -367,11 +387,40 @@ const KIND = {
   action_executed: ['action', 'k-action'], action_uncertain: ['uncertain', 'k-approval'],
   error: ['error', 'k-error'], blocked: ['blocked', 'k-challenge'],
   challenge: ['challenge', 'k-challenge'], handoff: ['handoff', 'k-handoff'],
-  resumed: ['resumed', 'k-read'], screenshot: ['screenshot', 'k-session']
+  resumed: ['resumed', 'k-read'], screenshot: ['screenshot', 'k-session'],
+  scroll: ['scroll', 'k-scroll'], type: ['type', 'k-action'], click: ['click', 'k-action'],
+  submit: ['submit', 'k-action'], select: ['select', 'k-action'], press: ['press', 'k-action'],
+  hover: ['hover', 'k-action'], wait: ['wait', 'k-action'], back: ['back', 'k-navigate'],
+  forward: ['forward', 'k-navigate'], reload: ['reload', 'k-navigate'],
+  extract: ['extract', 'k-read']
 };
 function kindLabel(e) {
+  if (e.kind) {
+    const k = KIND[e.kind] || [e.kind, 'k-action'];
+    if (e.event === 'approval_requested') return ['approval ' + k[0], 'k-approval'];
+    if (e.event === 'challenge' || e.status === 'blocked') return ['blocked ' + k[0], 'k-challenge'];
+    if (e.event === 'error') return ['error ' + k[0], 'k-error'];
+    if (e.event === 'action_uncertain') return ['uncertain ' + k[0], 'k-approval'];
+    if (e.event === 'action_prepared') return ['prepared ' + k[0], k[1]];
+    if (e.event === 'action_executed') return [k[0], k[1]];
+  }
   const pair = KIND[e.event] || [e.event || 'event', 'k-session'];
   return pair;
+}
+function category(e) {
+  if (e.event === 'navigate') return 'nav';
+  if (e.event === 'read') return 'read';
+  if (e.event === 'approval_requested') return 'approval';
+  if (e.event === 'challenge' || e.event === 'blocked' || e.event === 'error') return 'alert';
+  if (['action_prepared', 'action_executed', 'action_uncertain', 'screenshot'].includes(e.event)) return 'action';
+  return 'session';
+}
+function matches(e) {
+  if (activityFilter !== 'all' && category(e) !== activityFilter) return false;
+  if (!activityQuery) return true;
+  const hay = [e.event, e.kind, e.summary, e.detail, e.node, e.url, e.excerpt, e.intent, e.status]
+    .filter(Boolean).join(' ').toLowerCase();
+  return hay.includes(activityQuery);
 }
 function hhmmss(ts) {
   const d = new Date((ts || 0) * 1000);
@@ -382,10 +431,13 @@ function describe(e) {
   const bits = [];
   if (e.summary) bits.push(e.summary);
   else if (e.kind) bits.push(e.kind);
+  if (e.detail && !bits.includes(e.detail)) bits.push(e.detail);
+  else if (e.value_excerpt) bits.push('input: ' + e.value_excerpt);
   if (e.node && e.summary && !String(e.summary).includes(e.node)) bits.push(e.node);
   if (e.session_id) bits.push('sess ' + String(e.session_id).slice(0, 10));
   if (e.steps != null && e.event === 'navigate') bits.push('step ' + e.steps);
   if (e.chars != null && e.event === 'read') bits.push(e.chars + ' chars');
+  if (e.paragraphs != null) bits.push(e.paragraphs + (e.paragraphs === 1 ? ' paragraph' : ' paragraphs'));
   if (e.status) bits.push(e.status);
   if (e.verified === true) bits.push('verified');
   if (e.approved === true) bits.push('approved');
@@ -551,22 +603,37 @@ function evRow(e) {
   const body = el('div', 'body');
   const line = el('div', 'line');
   line.append(el('span', 'kind ' + pair[1], pair[0]));
+  if (e.intent) line.append(el('span', 'kind intent', e.intent));
   line.append(el('span', 'sum', describe(e)));
   body.append(line);
   if (e.url) body.append(el('div', 'u', e.url));
-  if (e.excerpt) body.append(el('div', 'x', e.excerpt));
+  if (e.excerpt) {
+    const x = el('div', 'x clickable', e.excerpt);
+    x.title = 'click to expand or collapse';
+    x.onclick = () => x.classList.toggle('open');
+    body.append(x);
+  }
   row.append(body);
   return row;
 }
 function renderActivity() {
   const feed = document.getElementById('feed');
+  const status = document.getElementById('act-status');
   feed.textContent = '';
   if (!activityEvents.length) {
     feed.append(el('div', 'sess', 'Waiting for the agent to start…'));
+    status.textContent = '';
     return;
   }
-  const sorted = activityEvents.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0));
+  const visible = activityEvents.filter(matches);
+  if (!visible.length) {
+    feed.append(el('div', 'sess', 'No events match this filter.'));
+    status.textContent = '0/' + activityEvents.length + ' events';
+    return;
+  }
+  const sorted = visible.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0));
   for (const e of sorted.slice(0, 300)) feed.append(evRow(e));
+  status.textContent = visible.length + '/' + activityEvents.length + ' events';
 }
 function renderAdblock(a) {
   const badge = document.getElementById('adblock-badge');
@@ -598,7 +665,10 @@ async function loadActivity() {
     }
     if (typeof r.cursor === 'number' && r.cursor >= activitySince) activitySince = r.cursor;
     renderAdblock(r.adblock);
-    status.textContent = activityEvents.length ? (activityEvents.length + ' events') : '';
+    if (!incoming.length) {
+      status.textContent = activityEvents.length
+        ? (activityEvents.filter(matches).length + '/' + activityEvents.length + ' events') : '';
+    }
   } catch (e) { status.textContent = e.message; }
 }
 function setLive(on) {
@@ -611,6 +681,19 @@ function setLive(on) {
 }
 document.getElementById('live').onclick = () => setLive(!liveOn);
 document.getElementById('refresh').onclick = () => { loadSessions(); loadApprovals(); loadActivity(); };
+for (const chip of document.querySelectorAll('#act-tools button.chip')) {
+  chip.onclick = () => {
+    activityFilter = chip.getAttribute('data-cat') || 'all';
+    for (const c of document.querySelectorAll('#act-tools button.chip')) {
+      c.setAttribute('aria-pressed', c === chip ? 'true' : 'false');
+    }
+    renderActivity();
+  };
+}
+document.getElementById('q').addEventListener('input', (ev) => {
+  activityQuery = String(ev.target.value || '').trim().toLowerCase();
+  renderActivity();
+});
 document.getElementById('signout').onclick = async () => {
   await fetch('/browser/api/logout', {method: 'POST', credentials: 'same-origin',
     headers: Object.assign({'Content-Type': 'application/json'}, H), body: '{}'});

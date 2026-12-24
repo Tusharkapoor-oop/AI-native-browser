@@ -167,6 +167,10 @@ class Settings(BaseSettings):
     # dashboard's live "what is the agent doing" timeline. Entries are
     # redacted and bounded; nothing is persisted to disk.
     browser_activity_max_events: int = Field(default=200, ge=20, le=2000)
+    # How many characters of a page/action excerpt appear in each activity
+    # entry (the dashboard can still show the full capped text on click).
+    # Bounds what a long paragraph can push into the in-memory ring.
+    browser_activity_excerpt_chars: int = Field(default=400, ge=80, le=2000)
     # Create a session per goal and close it when the job ends. The background
     # runner is what lets an agent do a multi-step task without holding the
     # tool call open for the whole browsing sequence.

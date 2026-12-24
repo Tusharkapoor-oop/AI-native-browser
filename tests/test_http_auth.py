@@ -9,6 +9,7 @@ from weblens.cli import (
     _ApiKeyAuth,
     _BearerAuth,
     _format_validation_error,
+    _is_browser_dashboard_request,
     _is_public_http_request,
     _RateLimit,
     _readiness_payload,
@@ -261,6 +262,38 @@ async def test_bearer_middleware_allows_readyz():
     messages = await _invoke(app, [], path="/readyz")
     assert messages[0]["status"] == 200
     assert inner.calls == 1
+
+
+def test_browser_dashboard_path_predicate():
+    assert _is_browser_dashboard_request({"path": "/browser"})
+    assert _is_browser_dashboard_request({"path": "/browser/"})
+    assert _is_browser_dashboard_request({"path": "/browser/api/login"})
+    assert _is_browser_dashboard_request({"path": "/browser/api/activity"})
+    assert not _is_browser_dashboard_request({"path": "/browserish"})
+    assert not _is_browser_dashboard_request({"path": "/mcp"})
+    assert not _is_browser_dashboard_request({"path": "/browser/../mcp"})
+    assert not _is_browser_dashboard_request({"path": "/browser//api/login"})
+    assert not _is_browser_dashboard_request({"path": "/browser/./api/login"})
+    assert not _is_browser_dashboard_request({"path": None})
+    assert not _is_browser_dashboard_request({})
+
+
+async def test_api_key_auth_lets_dashboard_reach_its_own_gate():
+    inner = DummyApp()
+    app = _ApiKeyAuth(inner, ApiKeyRegistry({"acme": "12345678"}))
+    for path in ("/browser", "/browser/", "/browser/api/login", "/browser/api/activity", "/browser/api/execute"):
+        messages = await _invoke(app, [], path=path)
+        assert messages[0]["status"] == 200, path
+    assert inner.calls == 5
+
+
+async def test_api_key_auth_still_guards_sibling_and_traversal_paths():
+    inner = DummyApp()
+    app = _ApiKeyAuth(inner, ApiKeyRegistry({"acme": "12345678"}))
+    for path in ("/browserish", "/mcp", "/metrics", "/browser/../mcp", "/browser//api/login", "/browser/./api/login"):
+        messages = await _invoke(app, [], path=path)
+        assert messages[0]["status"] == 401, path
+    assert inner.calls == 0
 
 
 async def test_readiness_payload_is_ready_when_cache_and_providers_respond():

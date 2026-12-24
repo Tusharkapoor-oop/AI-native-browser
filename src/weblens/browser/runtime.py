@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import re
 import secrets
 import threading
 import time
@@ -325,6 +326,15 @@ _ACTIVITY_TEXT_LIMIT = 600
 _ACTIVITY_EXCERPT_LIMIT = 400
 _ACTIVITY_URL_LIMIT = 400
 
+# Best-effort operator labels for what an action is doing. Display only: the
+# label never influences approval, hashing or dispatch.
+_ACTIVITY_INTENT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("email", ("email", "e-mail", "mail", "gmail", "outlook", "inbox", "compose", "reply", "send")),
+    ("application", ("apply", "application", "career", "jobs", "job", "resume", "cover letter")),
+    ("sign-in", ("sign in", "sign-in", "login", "log in", "password")),
+    ("purchase", ("pay", "payment", "checkout", "order", "buy", "purchase", "subscribe")),
+)
+
 
 def _activity_text(value: object, limit: int = _ACTIVITY_TEXT_LIMIT) -> str:
     """Strip control characters and cap one activity field.
@@ -335,6 +345,55 @@ def _activity_text(value: object, limit: int = _ACTIVITY_TEXT_LIMIT) -> str:
     """
     text = "".join(ch for ch in str(value or "") if ch >= " " and ch != "\x7f")
     return text[:limit]
+
+
+def _paragraph_count(value: object) -> int:
+    """Count readable paragraph blocks so the feed can say what was read."""
+    raw = str(value or "").strip()
+    if not raw:
+        return 0
+    blocks = [block for block in re.split(r"\n\s*\n", raw) if block.strip()]
+    if len(blocks) == 1 and "\n" in raw:
+        blocks = [line for line in raw.splitlines() if line.strip()]
+    return max(1, len(blocks))
+
+
+def _action_intent(node: object, kind: object = "") -> str:
+    """Best-effort label such as ``email`` or ``application`` for the feed."""
+    haystack = f"{node or ''} {getattr(kind, 'value', kind) or ''}".lower()
+    for label, words in _ACTIVITY_INTENT_KEYWORDS:
+        if any(re.search(rf"\b{re.escape(word)}\b", haystack) for word in words):
+            return label
+    return ""
+
+
+def _action_detail(kind: object, node: object = "", value: object = "", *, sensitive: bool = False) -> str:
+    """One-line human description of a prepared/executed action.
+
+    Sensitive values are never echoed: the detail names the target instead.
+    """
+    name = str(getattr(kind, "value", kind) or "").strip().lower()
+    raw_value = "" if sensitive else _activity_text(value, 160).strip()
+    label = _activity_text(node, 120).strip() or "(page)"
+    if name == "scroll":
+        try:
+            pixels = int(raw_value or "800")
+        except (TypeError, ValueError):
+            return f"scroll {raw_value}" if raw_value else "scroll down 800 px"
+        return f"scroll up {abs(pixels)} px" if pixels < 0 else f"scroll down {pixels} px"
+    if name == "type":
+        return f'typed "{raw_value}" into {label}' if raw_value else f"type into {label}"
+    if name == "select":
+        return f'select "{raw_value}" on {label}' if raw_value else f"select on {label}"
+    if name == "press":
+        return f"press {raw_value or 'Enter'}"
+    if name == "wait":
+        return f"wait {raw_value or '1000'} ms"
+    if name in {"click", "submit", "hover"}:
+        return f"{name} {label}"
+    if name:
+        return f"{name} {label}" if label != "(page)" else name
+    return label
 
 
 class BrowserRuntime:
@@ -385,6 +444,12 @@ class BrowserRuntime:
         except (TypeError, ValueError):
             activity_cap = 200
         self._activity: deque[dict[str, Any]] = deque(maxlen=max(20, min(activity_cap, 2000)))
+        raw_excerpt_cap = getattr(settings, "browser_activity_excerpt_chars", _ACTIVITY_EXCERPT_LIMIT)
+        try:
+            excerpt_cap = int(raw_excerpt_cap)
+        except (TypeError, ValueError):
+            excerpt_cap = _ACTIVITY_EXCERPT_LIMIT
+        self._activity_excerpt_limit = max(80, min(excerpt_cap, 2000))
         self._activity_seq = 0
         self._activity_lock = threading.Lock()
 
@@ -415,7 +480,7 @@ class BrowserRuntime:
                 "summary": _activity_text(summary),
             }
             if excerpt:
-                entry["excerpt"] = _activity_text(excerpt, _ACTIVITY_EXCERPT_LIMIT)
+                entry["excerpt"] = _activity_text(excerpt, self._activity_excerpt_limit)
             for key, value in fields.items():
                 if value is None or value == "":
                     continue
@@ -1149,6 +1214,7 @@ class BrowserRuntime:
                 title=annotated.title,
                 steps=session.steps,
                 chars=len(annotated.text or ""),
+                paragraphs=_paragraph_count(annotated.text),
                 challenge=bool(annotated.challenge),
                 challenge_vendor=str(getattr(annotated, "challenge_vendor", "") or ""),
                 excerpt=str(annotated.text or ""),
@@ -1194,6 +1260,7 @@ class BrowserRuntime:
                     ),
                     title=annotated.title,
                     chars=len(annotated.text or ""),
+                    paragraphs=_paragraph_count(annotated.text),
                     challenge=bool(annotated.challenge),
                     challenge_vendor=str(getattr(annotated, "challenge_vendor", "") or ""),
                     excerpt=str(annotated.text or ""),
@@ -1450,6 +1517,8 @@ class BrowserRuntime:
                 summary=f"{action.value} {node or '(page)'}",
                 kind=action.value,
                 node=node,
+                detail=_action_detail(action, node, value, sensitive=bool(sensitive)),
+                intent=_action_intent(node, action),
                 sensitive=bool(sensitive),
                 requires_approval=bool(requires_approval),
                 mutating=bool(mutating),
@@ -1731,6 +1800,10 @@ class BrowserRuntime:
                     summary=f"{prepared.kind.value} cancelled after dispatch; outcome uncertain",
                     kind=prepared.kind.value,
                     node=prepared.node,
+                    detail=_action_detail(
+                        prepared.kind, prepared.node, prepared.value, sensitive=bool(prepared.sensitive)
+                    ),
+                    intent=_action_intent(prepared.node, prepared.kind),
                 )
                 raise
             except (BrowserStaleElement, BrowserActionRejected, ValueError, TypeError) as exc:
@@ -1747,6 +1820,10 @@ class BrowserRuntime:
                     summary=f"{prepared.kind.value} failed before the page changed: {type(exc).__name__}",
                     kind=prepared.kind.value,
                     node=prepared.node,
+                    detail=_action_detail(
+                        prepared.kind, prepared.node, prepared.value, sensitive=bool(prepared.sensitive)
+                    ),
+                    intent=_action_intent(prepared.node, prepared.kind),
                 )
                 raise
             except Exception as exc:
@@ -1759,6 +1836,10 @@ class BrowserRuntime:
                     summary=f"{prepared.kind.value} failed after dispatch: {type(exc).__name__}",
                     kind=prepared.kind.value,
                     node=prepared.node,
+                    detail=_action_detail(
+                        prepared.kind, prepared.node, prepared.value, sensitive=bool(prepared.sensitive)
+                    ),
+                    intent=_action_intent(prepared.node, prepared.kind),
                 )
                 raise
 
@@ -1779,6 +1860,11 @@ class BrowserRuntime:
                 ),
                 kind=prepared.kind.value,
                 node=prepared.node,
+                detail=_action_detail(
+                    prepared.kind, prepared.node, prepared.value, sensitive=bool(prepared.sensitive)
+                ),
+                intent=_action_intent(prepared.node, prepared.kind),
+                value_excerpt="" if prepared.sensitive else prepared.value,
                 status=result.semantic_status,
                 verified=bool(result.verified),
                 dispatched=bool(result.dispatched),

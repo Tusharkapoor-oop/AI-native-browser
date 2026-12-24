@@ -113,7 +113,11 @@ where noted). A caller cannot disable any of them from a tool argument.
     enabled, mounted only when the agent flag, dashboard flag and an API-key
     registry all exist, and requires bearer/`X-API-Key` auth (or the cookie
     session created by the browser sign-in form) plus Host, Origin,
-    `X-WebLens-CSRF` and JSON content-type gates on mutations. The optional task
+    `X-WebLens-CSRF` and JSON content-type gates on mutations. The MCP API-key
+    middleware hands only `/browser` and `/browser/...` request shapes to that
+    gate (no `..`, `.` segments or `//`), so the browser sign-in form is
+    reachable while every other HTTP route still needs the MCP credential. The
+    optional task
     journal stores only secret-free metadata; a restart fences prior leases and
     approvals and marks unfinished effects/jobs `uncertain`, never replaying
     them. If the journal is enabled but unwritable, dispatch is refused rather
@@ -341,23 +345,29 @@ With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
 - `GET /browser` — a live view: session list, approvals panel, current URL, page
   text, challenge badge (with a best-effort vendor label when one was
   classified) and a live **AI activity** timeline that shows each step as it
-  happens (session open/close, navigate, scroll/read with a short redacted
-  excerpt, prepared actions, approval requests, executed actions and their
-  status, handoffs, challenge detections and adblock counters). The timeline
-  polls `GET /browser/api/activity?since=<cursor>` every 1.5s and has a
-  **live: on/off** toggle. Opened in a browser without a key, it serves a
-  static sign-in form; `POST /browser/api/login` exchanges the API key for an
-  opaque, HttpOnly, SameSite=Strict cookie held in process memory, and
-  `POST /browser/api/logout` revokes it. The key is never stored in the page or
-  placed in a URL.
+  happens: session open/close, navigate, read (chars, paragraph count and a
+  redacted excerpt), scroll (`scroll down 800 px` / `scroll up …`), type
+  (`typed "…"` for non-sensitive input), click/submit/press/select/wait with
+  their target, best-effort intent tags (`email`, `application`, `sign-in`,
+  `purchase`) when the target label says so, prepared actions, approval
+  requests, executed actions and their status, handoffs, challenge detections
+  and adblock counters. The timeline polls
+  `GET /browser/api/activity?since=<cursor>` every 1.5s, has a **live: on/off**
+  toggle, per-category filter buttons (navigate/read/actions/approvals/alerts),
+  a text search box and click-to-expand excerpts. Opened in a browser without a
+  key, it serves a static sign-in form; `POST /browser/api/login` exchanges the
+  API key for an opaque, HttpOnly, SameSite=Strict cookie held in process
+  memory, and `POST /browser/api/logout` revokes it. The key is never stored in
+  the page or placed in a URL.
 - `GET /browser/api/sessions`
 - `GET /browser/api/activity?since=<cursor>&limit=<n>` — tenant-scoped copy of
   the bounded in-memory activity ring (`WEBLENS_BROWSER_ACTIVITY_MAX_EVENTS`,
   default 200, clamped 20–2000) plus the adapter's adblock counters. Entries
   are best-effort observability only: URLs are redacted, excerpts/fields are
-  length-capped and control characters stripped, sensitive typed values are
-  never recorded, and a malformed field can never fail a browser operation.
-  Nothing is persisted to disk.
+  length-capped (`WEBLENS_BROWSER_ACTIVITY_EXCERPT_CHARS`, default 400, clamped
+  80–2000) and control characters stripped, sensitive typed values are never
+  recorded, and a malformed field can never fail a browser operation. Nothing
+  is persisted to disk.
 - `POST /browser/api/observe`
 - `GET /browser/api/approvals`
 - `POST /browser/api/execute` — execute an already prepared action.
@@ -368,6 +378,11 @@ Every mutating dashboard call needs three things: a valid API key, a
 `X-WebLens-CSRF` header, and a same-origin `Origin`. The `Host` header is
 checked against `WEBLENS_ALLOWED_HOSTS`, which closes the DNS-rebinding path into
 a loopback listener.
+
+The MCP HTTP auth middleware lets `/browser` and its subpaths reach that
+dashboard gate (refusing `..`, `.` segments and `//` shapes), so a browser
+without an API-key header can load the sign-in form; every other HTTP route
+still needs the MCP credential.
 
 The dashboard can watch and approve. It cannot prepare an arbitrary action or run
 free-form page JavaScript.
@@ -396,6 +411,10 @@ weblens serve --http --port 8765 --tray
   opt-in, and only supported on Windows; on other platforms `--tray` prints a
   clear message and the server runs normally. Without `--http`, `--tray`
   exits with status 2.
+- The icon needs an interactive desktop session. If the shell refuses
+  `Shell_NotifyIconW` (for example error 5, access denied, in a sandboxed or
+  lower-integrity process), the reported error includes the Win32 code and
+  that hint, and the HTTP server keeps running without an icon.
 
 ## Crash recovery journal
 
@@ -514,6 +533,7 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
 | `WEBLENS_BROWSER_AGENT_ENABLED` | `false` | Master switch. Off means no browser tools at all. |
 | `WEBLENS_BROWSER_DASHBOARD_ENABLED` | `false` | Serve `/browser`. Requires the agent switch. |
 | `WEBLENS_BROWSER_ACTIVITY_MAX_EVENTS` | `200` | Bounded in-memory activity ring for the dashboard live panel (20–2000). |
+| `WEBLENS_BROWSER_ACTIVITY_EXCERPT_CHARS` | `400` | Characters of each page/action excerpt kept in an activity entry (80–2000). |
 | `WEBLENS_BROWSER_MAX_SESSIONS_PER_TENANT` | `4` | Concurrent sessions per tenant. |
 | `WEBLENS_BROWSER_SESSION_IDLE_S` | `600` | Idle seconds before a session is reclaimed. |
 | `WEBLENS_BROWSER_ACTION_TTL_S` | `60` | Approval lifetime. |

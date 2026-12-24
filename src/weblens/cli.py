@@ -89,6 +89,28 @@ def _is_public_http_request(scope: dict[str, Any]) -> bool:
     return action not in {"search", "extract", "research"}
 
 
+def _is_browser_dashboard_request(scope: dict[str, Any]) -> bool:
+    """True for requests owned by the opt-in ``/browser`` dashboard.
+
+    The dashboard is mounted on the same app but enforces its own gate: an API
+    key header or HttpOnly cookie on data routes, the Host allowlist everywhere,
+    and CSRF + Origin on mutations. Its sign-in form exists precisely because a
+    top-level navigation cannot attach an API-key header, so the MCP middleware
+    must let these paths reach that gate instead of answering 401 first. Every
+    other path still requires the MCP credential. Traversal and duplicate-slash
+    shapes are refused here so the prefix cannot reach a sibling route.
+    """
+    path = scope.get("path")
+    if not isinstance(path, str):
+        return False
+    if path in {"/browser", "/browser/"}:
+        return True
+    if not path.startswith("/browser/"):
+        return False
+    segments = path.split("/")
+    return ".." not in segments and "." not in segments[2:] and "//" not in path
+
+
 def _format_validation_error(exc: ValidationError) -> str:
     """Summarise a settings ValidationError without echoing raw input values.
 
@@ -237,7 +259,7 @@ class _ApiKeyAuth:
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
             return await self.app(scope, receive, send)
-        if _is_public_http_request(scope):
+        if _is_public_http_request(scope) or _is_browser_dashboard_request(scope):
             return await self.app(scope, receive, send)
 
         raw_state = scope.get("state")
@@ -1206,6 +1228,9 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         if args.command == "serve":
+            if getattr(args, "tray", False) and not getattr(args, "http", False):
+                print("--tray requires --http so the live activity dashboard is reachable", file=sys.stderr)
+                return 2
             if args.http:
                 return _serve_http(args)
             asyncio.run(_serve_stdio(args))

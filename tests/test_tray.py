@@ -298,6 +298,14 @@ def test_serve_tray_flag_requires_http(monkeypatch: pytest.MonkeyPatch, capsys: 
     assert "--tray requires --http" in capsys.readouterr().err
 
 
+def test_main_serve_tray_without_http_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
+    # The CLI dispatch must reject this before starting the stdio server; the
+    # guard inside _serve_http alone was unreachable without --http.
+    assert cli.main(["serve", "--tray", "--port", "8765"]) == 2
+    err = capsys.readouterr().err
+    assert "--tray requires --http so the live activity dashboard is reachable" in err
+
+
 def test_start_serve_tray_wires_quit_to_uvicorn(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -538,11 +546,19 @@ def test_windows_tray_create_failures(monkeypatch: pytest.MonkeyPatch) -> None:
     libs2, calls2, _messages2 = _win32_libs(Shell_NotifyIconW=0)
     monkeypatch.setattr(ctypes, "windll", libs2, raising=False)
     second = tray._WindowsTray("http://127.0.0.1:8765/browser")
-    with pytest.raises(OSError, match="Shell_NotifyIconW"):
+    with pytest.raises(OSError, match="Shell_NotifyIconW") as info:
         second._create()
+    assert "error 0" in str(info.value)
     assert second._hwnd is None
     assert second._icon_added is False
     assert calls2["DestroyWindow"][0] == (42,)
+
+    # ERROR_ACCESS_DENIED (5) is what a low-integrity/sandboxed process gets.
+    libs3, _calls3, _messages3 = _win32_libs(Shell_NotifyIconW=0, GetLastError=5)
+    monkeypatch.setattr(ctypes, "windll", libs3, raising=False)
+    third = tray._WindowsTray("http://127.0.0.1:8765/browser")
+    with pytest.raises(OSError, match="access denied by the desktop shell"):
+        third._create()
 
 
 def test_windows_tray_wndproc_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:

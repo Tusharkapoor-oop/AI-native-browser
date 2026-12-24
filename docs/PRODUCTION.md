@@ -16,14 +16,14 @@ fresh-install smoke job.
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings |
 | Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 89 source files / 0 pyright errors |
 | Static security | `bandit -r src/weblens -ll -q` (bandit 1.9.4 in the clean Python 3.13 venv; the Python 3.14 project venv hangs at import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) |
-| Offline tests | `pytest tests -q --timeout=120` | 2041 collected, 0 failed, exit 0: Python 3.14 → 2022 passed, 19 skipped (skips are live-Chromium tests plus optional-dependency/platform guards) |
-| Coverage gate | `coverage run -m pytest tests` then `coverage report --fail-under=90` | pass on Python 3.14: **92.04%** (14726 / 16000 statements, 1274 missing) |
+| Offline tests | `pytest tests -q --timeout=120` | 2049 collected, 0 failed, exit 0: Python 3.14 → 2030 passed, 19 skipped (skips are live-Chromium tests plus optional-dependency/platform guards) |
+| Coverage gate | `coverage run -m pytest tests` then `coverage report --fail-under=90` | pass on Python 3.14: **92.12%** (14798 / 16063 statements, 1265 missing) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py` | 16 passed in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), including all three adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting) |
-| Packaging | `uv build` (hatchling) | `ai_native_browser-0.3.0.tar.gz` (236 files, 1,764,435 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (100 entries, 1,371,768 bytes) |
+| Packaging | `uv build` (hatchling) | `ai_native_browser-0.3.0.tar.gz` (235 files, 1,651,472 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (100 entries, 1,374,916 bytes) |
 | Fresh install | clean Python 3.13 venv, `uv pip install <wheel>` | import ok, `weblens --version` → `weblens 0.3.0`; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` scripts, allows `example.com/app.js` |
 | Installed MCP surface | `build_server(WebLens(Settings()), profile="full", allow_stateful=True)` + `asyncio.run(list_tools())` from the fresh venv | 27 tools total, 13 `browser_*` tools registered when `WEBLENS_BROWSER_AGENT_ENABLED=true` |
 | Installed doctor | `weblens doctor` from the fresh venv (browser enabled, Playwright absent) | `version=0.3.0`, `ok=false` / exit 1 because `browser_readiness.status=degraded` with issues `playwright_not_installed,chromium_not_installed` |
-| Wheel contents | zip/tar inspection | wheel 100 entries, sdist 236 files; no `.env*`, journals, tests or secret files in the wheel; includes `browser/providers.py`, `browser/readiness.py`, `browser/adblock.py`, `tray.py`, and both archives contain `data/adblock/{hosts.txt.gz,cosmetic_generic.txt.gz,cosmetic_domain.txt.gz,snapshot.json,NOTICE.md}` |
+| Wheel contents | zip/tar inspection | wheel 100 entries, sdist 235 files; no `.env*`, journals, tests or secret files in the wheel; includes `browser/providers.py`, `browser/readiness.py`, `browser/adblock.py`, `tray.py`, and both archives contain `data/adblock/{hosts.txt.gz,cosmetic_generic.txt.gz,cosmetic_domain.txt.gz,snapshot.json,NOTICE.md}` |
 
 ## What was validated
 
@@ -67,10 +67,14 @@ fresh-install smoke job.
   prepared/executed actions (click/type/submit), approvals, handoff, challenge
   reports and ad-block match/abort counters. Entries carry a monotonic `seq`
   cursor, URLs go through the same query-secret redaction as observations, and
-  the UI renders with `textContent` only. Covered by 52 collected tests in
-  `tests/test_tray.py` (pure helpers plus the Win32 window/message/menu/clipboard
-  paths driven through a fake `ctypes.windll`, so they run on every OS without a
-  desktop) and 15 collected tests in `tests/test_browser_activity.py`.
+  the UI renders with `textContent` only, and can be filtered by category,
+  searched, and expanded by click. The dashboard routes sit behind the MCP
+  API-key middleware but pass through to their own key/cookie/Host/CSRF+Origin
+  gate (the MCP middleware still guards `/mcp` and sibling/traversal paths).
+  Covered by 53 collected tests in `tests/test_tray.py` (pure helpers plus the
+  Win32 window/message/menu/clipboard paths driven through a fake
+  `ctypes.windll`, so they run on every OS without a desktop) and 19 collected
+  tests in `tests/test_browser_activity.py`.
 - **Ad/tracker content filter** — default-on request-level filter: curated host
   suffix list (label-boundary matching, extra/allow overrides) plus a bundled
   point-in-time EasyList/EasyPrivacy-derived snapshot
@@ -144,9 +148,26 @@ fresh-install smoke job.
   site, ads stay hidden under a strict-CSP fixture including late-inserted
   nodes, and a CAPTCHA fixture page is reported as a challenge with no bypass;
   all three live adblock tests passed in the 16-test real-Chromium run.
+- **Tray CLI and dashboard end-to-end** — a live `weblens serve --http --tray`
+  process was exercised over loopback: `--tray` without `--http` exits 2 with
+  the explanatory message; `/healthz` answers; `/browser` serves the static
+  sign-in page; a wrong key returns 401; a valid key sets an HttpOnly
+  SameSite=Strict cookie; the authenticated `/browser` HTML carries the
+  AI activity panel; `/browser/api/activity` requires auth and returns
+  `{cursor, events, adblock}` with `limit` clamped at 500; a hostile Host is
+  refused; logout without CSRF is refused and with CSRF + Origin succeeds and
+  revokes the cookie; Ctrl+Break stops the server and closes the port (18/18
+  checks; tray-icon registration itself was skipped in this low-integrity shell,
+  see limitations). This live run caught two integration bugs that unit tests
+  had missed: the MCP API-key middleware shadowed `/browser` before the
+  dashboard's own gate (blocking the sign-in form, login and activity API in a
+  real server), and `--tray` without `--http` bypassed the guard in CLI dispatch
+  and started stdio mode. Both are fixed and pinned by tests.
 - **Packaging and fresh install** — wheel/sdist build, clean-venv install,
-  console script, imports, `doctor`, and MCP server tool listing with the
-  browser enabled.
+  console script (`weblens --version` → `weblens 0.3.0`, `weblens serve --help`
+  lists `--tray`, `weblens serve --tray` exits 2 with the explanatory message),
+  imports including `weblens.tray`, `doctor`, and MCP server tool listing with
+  the browser enabled.
 
 ## Latent defects found and fixed during validation
 
@@ -206,7 +227,12 @@ Three older, unexercised bugs surfaced while raising coverage and were fixed:
   internet-facing multi-user console.
 - **Tray icon** is Windows-only and strictly opt-in; on other platforms
   `--tray` prints a clear "tray icon unavailable" message and the server keeps
-  running normally with the live activity dashboard URL on stdout.
+  running normally with the live activity dashboard URL on stdout. Windows also
+  refuses `Shell_NotifyIconW` with error 5 (access denied) when the process runs
+  at a lower integrity level than the desktop shell; the validation agent shell
+  runs at low integrity, so icon registration there is covered by the
+  fake-`ctypes` tests and the live graceful-fallback check, while a normal
+  medium-integrity user session can register the icon.
 - **Bandit on Python 3.14** hung at import inside the local project venv
   (observed twice, even with a writable `LOCALAPPDATA`); the identical
   `bandit -r src/weblens -ll -q` run in a clean Python 3.13 venv completes in
