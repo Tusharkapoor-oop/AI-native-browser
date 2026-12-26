@@ -49,6 +49,9 @@ INSTRUCTIONS = (
     "without MCP prompts run `weblens skills` or `weblens skills <name>`. Browser workflow: "
     "browser_session_create -> browser_navigate -> browser_observe (read/scroll) -> "
     "browser_action_prepare -> approval -> browser_action_execute. "
+    "For an unattended goal where WebLens itself proposes each step from the model configured by "
+    "the WEBLENS_LLM_* environment variables, call browser_agent_run; it keeps the same approval, "
+    "verification, allowlist and challenge rules and stops honestly. "
     "Clicks and submits are approval-gated; never solve a CAPTCHA - use browser_handoff_begin. "
     "Report semantic_status as ok, unverified or blocked; never claim success without evidence."
 )
@@ -833,6 +836,54 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
             job_id: Annotated[str, Field(description="job_id to cancel")],
         ) -> str:
             return await _browser_json(runner.cancel(job_id, current_tenant.get()))
+
+    @server.tool(
+        name="browser_agent_run",
+        description=(
+            "Run a bounded goal -> plan -> act loop where the OpenAI-compatible model configured by "
+            "WEBLENS_LLM_BASE_URL / WEBLENS_LLM_MODEL / WEBLENS_LLM_API_KEY proposes each step. "
+            "The model only proposes: the runtime still requires approval for state-changing steps, "
+            "verifies post-conditions, enforces the allowlist and stops at challenges. Returns "
+            "status ok, partial, awaiting_approval, awaiting_human, blocked, failed, uncertain, "
+            "needs_review, budget_exhausted or not_configured."
+        ),
+        annotations=MUTATING,
+        structured_output=False,
+    )
+    async def browser_agent_run(
+        goal: Annotated[str, Field(max_length=500, description="What this run should achieve")],
+        url: Annotated[str | None, Field(description="Optional starting URL to navigate to first")] = None,
+        allowed_domains: Annotated[
+            list[str] | None, Field(description="Allowlist if a session is created")
+        ] = None,
+        session_id: Annotated[str | None, Field(description="Reuse an existing session")] = None,
+        lease: Annotated[str | None, Field(description="Lease for the reused session")] = None,
+        max_decisions: Annotated[
+            int | None, Field(ge=1, le=200, description="Decision cap for this run")
+        ] = None,
+        close_on_finish: Annotated[
+            bool, Field(description="Close the session when the run finishes normally")
+        ] = True,
+        review_acknowledged: Annotated[
+            bool, Field(description="Confirm you reviewed the recovery report for uncertain effects")
+        ] = False,
+    ) -> str:
+        from .browser.agent import run_agent_goal
+
+        return await _browser_json(
+            run_agent_goal(
+                runtime,
+                current_tenant.get(),
+                goal,
+                url=url,
+                allowed_domains=allowed_domains,
+                session_id=session_id,
+                lease=lease,
+                max_decisions=max_decisions,
+                close_on_finish=close_on_finish,
+                review_acknowledged=review_acknowledged,
+            )
+        )
 
     @server.tool(
         name="browser_session_close",

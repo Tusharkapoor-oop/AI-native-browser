@@ -24,6 +24,7 @@ REQUIRED_BROWSER_SKILLS = {
     "browser_handle_challenge",
     "browser_checkout",
     "browser_background_goal",
+    "browser_agent_goal",
     "browser_supervised_operator",
     "browser_compare_pages",
 }

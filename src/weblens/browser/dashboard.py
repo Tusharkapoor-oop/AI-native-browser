@@ -320,7 +320,7 @@ background:#0d1117;color:#c9d1d9}
 header{display:flex;align-items:center;gap:12px;padding:12px 16px;
 border-bottom:1px solid #21262d;background:#161b22;position:sticky;top:0;z-index:5}
 h1{font-size:13px;margin:0;letter-spacing:.08em;text-transform:uppercase;color:#8b949e}
-main{display:grid;grid-template-columns:280px 1fr 430px;height:calc(100vh - 49px)}
+main{display:grid;grid-template-columns:260px minmax(400px,1.2fr) minmax(300px,0.8fr);height:calc(100vh - 49px)}
 #side{border-right:1px solid #21262d;overflow:auto;display:flex;flex-direction:column}
 #approvals{border-bottom:1px solid #21262d;flex:0 0 auto}
 #sessions{flex:1 1 auto;overflow:auto}
@@ -346,8 +346,8 @@ button:hover{background:#30363d}
 .ok{color:#3fb950;border-color:#3fb950}
 .hand{color:#d29922}
 .sess button{margin-top:5px;font-size:11px}
-#empty{color:#6e7681;padding:24px}
-#activity{border-left:1px solid #21262d;display:flex;flex-direction:column;overflow:hidden;min-height:0}
+#empty,.feed-empty{color:#6e7681;padding:24px}
+#activity{border-right:1px solid #21262d;display:flex;flex-direction:column;overflow:hidden;min-height:0}
 #act-head{display:flex;align-items:center;gap:8px;justify-content:space-between}
 #act-status{color:#6e7681;font-size:10px;letter-spacing:0;text-transform:none}
 #feed{flex:1 1 auto;overflow:auto;min-height:0}
@@ -388,7 +388,7 @@ button.live-off{color:#8b949e}
      window it moves above the session list and page text instead of below
      the fold, so a tray click shows the feed immediately. */
   main{grid-template-columns:1fr;height:auto}
-  #activity{order:-1;border-left:0;border-bottom:1px solid #21262d;max-height:none;min-height:60vh}
+  #activity{order:-1;border-right:0;border-bottom:1px solid #21262d;max-height:none;min-height:60vh}
   #side{border-right:0;border-bottom:1px solid #21262d}
   #view{max-height:none}
 }
@@ -406,14 +406,10 @@ button.live-off{color:#8b949e}
 <span style="color:#6e7681;font-size:11px" id="status"></span>
 </header>
 <main>
-<div id="side"><div id="approvals"></div><div id="sessions"></div></div>
-<div id="view"><div id="empty">Select a session to watch it. Click a session, then enter its lease
-(the agent prints it when it creates the session) to see live page text and a screenshot.</div>
-<div id="meta"></div>
-<div id="view-tools"><button id="shot-btn">screenshot</button><span id="shot-note"></span></div>
-<div id="text"></div><img id="shot" alt="Screenshot of the watched page"></div>
-<div id="activity" aria-label="AI activity">
-<div class="panel-h" id="act-head"><span>AI activity</span><span id="act-status"></span></div>
+<div id="side"><div id="approvals"></div>
+<div class="panel-h" id="sessions-head">Sessions</div><div id="sessions"></div></div>
+<div id="activity" aria-label="Live AI activity">
+<div class="panel-h" id="act-head"><span>Live AI activity</span><span id="act-status"></span></div>
 <div id="act-tools">
 <input id="q" type="search" placeholder="search activity (url, node, text)" aria-label="Search activity">
 <button class="chip" data-cat="all" aria-pressed="true">all</button>
@@ -425,10 +421,15 @@ button.live-off{color:#8b949e}
 <button class="chip" data-cat="approval" aria-pressed="false">approvals</button>
 <button class="chip" data-cat="alert" aria-pressed="false">alerts</button>
 </div>
-<div id="feed"><div id="empty">Waiting for the agent to start… Activity appears here as the AI navigates,
-reads paragraphs, scrolls, clicks, types, sends email and asks for approvals.</div></div>
+<div id="feed"><div class="feed-empty" id="feed-empty">Waiting for the agent to start… Activity appears here as
+the AI navigates, reads paragraphs, scrolls, clicks, types, sends email and asks for approvals.</div></div>
 <div id="act-foot"><span id="adblock">adblock: no requests yet</span></div>
 </div>
+<div id="view"><div id="empty">Select a session on the left to watch its page here. Enter its lease
+when asked — the agent prints it once when it creates the session — to see live page text and a screenshot.</div>
+<div id="meta"></div>
+<div id="view-tools"><button id="shot-btn">screenshot</button><span id="shot-note"></span></div>
+<div id="text"></div><img id="shot" alt="Screenshot of the watched page"></div>
 </main>
 <script>
 const H = {'X-WebLens-CSRF': '1'};

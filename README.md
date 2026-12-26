@@ -34,6 +34,9 @@ one-use `approval_id`, an `action_hash`, and an `expiry` — nothing is dispatch
 # 1. Install (Python 3.11+). Playwright is an optional extra.
 pip install -e ".[dev,browser]"
 playwright install chromium
+#    From a fresh clone: pip install "ai-native-browser[browser] @ git+https://github.com/Tusharkapoor-oop/AI-native-browser.git"
+#    Windows desktop installer (venv + Chromium + Start Menu shortcut):
+#    powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 
 # 2. One command (Windows): tray icon + live activity dashboard + full browser
 #    MCP tools. No env flags needed. If --token / WEBLENS_API_KEYS is unset a
@@ -47,9 +50,21 @@ weblens tray --port 8765
 #    /browser directly without sign-in on loopback. Copy the MCP URL and the
 #    printed key into your LLM client.
 
-# 3. See what the model can be taught: list and print the built-in skills (18 playbooks).
+# 3. See what the model can be taught: list and print the built-in skills (19 playbooks).
 weblens skills
 weblens skills browser_apply_to_job
+
+# 4. Optional: let a local model plan and drive the browser itself (one-shot).
+#    Works with Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible API.
+#    Set these in the process environment (not .env); leave API_KEY unset locally.
+$env:WEBLENS_LLM_BASE_URL = "http://127.0.0.1:11434/v1"   # PowerShell; use export on bash
+$env:WEBLENS_LLM_MODEL = "qwen2.5:7b"
+weblens agent "Summarize the first heading" --url https://example.com
+#    -> JSON with status (ok / partial / awaiting_approval / blocked / ...),
+#       session_id, lease and the per-step record. The model only proposes steps:
+#       approvals, verification, allowlist, egress and challenge stops still apply.
+#       Exit 0 only for ok, 2 when no LLM endpoint is configured, 1 otherwise.
+#    Over MCP the same one-call loop is the browser_agent_run tool (profile full).
 
 # Alternative without the tray (any OS): set the flags yourself, then serve.
 #    PowerShell: use $env:NAME="value" instead of export.
@@ -91,12 +106,13 @@ sequence with fakes).
 
 ### Skills for local LLMs
 
-The server ships 18 built-in playbooks (14 browser + 4 research) — connect any
+The server ships 19 built-in playbooks (15 browser + 4 research) — connect any
 local LLM, scroll and read long pages, follow links, fill forms, complete job
 applications, triage and reply to webmail, hand off a login or CAPTCHA, handle
-challenges, walk a checkout, run background goals, supervise from the
-dashboard, extract structured data from tables and lists, compare pages, plus
-evidence-first research and site crawling. Each skill names the exact tools,
+challenges, walk a checkout, run background goals, hand a whole goal to the
+built-in decision loop (`browser_agent_run` / `weblens agent`), supervise from
+the dashboard, extract structured data from tables and lists, compare pages,
+plus evidence-first research and site crawling. Each skill names the exact tools,
 ordered steps, verification and the guardrails that never bend (untrusted page
 text, no CAPTCHA solving, no credentials typed by the model, approval for
 every click and submit, honest `semantic_status`).
@@ -232,6 +248,18 @@ stateful tools. A default install keeps its four read-only `core` tools.
 | `browser_goal_status` | Poll the job: per-step dispatch and verification. |
 | `browser_goal_list` | This tenant's jobs, newest first. |
 | `browser_goal_cancel` | Cancel a job and close its session. |
+| `browser_agent_run` | Run one bounded goal → plan → act loop with the model configured by `WEBLENS_LLM_*` and return the loop summary in one call. |
+
+`browser_agent_run` creates a session when none is given (optional start `url`,
+narrow `allowed_domains`), delegates to the same bounded decision loop and keeps
+every runtime rule: state-changing steps still pause as `awaiting_approval` with
+a ticket, a challenge stops the run as `blocked`, and the per-session allowlist
+and egress proxy still apply. When neither `WEBLENS_LLM_BASE_URL` nor
+`WEBLENS_LLM_MODEL` is set it returns `status: "not_configured"` with guidance
+**without creating a session**. `close_on_finish` defaults to `true`; paused
+statuses (`awaiting_approval`, `awaiting_human`, `uncertain`, `needs_review`)
+always leave the session open so a human or the client can finish it. The
+`weblens agent "<goal>"` CLI command runs the same code path one-shot.
 
 ### Manual takeover (handoff)
 
@@ -315,9 +343,11 @@ written before dispatch, the action is refused.
 
 ## Provider-neutral decision loop
 
-`weblens.browser.decision.run_decision_loop` is a bounded Python API around the
-same runtime primitives, so an HTTP LLM, a local model or a deterministic script
-can drive a task without getting authority over the browser:
+`weblens.browser.decision.run_decision_loop` is a bounded loop around the same
+runtime primitives, so an HTTP LLM, a local model or a deterministic script can
+drive a task without getting authority over the browser. `browser/agent.py`
+wraps it with LLM environment handling and session lifecycle for the
+`weblens agent "<goal>"` CLI command and the MCP `browser_agent_run` tool:
 
 ```python
 from weblens.browser.decision import CallableProvider, Decision, run_decision_loop
@@ -405,6 +435,10 @@ free-form page JavaScript.
 | `WEBLENS_BROWSER_ADBLOCK_EXTRA_DOMAINS` | empty | Extra blocked host suffixes (comma/whitespace separated). |
 | `WEBLENS_BROWSER_ADBLOCK_ALLOW_DOMAINS` | empty | Host suffixes exempt from the filter. |
 | `WEBLENS_BROWSER_ADBLOCK_FILTER_LISTS` | empty | Local EasyList/uBO-style filter-list paths (newline/semicolon/comma separated; disk only, bounded). |
+| `WEBLENS_LLM_BASE_URL` | unset | OpenAI-compatible endpoint for `weblens agent` / `browser_agent_run` (process env, not `.env`). |
+| `WEBLENS_LLM_MODEL` | unset | Model name for the goal runner. Either this or `WEBLENS_LLM_BASE_URL` must be set. |
+| `WEBLENS_LLM_API_KEY` | unset | Optional bearer key for hosted endpoints; never printed or sent to the browser. |
+| `WEBLENS_LLM_TIMEOUT_S` | `30` | Per-decision request timeout for the provider. |
 
 See [.env.example](.env.example).
 
@@ -436,7 +470,9 @@ covers delayed verification, navigation invalidation, DOM drift, challenge
 download rejection, blocked subresources and expired approvals. The opt-in tray
 and loopback local-access dashboard are covered by `test_tray.py`,
 `test_tray_desktop.py`, `test_browser_dashboard.py` and `test_browser_activity.py`;
-the local-LLM skill catalog, CLI and MCP prompts by `test_skills.py`; and
+the one-call goal runner (`weblens agent` and `browser_agent_run`) by
+`test_browser_agent.py`; the local-LLM skill catalog, CLI and MCP prompts by
+`test_skills.py`; and
 `test_browser_dashboard_live.py` drives the real dashboard (activity feed, email
 chip, screenshot button) in Chromium. LIVE tests are skipped — not silently
 passed — when Chromium is unavailable.
@@ -488,6 +524,7 @@ without replaying it. No comparative leadership claim is made.
 | `src/weblens/browser/jobs.py` | Background goal runner; stops on `awaiting_approval`/blocked/unverified. |
 | `src/weblens/browser/journal.py` | Secret-free JSONL task journal and uncertain-effect recovery report. |
 | `src/weblens/browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
+| `src/weblens/browser/agent.py` | One-call goal runner shared by `weblens agent` and `browser_agent_run`; LLM env check, session lifecycle, provider ownership. |
 | `src/weblens/browser/providers.py` | OpenAI-compatible decision provider adapter (strict JSON, bounded retries, credential isolation). |
 | `src/weblens/browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `weblens doctor`. |
 | `src/weblens/browser/dashboard.py` | Authenticated Starlette watch/approve/handoff surface, live activity feed and loopback local access. |
@@ -514,10 +551,11 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
 - Core runtime, egress hardening, approval binding, goal runner, handoff,
   dashboard (with the live AI activity timeline), tray companion (drawn lens
   icon, startup balloon, TaskbarCreated re-add), loopback local-access
-  dashboard for `weblens tray`, skill catalog / MCP prompts (18 playbooks),
+  dashboard for `weblens tray`, skill catalog / MCP prompts (19 playbooks),
   redaction, MCP surface, secret-free
   crash recovery journal,
-  provider-neutral bounded decision loop, OpenAI-compatible decision provider
+  provider-neutral bounded decision loop, one-call goal runner (`weblens agent`
+  and `browser_agent_run`), OpenAI-compatible decision provider
   (`weblens.browser.providers`), readiness diagnostics
   (`weblens.browser.readiness`, surfaced by `weblens doctor`), and the offline
   + live Chromium suites (including independent adversarial and hostile-fixture
@@ -525,11 +563,15 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
 - `weblens doctor` reports a `browser_readiness` block (status, missing
   dependencies with install hints, journal/temp-dir writability, dashboard
   mountability) without launching a browser or creating directories.
-- The decision loop is a Python API; background goals still take an explicit
-  ordered step plan. Any OpenAI-compatible endpoint (hosted or local: Ollama,
-  vLLM, LM Studio, llama.cpp) can drive it via `OpenAICompatibleProvider`; no
-  specific model is bundled or required. `examples/provider_openai.py` is a
-  runnable script.
+- Background goals from `browser_goal_run` still take an explicit ordered step
+  plan; the decision loop (`weblens agent`, `browser_agent_run`, or the Python
+  API) is the free-form alternative. Any OpenAI-compatible endpoint (hosted or
+  local: Ollama, vLLM, LM Studio, llama.cpp) can drive it via
+  `OpenAICompatibleProvider`; no specific model is bundled or required, and the
+  LLM endpoint must be configured by the user. `examples/provider_openai.py`
+  is a runnable script. The decision loop and agent layer are covered by tests
+  with scripted/fake providers; a hosted or local model end-to-end run has not
+  been recorded as benchmark evidence.
 - A seeded deterministic local benchmark (`benchmarks/browser_benchmark.py`,
   30 runs per scenario per arm) is published in `benchmarks/results/` and
   compared against a direct Playwright script whose drift and recovery arms are

@@ -1157,6 +1157,54 @@ def _run_skills_command(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_agent(args: argparse.Namespace) -> int:
+    """Run one goal with a local/OpenAI-compatible model driving the browser.
+
+    This is the one-shot, goal-in / evidence-out path over ``run_decision_loop``.
+    The model only proposes steps; approval, verification, allowlist, egress and
+    challenge rules in the runtime still apply. The browser is enabled for this
+    process only - nothing is written to ``.env``.
+    """
+    from .browser.agent import provider_environment, run_agent_goal
+    from .browser.runtime import BrowserRuntime
+
+    if not provider_environment()["configured"]:
+        print(
+            "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL "
+            "(for example http://127.0.0.1:11434/v1 for Ollama) and WEBLENS_LLM_MODEL; "
+            "set WEBLENS_LLM_API_KEY only for hosted endpoints",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        settings = Settings().model_copy(update={"browser_agent_enabled": True})
+    except ValidationError as exc:
+        print(f"invalid configuration: {_format_validation_error(exc)}", file=sys.stderr)
+        return 2
+    runtime = BrowserRuntime(settings)
+    try:
+        payload = await run_agent_goal(
+            runtime,
+            "default",
+            args.goal,
+            url=getattr(args, "url", None),
+            allowed_domains=getattr(args, "domain", None),
+            max_decisions=getattr(args, "max_decisions", None),
+            close_on_finish=True,
+            review_acknowledged=bool(getattr(args, "review_acknowledged", False)),
+        )
+    finally:
+        await runtime.shutdown()
+    _emit(payload, bool(getattr(args, "pretty", False)))
+    status = payload.get("status")
+    if status == "ok":
+        return 0
+    error = payload.get("error")
+    if error:
+        print(str(error), file=sys.stderr)
+    return 1
+
+
 def _serve_tray_quickstart(args: argparse.Namespace) -> int:
     """Translate ``weblens tray`` into the serve HTTP + tray path."""
     serve_args = argparse.Namespace(
@@ -1236,6 +1284,32 @@ def _build_parser() -> argparse.ArgumentParser:
     sk.add_argument("--category", choices=["research", "browser"], default=None)
     sk.add_argument("--json", action="store_true", dest="as_json", help="machine-readable output")
     sk.add_argument("--pretty", action="store_true")
+
+    ag = sub.add_parser(
+        "agent",
+        help="run one goal with a local/OpenAI-compatible LLM driving the governed browser",
+        description=(
+            "Run a bounded goal -> plan -> act loop. The model configured by WEBLENS_LLM_BASE_URL, "
+            "WEBLENS_LLM_MODEL and optional WEBLENS_LLM_API_KEY only proposes each step; approval, "
+            "verification, allowlist, egress and challenge-stop rules in the browser runtime still "
+            "apply. Enables the browser for this run only; nothing is written to .env."
+        ),
+    )
+    ag.add_argument("goal", help="what the run should achieve")
+    ag.add_argument("--url", default=None, help="starting URL (optional; the model may also navigate)")
+    ag.add_argument(
+        "--domain",
+        action="append",
+        default=None,
+        help="allowed domain for the session (repeatable; default any public host)",
+    )
+    ag.add_argument("--max-decisions", type=int, default=None, help="decision cap for this run")
+    ag.add_argument(
+        "--review-acknowledged",
+        action="store_true",
+        help="confirm you reviewed uncertain effects/interrupted jobs in the recovery report",
+    )
+    ag.add_argument("--pretty", action="store_true")
 
     q = sub.add_parser("search", help="search the live web")
     q.add_argument("query")
@@ -1453,6 +1527,8 @@ def main(argv: list[str] | None = None) -> int:
             return _serve_tray_quickstart(args)
         if args.command == "skills":
             return _run_skills_command(args)
+        if args.command == "agent":
+            return asyncio.run(_run_agent(args))
         if args.command == "cache":
             return asyncio.run(_run_cache(args))
         if args.command == "tokens":

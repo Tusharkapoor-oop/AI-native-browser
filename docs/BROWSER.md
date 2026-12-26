@@ -36,6 +36,30 @@ generates a one-time key printed once on stderr (never put in a URL). The key is
 also the MCP bearer token; on a loopback bind the dashboard itself opens without
 sign-in.
 
+To install for a Windows desktop (virtual environment, browser extra, Chromium,
+Start Menu shortcut) run this from a checkout:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+```
+
+To let a local model plan and drive the browser itself, point WebLens at any
+OpenAI-compatible endpoint and run one goal (one-shot, no server needed):
+
+```powershell
+$env:WEBLENS_LLM_BASE_URL = 'http://127.0.0.1:11434/v1'   # Ollama example
+$env:WEBLENS_LLM_MODEL = 'qwen2.5:7b'
+weblens agent "Summarize the first heading" --url https://example.com
+```
+
+`weblens agent` enables the browser for that process only (nothing is written to
+`.env`), creates a session for the `default` tenant, runs the same bounded
+decision loop described below and prints its JSON status and step record. It
+exits `0` only for `ok`, `2` when no LLM endpoint is configured (before creating
+any session) and `1` for every other status. `--domain example.com` narrows the
+allowlist, `--max-decisions N` caps the run, and `--review-acknowledged`
+confirms a `needs_review` recovery report was read.
+
 Or opt in by hand on any platform:
 
 ```bash
@@ -52,7 +76,7 @@ weblens serve --http --profile full
 Playwright is an optional extra:
 
 ```bash
-pip install 'ai-native-browser[browser]'
+pip install 'weblens[browser]'
 playwright install chromium
 ```
 
@@ -255,7 +279,7 @@ The opt-in browser includes a request-level ad/tracker content filter:
     `challenge_reported` with vendor labels `recaptcha` (reddit.com) and
     `cloudflare` (indeed.com) — never solved or bypassed. Across all 12 sites,
     81 requests matched the filter and 76 were aborted at the engine's route
-    handler. Report: `benchmarks/results/adblock_live_probe.json`.
+    handler. Report: `weblens/benchmarks/results/adblock_live_probe.json`.
   - Worldwide run with seven local lists on 2026-12-25T20:29Z (EasyList,
     EasyPrivacy, PGL adservers, uBlock Origin filters/privacy/quickfixes/
     badware; 124,235 local rules loaded alongside the snapshot, no filter
@@ -273,7 +297,7 @@ The opt-in browser includes a request-level ad/tracker content filter:
     requests are static subresources aborted earlier by the
     static-subresource boundary). `ok` means visible text was observed, not
     HTTP 2xx. Report:
-    `benchmarks/results/adblock_live_probe_worldwide.json` (per-list
+    `weblens/benchmarks/results/adblock_live_probe_worldwide.json` (per-list
     sizes and SHA-256 digests, local paths withheld). A single run is an
     observation, not a deterministic test, and public sites change.
 - **Metrics** — `BrowserEngine.adblock_metrics()` returns bounded counters for
@@ -320,6 +344,21 @@ A default install keeps exactly its four read-only `core` tools.
 `browser_goal_run` never self-approves. A step that needs approval pauses the
 job with status `awaiting_approval`, `dispatched: false`, and returns the
 approval ticket (`action_hash`, `approval_id`, `expiry`) for a human to decide.
+
+### One-call agent goal
+
+| Tool | Purpose |
+|---|---|
+| `browser_agent_run` | Run a bounded goal → plan → act loop with the model configured by `WEBLENS_LLM_*` and return the loop summary in one call. |
+
+It creates a session when none is given (`allowed_domains`, optional start
+`url`), delegates to `run_decision_loop` and reports `not_configured` without
+creating a session when neither `WEBLENS_LLM_BASE_URL` nor `WEBLENS_LLM_MODEL`
+is set. `awaiting_approval` returns the ticket and leaves the session open so
+`browser_action_execute` can finish it; `blocked` stops on a challenge without
+invoking the model further. The tool is registered under the same three gates
+as every browser tool (flag on, `full` profile, stateful allowed) and does not
+depend on `WEBLENS_BROWSER_BACKGROUND_JOBS`.
 
 ### Manual takeover (handoff)
 
@@ -429,11 +468,10 @@ With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
   has a **screenshot** button for the selected session (lease required) that
   renders the PNG through a `data:` URL. On narrow windows (≤1100px) the
   activity feed moves to the top and empty states explain how to start a
-  session. With explicit `weblens serve --http` (no loopback local access), it
-  serves a static sign-in form; `POST /browser/api/login` exchanges the API key
-  for an opaque, HttpOnly, SameSite=Strict cookie held in process memory, and
-  `POST /browser/api/logout` revokes it. The key is never stored in the page or
-  placed in a URL.
+  session. Opened in a browser without a key, it serves a static sign-in form;
+  `POST /browser/api/login` exchanges the API key for an opaque, HttpOnly,
+  SameSite=Strict cookie held in process memory, and `POST /browser/api/logout`
+  revokes it. The key is never stored in the page or placed in a URL.
 - `GET /browser/api/sessions`
 - `GET /browser/api/activity?since=<cursor>&limit=<n>` — tenant-scoped copy of
   the bounded in-memory activity ring (`WEBLENS_BROWSER_ACTIVITY_MAX_EVENTS`,
@@ -448,11 +486,10 @@ With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
 - `POST /browser/api/screenshot` — PNG (JSON body), when the adapter renders one.
   Refused while secret fields exist or a sensitive action is pending.
 
-Every dashboard call needs a valid API key (or the loopback local-access
-admission described below). Every mutating dashboard call needs a
-`X-WebLens-CSRF` header and a same-origin `Origin`, with or without local
-access. The `Host` header is always checked against `WEBLENS_ALLOWED_HOSTS`,
-which closes the DNS-rebinding path into a loopback listener.
+Every mutating dashboard call needs three things: a valid API key, a
+`X-WebLens-CSRF` header, and a same-origin `Origin`. The `Host` header is
+checked against `WEBLENS_ALLOWED_HOSTS`, which closes the DNS-rebinding path into
+a loopback listener.
 
 The MCP HTTP auth middleware lets `/browser` and its subpaths reach that
 dashboard gate (refusing `..`, `.` segments and `//` shapes), so a browser
@@ -497,9 +534,8 @@ what is missing and pointing at `weblens tray`.
   start inside that overflow by default. The icon re-registers itself if
   Explorer restarts (`TaskbarCreated`).
 - The tray is pure standard library (`ctypes`, `weblens/tray.py`), strictly
-  opt-in, and only supported on Windows; on other platforms `--tray` prints
-  `tray icon unavailable: the WebLens tray icon is only supported on Windows`
-  and the server runs normally.
+  opt-in, and only supported on Windows; on other platforms `--tray` prints a
+  clear message and the server runs normally.
 - It needs an interactive desktop session. If the Windows shell refuses
   `Shell_NotifyIconW` (for example error 5, access denied, in a sandboxed or
   lower-integrity process), the Win32 error is reported on stderr and the HTTP
@@ -512,7 +548,7 @@ what is missing and pointing at `weblens tray`.
 Every skill is a short, tool-accurate playbook: when to use it, the tools in
 order, how to verify, and the guardrails that never bend (untrusted page text,
 no CAPTCHA solving, no credentials typed by the model, approval for every click
-and submit, honest `semantic_status`). The catalog (18 skills: 14 browser, 4
+and submit, honest `semantic_status`). The catalog (19 skills: 15 browser, 4
 research) lives in `src/weblens/skills.py` and is surfaced three ways:
 
 1. **MCP prompts** — `prompts/list` / `prompts/get` on any MCP client. Browser
@@ -550,6 +586,7 @@ research) lives in `src/weblens/skills.py` and is surfaced three ways:
 | `browser_handle_challenge` | browser | Recognise challenge flags/vendors, report `blocked`, never bypass. |
 | `browser_checkout` | browser | Cart and checkout steps; read totals; stop before payment until confirmed. |
 | `browser_background_goal` | browser | Submit an ordered step plan, poll status, cancel, resume approvals. |
+| `browser_agent_goal` | browser | Hand a whole goal to `browser_agent_run` / `weblens agent` with `WEBLENS_LLM_*`; review tickets, handoff on login, stop at challenges. |
 | `browser_supervised_operator` | browser | Use the tray/dashboard live activity feed and approvals panel. |
 | `browser_extract_structured_data` | browser | Read a rendered table, list or card set into records without inventing missing cells. |
 | `browser_compare_pages` | browser | Multiple sessions side by side, scrolling tables, quoting claims. |
@@ -590,8 +627,12 @@ hash is omitted because it is derived from the secret value.
 ## Provider-neutral decision loop
 
 `weblens.browser.decision.run_decision_loop(runtime, tenant, session_id, lease,
-goal, provider)` is a bounded Python API (no MCP tool) that lets a provider
-propose steps while the runtime remains the only authority:
+goal, provider)` is a bounded loop that lets a provider propose steps while the
+runtime remains the only authority. It is exposed as the Python API below, as
+the `weblens agent` CLI command and as the MCP `browser_agent_run` tool (both
+in `browser/agent.py`, which builds the provider from `WEBLENS_LLM_*`, creates
+or reuses a session, navigates to an optional start URL and closes the provider
+it owns):
 
 ```python
 from weblens.browser.decision import CallableProvider, Decision, run_decision_loop
@@ -664,7 +705,9 @@ Contract details:
   `aclose()` (or use `async with`). An injectable `httpx` transport makes it
   testable without a network.
 
-See `examples/provider_openai.py` for a runnable end-to-end script; local-model
+`weblens agent "<goal>" --url <start>` and the MCP `browser_agent_run` tool use
+this provider from `WEBLENS_LLM_*` in the process environment (not `.env`).
+See `examples/provider_openai.py` for the raw Python API version; local-model
 support requires only an OpenAI-compatible endpoint (no model-specific code).
 
 ## Configuration
@@ -727,13 +770,13 @@ is reported as `blocked`; it is never worked around.
 
 ## Seeded local benchmark
 
-`benchmarks/browser_benchmark.py` runs 30 seeded deterministic
+`weblens/benchmarks/browser_benchmark.py` runs 30 seeded deterministic
 local-fixture tasks per scenario per arm against one `127.0.0.1` origin: the
 governed runtime versus a direct Playwright script. Both controllers are
 scripted (tokens = 0), the browser is warm, one warm-up round is discarded, and
 the arms run in alternating order by seed to avoid a simple time-order
 confound. Environment: Python 3.14.0, Windows-11-10.0.26300-SP0, Playwright
-1.65.3. Results: `benchmarks/results/browser_benchmark.{json,md}`.
+1.65.3. Results: `weblens/benchmarks/results/browser_benchmark.{json,md}`.
 
 | scenario | metric | governed | naive Playwright |
 | --- | --- | --- | --- |
@@ -749,6 +792,7 @@ confound. Environment: Python 3.14.0, Windows-11-10.0.26300-SP0, Playwright
 | crash_recovery | interrupted effect surfaced | 100% | n/a (no journal) |
 
 ```bash
+cd weblens
 python benchmarks/browser_benchmark.py --seeds 30
 ```
 
@@ -770,12 +814,13 @@ without replaying it. No comparative leadership claim is made.
 | `browser/engine.py` | `BrowserAdapter` protocol, hardened Chromium engine, pinned egress proxy, deterministic fake. |
 | `browser/adblock.py` | Adblock Plus/uBO-style request + cosmetic filter engine and bundled-snapshot loader. |
 | `data/adblock/` | Bundled EasyList/EasyPrivacy-derived snapshot (gzip data + provenance + `NOTICE.md` licence). |
-| `benchmarks/build_adblock_snapshot.py` | Offline maintainer script that regenerates the bundled snapshot. |
-| `examples/adblock_live_probe.py` | Opt-in live probe over public sites with bundled lists or a local filter list. |
+| `weblens/benchmarks/build_adblock_snapshot.py` | Offline maintainer script that regenerates the bundled snapshot. |
+| `weblens/examples/adblock_live_probe.py` | Opt-in live probe over public sites with bundled lists or a local filter list. |
 | `browser/runtime.py` | Sessions, leases, policy, budgets, approvals, verification, handoff, recovery hooks. |
 | `browser/jobs.py` | Background goal runner; stops on `awaiting_approval`/blocked/unverified. |
 | `browser/journal.py` | Secret-free JSONL task journal and uncertain-effect recovery report. |
 | `browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
+| `browser/agent.py` | One-call goal runner shared by `weblens agent` and the MCP `browser_agent_run` tool; LLM env check, session lifecycle, provider ownership. |
 | `browser/providers.py` | OpenAI-compatible decision provider adapter (strict JSON, bounded retries, credential isolation). |
 | `browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `doctor`. |
 | `browser/dashboard.py` | Authenticated Starlette watch/approve surface, live activity feed and loopback local access. |
@@ -784,33 +829,34 @@ without replaying it. No comparative leadership claim is made.
 | `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `net/browser_proxy.py` | Loopback egress proxy used by Chromium (pinned DNS/SSRF validation). |
 | `mcp_server.py` | `_install_browser_tools` — opt-in registration; `_install_skill_prompts` — skill prompts. |
-| `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
+| `weblens/benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
 
 ## Tests
 
 ```bash
-pytest tests/test_browser_engine.py \
-       tests/test_browser_adblock.py \
-       tests/test_browser_out_of_scope.py \
-       tests/test_browser_runtime.py \
-       tests/test_browser_jobs.py \
-       tests/test_browser_handoff.py \
-       tests/test_browser_recovery.py \
-       tests/test_browser_decision.py \
-       tests/test_browser_dashboard.py \
-       tests/test_browser_activity.py \
-       tests/test_tray.py \
-       tests/test_tray_desktop.py \
-       tests/test_browser_mcp.py \
-       tests/test_skills.py
+pytest weblens/tests/test_browser_engine.py \
+       weblens/tests/test_browser_adblock.py \
+       weblens/tests/test_browser_out_of_scope.py \
+       weblens/tests/test_browser_runtime.py \
+       weblens/tests/test_browser_jobs.py \
+       weblens/tests/test_browser_handoff.py \
+       weblens/tests/test_browser_recovery.py \
+       weblens/tests/test_browser_decision.py \
+       weblens/tests/test_browser_agent.py \
+       weblens/tests/test_browser_dashboard.py \
+       weblens/tests/test_browser_activity.py \
+       weblens/tests/test_tray.py \
+       weblens/tests/test_tray_desktop.py \
+       weblens/tests/test_browser_mcp.py \
+       weblens/tests/test_skills.py
 
 # live Chromium suites (real browser binary required; set PLAYWRIGHT_BROWSERS_PATH
 # when Chromium lives in a non-default cache)
-WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
-       tests/test_browser_live_security.py \
-       tests/test_browser_hostile_live.py \
-       tests/test_browser_adblock_live.py \
-       tests/test_browser_dashboard_live.py
+WEBLENS_LIVE_BROWSER=1 pytest weblens/tests/test_browser_optional.py \
+       weblens/tests/test_browser_live_security.py \
+       weblens/tests/test_browser_hostile_live.py \
+       weblens/tests/test_browser_adblock_live.py \
+       weblens/tests/test_browser_dashboard_live.py
 ```
 
 `test_browser_engine.py` runs the real engine against a stub Playwright, so the

@@ -26,7 +26,7 @@ browser surface is actually available. For a local model that cannot read MCP
 prompts, print a playbook and paste it into the system prompt instead:
 
 ```bash
-weblens skills                      # list all 18 playbooks
+weblens skills                      # list all 19 playbooks
 weblens skills browser_scroll_long_page
 ```
 

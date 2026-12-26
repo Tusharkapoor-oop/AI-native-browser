@@ -1,12 +1,13 @@
 # Skills for local LLMs
 
-WebLens ships a catalog of **18 built-in skills** — short, tool-accurate
+WebLens ships a catalog of **19 built-in skills** — short, tool-accurate
 playbooks that teach any MCP-speaking or OpenAI-compatible model how to drive
 the browser safely: connect from Ollama / LM Studio / llama.cpp, open a page,
 scroll a long article, read its paragraphs, fill and submit a form, walk a job
 application, triage and reply to webmail, hand a login or CAPTCHA to a human,
 report a challenge, extract structured data, compare pages, run a background
-goal, and research with citations.
+goal, hand a whole goal to the built-in decision loop, and research with
+citations.
 
 A skill is plain text plus metadata. It grants no permission and bypasses no
 boundary; the guardrails are enforced inside `BrowserRuntime`, not in the
@@ -14,7 +15,7 @@ prompt. The catalog lives in `src/weblens/skills.py`.
 
 ## The catalog
 
-### Browser skills (14)
+### Browser skills (15)
 
 Listed only when the browser surface actually exists: `--profile full`,
 `WEBLENS_BROWSER_AGENT_ENABLED=true`, and stateful tools allowed. A client is
@@ -33,6 +34,7 @@ never offered a workflow whose tools are absent.
 | `browser_handle_challenge` | A page reports `challenge=true`, `semantic_status=blocked` or a vendor (recaptcha/cloudflare/...). | `browser_observe`, `browser_handoff_begin`, `browser_handoff_end`, `browser_session_close` |
 | `browser_checkout` | Adding to a cart, reviewing an order, or an explicitly approved purchase. | `browser_observe`, `browser_action_prepare`, `browser_action_execute` |
 | `browser_background_goal` | A known sequence of steps should keep running while the client polls. | `browser_goal_run`, `browser_goal_status`, `browser_goal_list`, `browser_goal_cancel` |
+| `browser_agent_goal` | The steps are not known ahead of time and a model configured with `WEBLENS_LLM_*` should propose each step (via `browser_agent_run` or `weblens agent`). | `browser_agent_run`, `browser_action_execute`, `browser_session_close` |
 | `browser_supervised_operator` | A person wants to watch the run or approve a pending action. | `browser_session_list`, `browser_handoff_begin`, `browser_handoff_end` |
 | `browser_extract_structured_data` | The page shows a table, dashboard, listing or repeated cards that must be read as records. | `browser_session_create`, `browser_navigate`, `browser_observe`, `browser_action_prepare`, `browser_action_execute`, `browser_session_close` |
 | `browser_compare_pages` | Comparing options across sites that need a real browser. | `browser_session_create`, `browser_navigate`, `browser_observe`, `browser_action_prepare`, `browser_action_execute`, `browser_session_close` |
@@ -86,8 +88,8 @@ Client configs are in [`examples/clients/`](../examples/clients/README.md).
 ### 2. CLI text (for local models that do not speak MCP prompts)
 
 ```bash
-weblens skills                                # list all 18 (name, category, description)
-weblens skills --category browser             # 14 browser playbooks
+weblens skills                                # list all 19 (name, category, description)
+weblens skills --category browser             # 15 browser playbooks
 weblens skills browser_email_reply            # print one playbook as plain text
 weblens skills --json --pretty                # machine-readable catalog
 weblens skills browser_apply_to_job --json    # one skill as JSON
