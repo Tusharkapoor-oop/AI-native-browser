@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "weblens": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "C:\\path\\to\\ai-native-browser",
+        "weblens",
+        "serve",
+        "--profile",
+        "full"
+      ],
+      "env": {
+        "WEBLENS_BROWSER_AGENT_ENABLED": "true",
+        "WEBLENS_BROWSER_DASHBOARD_ENABLED": "true",
+        "WEBLENS_API_KEYS": "{\"local\":\"replace-with-a-long-random-key\"}"
+      }
+    }
+  }
+}

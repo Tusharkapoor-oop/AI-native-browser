@@ -8,7 +8,8 @@ takes focus, and can be watched on demand at `http://127.0.0.1:<port>/browser`.
 Every action returns evidence, not a guess.
 
 It is **off by default**. Nothing here is active until you set
-`WEBLENS_BROWSER_AGENT_ENABLED=true`.
+`WEBLENS_BROWSER_AGENT_ENABLED=true`, or start the explicit one-command desktop
+mode with `weblens tray` (browser agent + dashboard + full MCP profile).
 
 ## Why this exists
 
@@ -34,34 +35,69 @@ one-use `approval_id`, an `action_hash`, and an `expiry` — nothing is dispatch
 pip install -e ".[dev,browser]"
 playwright install chromium
 
-# 2. Enable the browser tools (and optionally the watch UI)
+# 2. One command (Windows): tray icon + live activity dashboard + full browser
+#    MCP tools. No env flags needed. If --token / WEBLENS_API_KEYS is unset a
+#    one-time sign-in key is generated and printed once on stderr (never in a URL).
+weblens tray --port 8765
+#    -> WebLens tray: dashboard http://127.0.0.1:8765/browser | MCP .../mcp (profile full)
+#    -> one-time sign-in key (shown once, also the MCP bearer token): wl_...
+#    Click the tray icon to open the live activity dashboard; copy the MCP URL and
+#    the printed key into your LLM client.
+
+# 3. See what the model can be taught: list and print the built-in skills (16 playbooks).
+weblens skills
+weblens skills browser_apply_to_job
+
+# Alternative without the tray (any OS): set the flags yourself, then serve.
 #    PowerShell: use $env:NAME="value" instead of export.
 export WEBLENS_BROWSER_AGENT_ENABLED=true
 export WEBLENS_BROWSER_DASHBOARD_ENABLED=true
 export WEBLENS_API_KEYS='{"me":"a-long-api-key"}'
-
-# 3. Run the HTTP server (MCP at /mcp; watch UI at /browser: sign in with your API key)
 weblens serve --http --profile full
-
-# Windows only, optional: add a system-tray icon whose menu opens the live
-# activity dashboard in a chromeless Edge/Chrome app window (off unless --tray).
+#    With the dashboard mounted, the server prints
+#    "live activity dashboard: http://127.0.0.1:8765/browser (sign in with your API key)".
+#    Add --tray to also place the Windows notification-area icon (requires --http).
 weblens serve --http --profile full --tray
 ```
 
 The `/browser` dashboard includes a live **AI activity** timeline (polling
 `/browser/api/activity` every 1.5s) that shows each agent step as it happens:
-navigate, scroll (`scroll down 800 px`), read (chars, paragraph count and a
-redacted excerpt you can click to expand), type/click/submit/select/press with
-their target, best-effort intent tags (`email`, `application`, `sign-in`,
-`purchase`), prepare, approve, execute with its semantic status, handoff,
-challenge detections and adblock counters. Filter buttons (navigate/read/
-actions/approvals/alerts), a text search box and click-to-expand excerpts make
-it easy to follow. The tray icon only ever holds the loopback dashboard URL —
-never API keys or session leases. The tray is opt-in and requires `--http`
-(`weblens serve --tray` without `--http` exits 2 with a message), and it needs
-an interactive Windows desktop session; if the shell denies `Shell_NotifyIconW`
-(for example error 5 in a sandboxed or lower-integrity process) the error is
-reported and the HTTP server keeps running without an icon.
+navigate, scroll (`scroll down 800 px` / `scroll up …`), read (chars, paragraph
+count and a redacted excerpt you can click to expand), type/click/submit/select/
+press with their target, best-effort intent tags (`email`, `application`,
+`sign-in`, `purchase`), prepare, approve, execute with its semantic status,
+handoff, challenge detections and adblock counters. Filter buttons
+(navigate/read/scroll/actions/approvals/alerts), a text search box and
+click-to-expand excerpts make it easy to follow. The tray icon only ever holds
+the loopback dashboard URL — never API keys or session leases. The tray is
+opt-in and requires `--http` (`weblens serve --tray` without `--http` exits 2
+with a message naming the missing requirements), and it needs an interactive
+Windows desktop session; if the shell denies `Shell_NotifyIconW` (for example
+error 5 in a sandboxed or lower-integrity process) the error is reported and
+the HTTP server keeps running without an icon.
+
+### Skills for local LLMs
+
+The server ships 16 built-in playbooks (13 browser + 3 research) — scroll and
+read long pages, follow links, fill forms, complete job applications, triage
+and reply to webmail, hand off a login or CAPTCHA, handle challenges, walk a
+checkout, run background goals, supervise from the dashboard, compare pages,
+plus evidence-first research and site crawling. Each skill names the exact
+tools, ordered steps, verification and the guardrails that never bend.
+
+- **MCP prompts**: any MCP client (Claude Desktop, Cline, Roo, Continue, or a
+  local-model MCP bridge) can `prompts/list` and `prompts/get` them. Browser
+  skills are listed only when the browser surface is actually available
+  (`--profile full`, browser agent on, stateful tools allowed), so a client is
+  never offered a workflow whose tools are absent.
+- **CLI for non-MCP local models** (Ollama, LM Studio, llama.cpp):
+  `weblens skills` lists them, `weblens skills <name>` prints one as plain
+  text, `weblens skills --category browser --json` is machine-readable.
+- **Server instructions** point the model at the workflow:
+  `browser_session_create` → `browser_navigate` → `browser_observe` →
+  `browser_action_prepare` → approval → `browser_action_execute`.
+
+See [docs/SKILLS.md](docs/SKILLS.md) for the catalog and local-LLM recipes.
 
 Optional extras: `[browser]` (Playwright), `[pdf]` (PyMuPDF PDF extraction),
 `[redis]` (Redis cache backend), `[hybrid]` (local hybrid retrieval), `[dev]`
@@ -134,7 +170,8 @@ cannot disable any of them from a tool argument.
     streaming. It is a control surface, not a remote desktop. Its live AI
     activity timeline is an in-memory, tenant-scoped, bounded ring of redacted
     step events (never secrets, never written to disk); on Windows the opt-in
-    `serve --http --tray` icon opens that dashboard and never carries a key.
+    `serve --http --tray` (or one-command `weblens tray`) icon opens that
+    dashboard and never carries a key.
 12. **Recovery** — the optional task journal stores only secret-free metadata
     (no leases, approval ids, typed values, predicates, cookies or page text;
     URLs are redacted; sensitive action hashes are omitted). A restart fences
@@ -352,7 +389,8 @@ pytest tests --cov=weblens --cov-report=term-missing --cov-fail-under=90
 
 # real headless Chromium (needs `playwright install chromium`)
 WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
-    tests/test_browser_live_security.py tests/test_browser_hostile_live.py
+    tests/test_browser_live_security.py tests/test_browser_hostile_live.py \
+    tests/test_browser_dashboard_live.py
 ```
 
 The suite covers the real engine against a stub Playwright (proxy wiring, context
@@ -419,7 +457,9 @@ without replaying it. No comparative leadership claim is made.
 | `src/weblens/browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `weblens doctor`. |
 | `src/weblens/browser/dashboard.py` | Authenticated Starlette watch/approve/handoff surface. |
 | `src/weblens/browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
-| `src/weblens/mcp_server.py` | `_install_browser_tools` — opt-in MCP registration. |
+| `src/weblens/tray.py` | Opt-in Windows notification-area icon (ctypes only): URL, menu, launcher, Quit bridge. |
+| `src/weblens/skills.py` | Built-in skill catalog (agent playbooks) exposed as MCP prompts and `weblens skills`. |
+| `src/weblens/mcp_server.py` | `_install_browser_tools` — opt-in MCP registration; `_install_skill_prompts` — skill prompts. |
 | `src/weblens/net/browser_proxy.py` | Loopback egress proxy used by Chromium. |
 | `src/weblens/net/ssrf.py` | Destination policy / blocked IP rules. |
 | `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
@@ -437,7 +477,9 @@ out of scope for this package.
 This is a working v0.3.0 implementation, not a claim of comparative leadership.
 
 - Core runtime, egress hardening, approval binding, goal runner, handoff,
-  dashboard, redaction, MCP surface, secret-free crash recovery journal,
+  dashboard (with the live AI activity timeline), tray companion, skill
+  catalog / MCP prompts (16 playbooks), redaction, MCP surface, secret-free
+  crash recovery journal,
   provider-neutral bounded decision loop, OpenAI-compatible decision provider
   (`weblens.browser.providers`), readiness diagnostics
   (`weblens.browser.readiness`, surfaced by `weblens doctor`), and the offline

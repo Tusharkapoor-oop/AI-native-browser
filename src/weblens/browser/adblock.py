@@ -29,7 +29,7 @@ import gzip
 import json
 import re
 import zlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
@@ -166,7 +166,12 @@ _TOKEN_CHARS_RE = re.compile(r"[A-Za-z0-9_./%=&@?:-]+")
 
 MAX_FILTER_LIST_BYTES = 10 * 1024 * 1024
 MAX_FILTER_LINES = 200_000
-MAX_GENERIC_RULES = 3_000
+# Generic network rules are matched through a 4-character token prefix index
+# (see ``_GenericRuleIndex``), so the cap can cover complete mainstream lists
+# (EasyList + EasyPrivacy + uBO + PGL load ~5.8k generic rules) without paying
+# a linear scan per request.
+MAX_GENERIC_RULES = 10_000
+_GENERIC_TOKEN_PREFIX_LEN = 4
 MAX_REGEX_RULES = 1_000
 MAX_EXCEPTION_RULES = 3_000
 MAX_GENERIC_COSMETIC = 20_000
@@ -792,6 +797,16 @@ class NetworkRule:
     important: bool = False
     raw: str = ""
 
+    @property
+    def site_specific(self) -> bool:
+        """True when a ``$domain=`` option binds the rule to listed pages.
+
+        uBlock Origin's ``$genericblock`` disables rules that apply to every
+        site (including hostname rules such as ``||ads.example^``); rules with
+        a ``$domain=`` restriction stay active.
+        """
+        return bool(self.include_domains or self.exclude_domains)
+
     def matches(
         self,
         *,
@@ -845,6 +860,51 @@ class NetworkRule:
 
 
 @dataclass(frozen=True, slots=True)
+class _GenericRuleIndex:
+    """Token-prefix bucket index for generic network rules.
+
+    Every rule's ``token`` is a literal substring any matching URL must
+    contain. Rules with a token of at least ``_GENERIC_TOKEN_PREFIX_LEN``
+    characters are bucketed by the token's leading N characters, so a lookup
+    only tests rules whose bucket prefix occurs in the URL. Rules with no
+    usable token stay in ``short`` and are always scanned. This keeps matching
+    complete filter lists fast without changing rule semantics.
+    """
+
+    buckets: dict[str, tuple[NetworkRule, ...]]
+    short: tuple[NetworkRule, ...]
+
+    @classmethod
+    def build(cls, rules: Iterable[NetworkRule]) -> _GenericRuleIndex:
+        buckets: dict[str, list[NetworkRule]] = {}
+        short: list[NetworkRule] = []
+        for rule in rules:
+            token = rule.token
+            if len(token) >= _GENERIC_TOKEN_PREFIX_LEN:
+                buckets.setdefault(token[:_GENERIC_TOKEN_PREFIX_LEN], []).append(rule)
+            else:
+                short.append(rule)
+        return cls(
+            buckets={key: tuple(value) for key, value in buckets.items()},
+            short=tuple(short),
+        )
+
+    def candidates(self, url_lower: str) -> Iterable[NetworkRule]:
+        if self.buckets and len(url_lower) >= _GENERIC_TOKEN_PREFIX_LEN:
+            seen: set[str] = set()
+            width = _GENERIC_TOKEN_PREFIX_LEN
+            for index in range(len(url_lower) - width + 1):
+                gram = url_lower[index : index + width]
+                if gram in seen:
+                    continue
+                seen.add(gram)
+                bucket = self.buckets.get(gram)
+                if bucket:
+                    yield from bucket
+        yield from self.short
+
+
+@dataclass(frozen=True, slots=True)
 class CosmeticRule:
     selector: str
     include_domains: tuple[str, ...] = ()
@@ -865,8 +925,10 @@ class CosmeticExemptRule:
 
     ``@@||site^$generichide`` (ABP) / ``$ghide`` (uBO) suppresses generic
     cosmetic selectors, ``$elemhide`` / ``$ehide`` suppresses all cosmetic
-    hiding, and ``$specifichide`` / ``$shide`` suppresses only domain-specific
-    selectors. These rules never change network request blocking.
+    hiding, ``$specifichide`` / ``$shide`` suppresses only domain-specific
+    selectors, and ``$genericblock`` disables generic network rules for pages
+    on the site (host-specific block rules still apply). Cosmetic switches
+    never change network request blocking.
     """
 
     host: str | None = None
@@ -875,6 +937,7 @@ class CosmeticExemptRule:
     generichide: bool = False
     elemhide: bool = False
     specifichide: bool = False
+    genericblock: bool = False
     raw: str = ""
 
     def applies_to(self, candidates: tuple[str, ...]) -> bool:
@@ -1155,9 +1218,11 @@ class AdBlocker:
         self._filter_host_blocks: set[str] = set()
         self._block_host_rules: dict[str, list[NetworkRule]] = {}
         self._block_generic_rules: list[NetworkRule] = []
+        self._block_generic_index: _GenericRuleIndex | None = None
         self._block_regex_rules: list[NetworkRule] = []
         self._exception_host_rules: dict[str, list[NetworkRule]] = {}
         self._exception_generic_rules: list[NetworkRule] = []
+        self._exception_generic_index: _GenericRuleIndex | None = None
         self._exception_regex_rules: list[NetworkRule] = []
 
         self._cosmetic_generic_rules: list[CosmeticRule] = []
@@ -1173,6 +1238,7 @@ class AdBlocker:
         self._cosmetic_exempt_rules: list[CosmeticExemptRule] = []
         self._cosmetic_cache: dict[str, str] = {}
         self._cosmetic_exempt_cache: dict[str, dict[str, bool]] = {}
+        self._generic_block_cache: dict[str, bool] = {}
         self._generic_cosmetic_cache: str | None = None
         self._filter_generic_cosmetic_count = 0
         self._filter_domain_cosmetic_count = 0
@@ -1212,6 +1278,8 @@ class AdBlocker:
             self._collect_badfilter_signatures(text)
         for text in filter_texts:
             self._load_filter_text(text)
+        self._block_generic_index = _GenericRuleIndex.build(self._block_generic_rules)
+        self._exception_generic_index = _GenericRuleIndex.build(self._exception_generic_rules)
 
         self.blocked = frozenset(self._explicit_blocked | self._filter_host_blocks)
         self.filter_list_rules = (
@@ -1360,19 +1428,20 @@ class AdBlocker:
                 self._add_network_rule(rule)
 
     def _parse_cosmetic_exempt_line(self, line: str) -> bool:
-        """Parse a cosmetic-toggle exception; return True when consumed.
+        """Parse a site-switch exception; return True when consumed.
 
-        Only ``@@`` rules whose options are cosmetic switches (optionally with
-        the resource-type/party options uBO emits alongside them) and whose
-        pattern is ``*`` or a host-only ``||host^`` are accepted. Anything else
-        returns False so the normal network parser handles or skips the line.
+        Only ``@@`` rules whose options are cosmetic switches or
+        ``$genericblock`` (optionally with the resource-type/party options uBO
+        emits alongside them) and whose pattern is ``*`` or a host-only
+        ``||host^`` are accepted. Anything else returns False so the normal
+        network parser handles or skips the line.
         """
         if not line.startswith("@@"):
             return False
         pattern, options = _split_pattern_options(line[2:].strip())
         if not options:
             return False
-        generichide = elemhide = specifichide = False
+        generichide = elemhide = specifichide = genericblock = False
         include_domains: list[str] = []
         exclude_domains: list[str] = []
         for raw_option in options.split(","):
@@ -1400,17 +1469,19 @@ class AdBlocker:
                 elemhide = True
             elif key in {"specifichide", "shide"}:
                 specifichide = True
+            elif key == "genericblock":
+                genericblock = True
             elif (
                 key == "all"
                 or key in _TYPE_OPTION_MAP
                 or key in {"third-party", "3p", "first-party", "1p", "important"}
             ):
                 # uBO emits ``@@*$ghide,xhr,domain=...``; the type option does
-                # not change the cosmetic decision, so it is ignored here.
+                # not change the site-switch decision, so it is ignored here.
                 continue
             else:
                 return False
-        if not (generichide or elemhide or specifichide):
+        if not (generichide or elemhide or specifichide or genericblock):
             return False
         host: str | None
         if pattern in {"*", ""}:
@@ -1439,6 +1510,7 @@ class AdBlocker:
                 generichide=generichide,
                 elemhide=elemhide,
                 specifichide=specifichide,
+                genericblock=genericblock,
                 raw=line,
             )
         )
@@ -1679,7 +1751,7 @@ class AdBlocker:
             self._cosmetic_domain_rules.setdefault(domain, []).append(rule)
 
     @staticmethod
-    def _matched_domain(host: str, domains: frozenset[str]) -> str:
+    def _matched_domain(host: str, domains: Set[str]) -> str:
         """Return the matching domain suffix on label boundaries, else ``""``."""
         if host in domains:
             return host
@@ -1696,10 +1768,11 @@ class AdBlocker:
     def _first_match(
         self,
         host_rules: dict[str, list[NetworkRule]],
-        generic_rules: list[NetworkRule],
+        generic_rules: _GenericRuleIndex | list[NetworkRule],
         regex_rules: list[NetworkRule],
         *,
         important_only: bool = False,
+        include_generic: bool = True,
         **kwargs: Any,
     ) -> NetworkRule | None:
         url_lower = kwargs["url_lower"]
@@ -1707,11 +1780,20 @@ class AdBlocker:
             for rule in host_rules.get(candidate, ()):
                 if important_only and not rule.important:
                     continue
+                if not include_generic and not rule.site_specific:
+                    continue
                 if rule.token and rule.token not in url_lower:
                     continue
                 if rule.matches(**kwargs):
                     return rule
-        for rule in generic_rules:
+        if not include_generic:
+            return None
+        candidates: Iterable[NetworkRule] = (
+            generic_rules.candidates(url_lower)
+            if isinstance(generic_rules, _GenericRuleIndex)
+            else generic_rules
+        )
+        for rule in candidates:
             if important_only and not rule.important:
                 continue
             if rule.token and rule.token not in url_lower:
@@ -1807,9 +1889,14 @@ class AdBlocker:
             "page_candidates": _host_candidates(page_host) if page_host else (),
         }
 
+        genericblock_disabled = bool(page_host) and self.generic_block_disabled(page_host)
+        if rtype == "document" and self.generic_block_disabled(host):
+            # The main-document request arrives before the page URL is
+            # updated, so the target host decides its own $genericblock state.
+            genericblock_disabled = True
         exc_host = self._first_match(
             self._exception_host_rules,
-            self._exception_generic_rules,
+            self._exception_generic_index or self._exception_generic_rules,
             self._exception_regex_rules,
             **keyword_args,
         )
@@ -1818,7 +1905,7 @@ class AdBlocker:
             if exc_important is None:
                 exc_important = self._first_match(
                     self._exception_host_rules,
-                    self._exception_generic_rules,
+                    self._exception_generic_index or self._exception_generic_rules,
                     self._exception_regex_rules,
                     important_only=True,
                     **keyword_args,
@@ -1826,9 +1913,10 @@ class AdBlocker:
             if exc_important is None:
                 important_block = self._first_match(
                     self._block_host_rules,
-                    self._block_generic_rules,
+                    self._block_generic_index or self._block_generic_rules,
                     self._block_regex_rules,
                     important_only=True,
+                    include_generic=not genericblock_disabled,
                     **keyword_args,
                 )
                 if important_block is None:
@@ -1836,17 +1924,22 @@ class AdBlocker:
                 return MatchResult(True, "important-rule", important_block.raw or important_block.pattern)
             return MatchResult(False, "exception", exc_important.raw or exc_important.pattern)
 
-        blocked_domain = self._matched_domain(host, self.blocked)
+        blocked_domain = self._matched_domain(host, self._explicit_blocked)
         if blocked_domain:
             return MatchResult(True, "host", blocked_domain)
-        if self._bundled_hosts:
-            bundled_domain = self._matched_domain(host, self._bundled_hosts)
-            if bundled_domain:
-                return MatchResult(True, "host", bundled_domain)
+        if not genericblock_disabled:
+            blocked_domain = self._matched_domain(host, self._filter_host_blocks)
+            if blocked_domain:
+                return MatchResult(True, "host", blocked_domain)
+            if self._bundled_hosts:
+                bundled_domain = self._matched_domain(host, self._bundled_hosts)
+                if bundled_domain:
+                    return MatchResult(True, "host", bundled_domain)
         rule = self._first_match(
             self._block_host_rules,
-            self._block_generic_rules,
+            self._block_generic_index or self._block_generic_rules,
             self._block_regex_rules,
+            include_generic=not genericblock_disabled,
             **keyword_args,
         )
         if rule is not None:
@@ -1900,6 +1993,26 @@ class AdBlocker:
             self._cosmetic_exempt_cache.clear()
         self._cosmetic_exempt_cache[candidate] = result
         return dict(result)
+
+    def generic_block_disabled(self, page_host: str) -> bool:
+        """True when ``$genericblock`` disables generic network rules on a page."""
+        candidate = _normalize_url_host(page_host)
+        if not candidate:
+            return False
+        if not any(rule.genericblock for rule in self._cosmetic_exempt_rules):
+            return False
+        cached = self._generic_block_cache.get(candidate)
+        if cached is not None:
+            return cached
+        candidates = _host_candidates(candidate)
+        disabled = any(
+            rule.genericblock and rule.applies_to(candidates)
+            for rule in self._cosmetic_exempt_rules
+        )
+        if len(self._generic_block_cache) >= MAX_COSMETIC_CACHE:
+            self._generic_block_cache.clear()
+        self._generic_block_cache[candidate] = disabled
+        return disabled
 
     def generic_cosmetic_skip_rules(self) -> list[dict[str, Any]]:
         """Site rules for which the generic cosmetic sheet must not be injected.

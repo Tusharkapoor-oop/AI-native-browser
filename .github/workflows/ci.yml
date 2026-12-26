@@ -63,7 +63,8 @@ jobs:
           pytest tests/test_browser_optional.py
           tests/test_browser_live_security.py
           tests/test_browser_hostile_live.py
-          tests/test_browser_adblock_live.py -q --timeout=180
+          tests/test_browser_adblock_live.py
+          tests/test_browser_dashboard_live.py -q --timeout=180
 
   package:
     name: Build wheel, fresh install, smoke test (ubuntu / Python 3.13)

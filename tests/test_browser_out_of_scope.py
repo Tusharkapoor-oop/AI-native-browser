@@ -63,7 +63,6 @@ def test_unsupported_filter_options_are_skipped_conservatively() -> None:
         filter_lists=(
             "||cdn.example.test^$removeparam=utm_source\n"
             "||cdn.example.test^$csp=script-src\n"
-            "||cdn.example.test^$genericblock\n"
             "||cdn.example.test^$match-case\n"
             "||cdn.example.test^$popup\n"
             "||cdn.example.test^$object-subrequest\n"

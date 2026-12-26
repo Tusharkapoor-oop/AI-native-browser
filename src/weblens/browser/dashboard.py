@@ -364,6 +364,7 @@ button.live-off{color:#8b949e}
 <button class="chip" data-cat="all" aria-pressed="true">all</button>
 <button class="chip" data-cat="nav" aria-pressed="false">navigate</button>
 <button class="chip" data-cat="read" aria-pressed="false">read</button>
+<button class="chip" data-cat="scroll" aria-pressed="false">scroll</button>
 <button class="chip" data-cat="action" aria-pressed="false">actions</button>
 <button class="chip" data-cat="approval" aria-pressed="false">approvals</button>
 <button class="chip" data-cat="alert" aria-pressed="false">alerts</button>
@@ -410,6 +411,7 @@ function kindLabel(e) {
 function category(e) {
   if (e.event === 'navigate') return 'nav';
   if (e.event === 'read') return 'read';
+  if (e.kind === 'scroll') return 'scroll';
   if (e.event === 'approval_requested') return 'approval';
   if (e.event === 'challenge' || e.event === 'blocked' || e.event === 'error') return 'alert';
   if (['action_prepared', 'action_executed', 'action_uncertain', 'screenshot'].includes(e.event)) return 'action';

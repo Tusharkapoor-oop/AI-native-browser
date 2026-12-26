@@ -24,6 +24,15 @@ There is no "success" without evidence. That is the whole design.
 ## Enable it
 
 ```bash
+# one command (Windows): browser tools + live dashboard + tray icon + full MCP profile.
+# Uses --token / WEBLENS_API_KEYS if set; otherwise generates a one-time sign-in key
+# and prints it once on stderr (never in a URL).
+weblens tray --port 8765
+```
+
+Or opt in by hand on any platform:
+
+```bash
 # minimum: browsing tools on, no dashboard
 export WEBLENS_BROWSER_AGENT_ENABLED=true
 
@@ -32,6 +41,8 @@ export WEBLENS_BROWSER_DASHBOARD_ENABLED=true
 export WEBLENS_API_KEYS='{"me":"a-long-api-key"}'
 
 weblens serve --http --profile full
+# when the dashboard is mounted the server prints where it is:
+#   live activity dashboard: http://127.0.0.1:8765/browser (sign in with your API key)
 ```
 
 Playwright is an optional extra:
@@ -401,8 +412,9 @@ With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
   requests, executed actions and their status, handoffs, challenge detections
   and adblock counters. The timeline polls
   `GET /browser/api/activity?since=<cursor>` every 1.5s, has a **live: on/off**
-  toggle, per-category filter buttons (navigate/read/actions/approvals/alerts),
-  a text search box and click-to-expand excerpts. Opened in a browser without a
+  toggle, per-category filter buttons
+  (navigate/read/scroll/actions/approvals/alerts), a text search box and
+  click-to-expand excerpts. Opened in a browser without a
   key, it serves a static sign-in form; `POST /browser/api/login` exchanges the
   API key for an opaque, HttpOnly, SameSite=Strict cookie held in process
   memory, and `POST /browser/api/logout` revokes it. The key is never stored in
@@ -437,8 +449,28 @@ free-form page JavaScript.
 
 ### System-tray icon (Windows, optional)
 
-`weblens serve --http --tray` (with the browser dashboard enabled and an API
-key configured) adds a notification-area icon:
+The shortest path is one command — no environment variables, no separate
+flags:
+
+```powershell
+weblens tray --port 8765
+```
+
+It enables the browser agent and the dashboard in memory, defaults the MCP
+profile to `full` so the browsing tools are registered, and adds the tray icon
+once uvicorn has bound the port. If `--token` was passed or `WEBLENS_API_KEYS`
+is configured, that key is used; otherwise a fresh random key is generated for
+this process and printed **once** on stderr (it is also the MCP bearer token;
+it is never written to disk, logs or the dashboard URL). The startup banner
+names both URLs:
+
+```
+WebLens tray: dashboard http://127.0.0.1:8765/browser | MCP http://127.0.0.1:8765/mcp (profile full)
+one-time sign-in key (shown once, also the MCP bearer token): wl_...
+```
+
+The equivalent explicit form is `weblens serve --http --tray` with the browser
+dashboard enabled and an API key configured:
 
 ```powershell
 $env:WEBLENS_BROWSER_AGENT_ENABLED = "true"
@@ -446,6 +478,9 @@ $env:WEBLENS_BROWSER_DASHBOARD_ENABLED = "true"
 $env:WEBLENS_API_KEYS = '{"default":"<your-key>"}'
 weblens serve --http --port 8765 --tray
 ```
+
+If a precondition is missing, `serve --http --tray` exits 2 with a message that
+names only what is missing and points at `weblens tray`.
 
 - **Left click** or **Open WebLens live activity** opens
   `http://127.0.0.1:<port>/browser` in a chromeless Edge/Chrome `--app=`
@@ -463,6 +498,53 @@ weblens serve --http --port 8765 --tray
   `Shell_NotifyIconW` (for example error 5, access denied, in a sandboxed or
   lower-integrity process), the reported error includes the Win32 code and
   that hint, and the HTTP server keeps running without an icon.
+
+## Skills and MCP prompts (for local LLMs)
+
+Every skill is a short, tool-accurate playbook: when to use it, the tools in
+order, how to verify, and the guardrails that never bend (untrusted page text,
+no CAPTCHA solving, no credentials typed by the model, approval for every click
+and submit, honest `semantic_status`). The catalog lives in
+`src/weblens/skills.py` and is surfaced three ways:
+
+1. **MCP prompts** — `prompts/list` / `prompts/get` on any MCP client. Browser
+   skills are listed only when the browser surface actually exists
+   (`--profile full`, `WEBLENS_BROWSER_AGENT_ENABLED=true`, stateful tools
+   allowed), so a client is never offered a workflow whose tools are absent.
+   Research skills are available in every profile.
+2. **CLI** — for local models that do not speak MCP prompts:
+
+   ```bash
+   weblens skills                              # name, category, one-line description
+   weblens skills --category browser           # only browser playbooks
+   weblens skills browser_scroll_long_page     # full plain-text playbook
+   weblens skills --json  /  weblens skills <name> --json [--pretty]
+   ```
+
+3. **Server instructions** — the MCP `initialize` instructions point the model
+   at the browser workflow and the skill names.
+
+| Skill | Category | What it teaches |
+|---|---|---|
+| `browser_browse_and_read` | browser | Create a session, navigate, read, follow changes, close. |
+| `browser_scroll_long_page` | browser | Scroll in 800px steps (negative = up), re-observe, stop when nothing new appears. |
+| `browser_follow_link` | browser | Click links and use back/forward/reload inside the allowlist. |
+| `browser_fill_form` | browser | Type/select/press/submit with verification predicates and approval gates. |
+| `browser_apply_to_job` | browser | Multi-step job application; `application` intent tag; human handoff for accounts. |
+| `browser_email_triage` | browser | Read/search/summarize webmail; human signs in via handoff; `email` intent tag. |
+| `browser_email_reply` | browser | Compose a reply, prepare Send as approval-gated, verify "Message sent". |
+| `browser_login_handoff` | browser | Pause for login / 2FA / CAPTCHA with `browser_handoff_begin`/`_end`. |
+| `browser_handle_challenge` | browser | Recognise challenge flags/vendors, report `blocked`, never bypass. |
+| `browser_checkout` | browser | Cart and checkout steps; read totals; stop before payment until confirmed. |
+| `browser_background_goal` | browser | Submit an ordered step plan, poll status, cancel, resume approvals. |
+| `browser_supervised_operator` | browser | Use the tray/dashboard live activity feed and approvals panel. |
+| `browser_compare_pages` | browser | Multiple sessions side by side, scrolling tables, quoting claims. |
+| `web_research` | research | Search → extract verbatim spans → synthesize with citations. |
+| `source_comparison` | research | Compare sources and report agreement, conflict and gaps. |
+| `site_crawl_and_answer` | research | Map/crawl a docs site, index with Crawl2RAG, answer grounded. |
+
+Local-LLM wiring and copy-paste prompt patterns are in
+[docs/SKILLS.md](SKILLS.md) and [examples/clients/](../examples/clients/README.md).
 
 ## Crash recovery journal
 
@@ -686,9 +768,10 @@ without replaying it. No comparative leadership claim is made.
 | `browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `doctor`. |
 | `browser/dashboard.py` | Authenticated Starlette watch/approve surface and live activity feed (`/browser/api/activity`). |
 | `tray.py` | Opt-in Windows notification-area icon (ctypes) that opens the live dashboard. |
+| `skills.py` | Built-in skill catalog (playbooks) rendered as MCP prompts and `weblens skills` text. |
 | `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `net/browser_proxy.py` | Loopback egress proxy used by Chromium (pinned DNS/SSRF validation). |
-| `mcp_server.py` | `_install_browser_tools` — opt-in registration. |
+| `mcp_server.py` | `_install_browser_tools` — opt-in registration; `_install_skill_prompts` — skill prompts. |
 | `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
 
 ## Tests
@@ -705,6 +788,7 @@ pytest tests/test_browser_engine.py \
        tests/test_browser_dashboard.py \
        tests/test_browser_activity.py \
        tests/test_browser_mcp.py \
+       tests/test_skills.py \
        tests/test_tray.py
 
 # live Chromium suites (real browser binary required; set PLAYWRIGHT_BROWSERS_PATH
@@ -712,7 +796,8 @@ pytest tests/test_browser_engine.py \
 WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
        tests/test_browser_live_security.py \
        tests/test_browser_hostile_live.py \
-       tests/test_browser_adblock_live.py
+       tests/test_browser_adblock_live.py \
+       tests/test_browser_dashboard_live.py
 ```
 
 `test_browser_engine.py` runs the real engine against a stub Playwright, so the
@@ -733,4 +818,10 @@ restart tests are in `tests/test_browser_recovery.py`; provider-loop contracts
 are in `tests/test_browser_decision.py`; the independent Stage-5 adversarial
 suite is in `tests/test_browser_adversarial_s5.py`; the OpenAI-compatible
 provider adapter tests are in `tests/test_browser_providers.py`; readiness
-diagnostics tests are in `tests/test_browser_readiness.py`.
+diagnostics tests are in `tests/test_browser_readiness.py`. The skill catalog,
+its CLI and MCP prompt registration are in `tests/test_skills.py`.
+`tests/test_browser_dashboard_live.py` drives the real dashboard in Chromium
+(sign-in, cookie flags, activity rendering/redaction, category chips including
+scroll, search, excerpt expansion, live polling, pause/resume, approvals,
+adblock badge, narrow layout, sign-out) and is opted in with
+`WEBLENS_LIVE_BROWSER=1`.

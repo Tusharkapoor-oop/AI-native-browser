@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from weblens import cli, tray
+from weblens.config import Settings
 from weblens.tray import (
     TrayHandle,
     browser_commands,
@@ -342,11 +343,242 @@ def test_start_serve_tray_warns_when_dashboard_not_mounted(
     assert "tray dashboard is not mounted" in capsys.readouterr().err
 
 
-def test_start_serve_tray_reports_unavailable(
+def test_tray_precondition_error_is_none_when_ready() -> None:
+    settings = types.SimpleNamespace(browser_agent_enabled=True, browser_dashboard_enabled=True)
+    assert cli._tray_precondition_error(settings, {"default": "key"}) is None
+
+
+@pytest.mark.parametrize(
+    ("agent", "dashboard", "with_key", "expected", "forbidden"),
+    [
+        (
+            False,
+            False,
+            False,
+            (
+                "WEBLENS_BROWSER_AGENT_ENABLED=true",
+                "WEBLENS_BROWSER_DASHBOARD_ENABLED=true",
+                "WEBLENS_API_KEYS or --token",
+            ),
+            (),
+        ),
+        (
+            True,
+            False,
+            True,
+            ("WEBLENS_BROWSER_DASHBOARD_ENABLED=true",),
+            ("WEBLENS_BROWSER_AGENT_ENABLED", "WEBLENS_API_KEYS", "--token"),
+        ),
+        (
+            True,
+            True,
+            False,
+            ("WEBLENS_API_KEYS or --token",),
+            ("WEBLENS_BROWSER_AGENT_ENABLED", "WEBLENS_BROWSER_DASHBOARD_ENABLED"),
+        ),
+        (
+            False,
+            True,
+            True,
+            ("WEBLENS_BROWSER_AGENT_ENABLED=true",),
+            ("WEBLENS_BROWSER_DASHBOARD_ENABLED", "WEBLENS_API_KEYS", "--token"),
+        ),
+    ],
+)
+def test_tray_precondition_error_names_only_missing_requirements(
+    agent: bool,
+    dashboard: bool,
+    with_key: bool,
+    expected: tuple[str, ...],
+    forbidden: tuple[str, ...],
+) -> None:
+    from weblens.tenancy import ApiKeyRegistry
+
+    settings = types.SimpleNamespace(browser_agent_enabled=agent, browser_dashboard_enabled=dashboard)
+    registry = ApiKeyRegistry({"default": "tray-key-1234567890"}) if with_key else ApiKeyRegistry({})
+    err = cli._tray_precondition_error(settings, registry)
+    assert err is not None
+    assert err.startswith("--tray requires the live activity dashboard")
+    for fragment in expected:
+        assert fragment in err
+    for fragment in forbidden:
+        assert fragment not in err
+
+
+def test_serve_http_tray_fails_fast_without_dashboard_config(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # Starting a tray icon whose link 404s is worse than refusing at launch.
+    settings = types.SimpleNamespace(
+        log_level="INFO",
+        http_host="127.0.0.1",
+        http_port=8765,
+        http_token=None,
+        api_key_map={},
+        browser_agent_enabled=True,
+        browser_dashboard_enabled=False,
+    )
+    monkeypatch.setattr("weblens.cli.Settings", lambda: settings)
+
+    def must_not_compose(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the server must not be constructed when --tray has no dashboard")
+
+    monkeypatch.setattr("weblens.cli.WebLens", must_not_compose)
+    args = cli._build_parser().parse_args(["serve", "--http", "--port", "8799", "--tray"])
+    assert cli._serve_http(args) == 2
+    err = capsys.readouterr().err
+    assert "--tray requires the live activity dashboard" in err
+    assert "WEBLENS_BROWSER_DASHBOARD_ENABLED=true" in err
+    assert "WEBLENS_BROWSER_AGENT_ENABLED" not in err
+
+
+def test_serve_http_tray_fails_fast_without_api_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = types.SimpleNamespace(
+        log_level="INFO",
+        http_host="127.0.0.1",
+        http_port=8765,
+        http_token=None,
+        api_key_map={},
+        browser_agent_enabled=True,
+        browser_dashboard_enabled=True,
+    )
+    monkeypatch.setattr("weblens.cli.Settings", lambda: settings)
+    args = cli._build_parser().parse_args(["serve", "--http", "--port", "8799", "--tray"])
+    assert cli._serve_http(args) == 2
+    err = capsys.readouterr().err
+    assert "--tray requires the live activity dashboard" in err
+    assert "WEBLENS_API_KEYS or --token" in err
+
+
+def test_serve_http_starts_tray_only_after_server_is_listening(monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+    from starlette.applications import Starlette
+
+    import weblens.mcp_server as mcp_server
+
+    events: list[Any] = []
+    closed = {"service": False}
+
+    class FakeService:
+        def __init__(self, settings: Any = None) -> None:
+            pass
+
+        async def prewarm(self) -> None:
+            events.append("prewarm")
+
+        async def close(self) -> None:
+            closed["service"] = True
+            events.append("service_closed")
+
+    class FakeMcpServer:
+        def streamable_http_app(self, **kwargs: Any) -> Starlette:
+            return Starlette()
+
+    class FakeUvicornServer:
+        def __init__(self, config: Any) -> None:
+            self.config = config
+            self.should_exit = False
+
+        async def startup(self, sockets: Any = None) -> None:
+            events.append("server_listening")
+
+        async def serve(self, sockets: Any = None) -> None:
+            await self.startup(sockets=sockets)
+            events.append("serve_loop")
+
+    class Handle:
+        def stop(self) -> None:
+            events.append("tray_stopped")
+
+    handle = Handle()
+
+    def fake_start_tray(url: str, *, title: str = "", on_quit: Any = None) -> Any:
+        events.append(("tray_started", url, on_quit))
+        return handle
+
+    settings = Settings(
+        browser_agent_enabled=True,
+        browser_dashboard_enabled=True,
+        api_keys="{}",
+        http_token=None,
+    )
+    monkeypatch.setattr(cli, "Settings", lambda: settings)
+    monkeypatch.setattr(cli, "WebLens", FakeService)
+    monkeypatch.setattr(mcp_server, "build_server", lambda *a, **k: FakeMcpServer())
+    monkeypatch.setattr(cli, "_mount_browser_dashboard", lambda *a, **k: True)
+    monkeypatch.setattr(uvicorn, "Server", FakeUvicornServer)
+    monkeypatch.setattr("weblens.tray.start_tray", fake_start_tray)
+    args = cli._build_parser().parse_args(
+        ["serve", "--http", "--host", "127.0.0.1", "--port", "8799", "--tray", "--token", "tray-key"]
+    )
+    assert cli._serve_http(args) == 0
+
+    names = [e if isinstance(e, str) else "tray_started" for e in events]
+    # Prewarm and the bind both finish before the icon exists, so an eager
+    # click can never hit a closed port; Quit/shutdown still stops the icon.
+    assert (
+        names.index("prewarm")
+        < names.index("server_listening")
+        < names.index("tray_started")
+        < names.index("serve_loop")
+        < names.index("tray_stopped")
+        < names.index("service_closed")
+    )
+    started = next(e for e in events if isinstance(e, tuple))
+    assert started[1] == "http://127.0.0.1:8799/browser"
+    assert callable(started[2])
+    assert closed["service"] is True
+
+
+def test_serve_http_tray_fails_fast_when_dashboard_cannot_mount(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import uvicorn
+    from starlette.applications import Starlette
+
+    import weblens.mcp_server as mcp_server
+
+    closed = {"service": False}
+
+    class FakeService:
+        def __init__(self, settings: Any = None) -> None:
+            pass
+
+        async def close(self) -> None:
+            closed["service"] = True
+
+    class FakeMcpServer:
+        def streamable_http_app(self, **kwargs: Any) -> Starlette:
+            return Starlette()
+
+    class MustNotStart:
+        def __init__(self, config: Any) -> None:
+            raise AssertionError("uvicorn must not start without a mounted dashboard")
+
+    settings = Settings(browser_agent_enabled=True, browser_dashboard_enabled=True, api_keys="{}", http_token=None)
+    monkeypatch.setattr(cli, "Settings", lambda: settings)
+    monkeypatch.setattr(cli, "WebLens", FakeService)
+    monkeypatch.setattr(mcp_server, "build_server", lambda *a, **k: FakeMcpServer())
+    monkeypatch.setattr(cli, "_mount_browser_dashboard", lambda *a, **k: False)
+    monkeypatch.setattr(uvicorn, "Server", MustNotStart)
+    args = cli._build_parser().parse_args(
+        ["serve", "--http", "--host", "127.0.0.1", "--port", "8799", "--tray", "--token", "tray-key"]
+    )
+    assert cli._serve_http(args) == 2
+    err = capsys.readouterr().err
+    assert "--tray requires the live activity dashboard" in err
+    assert "could not be composed" in err
+    assert closed["service"] is True
+
+
+@pytest.mark.parametrize("exc_type", [RuntimeError, OSError])
+def test_start_serve_tray_reports_unavailable(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], exc_type: type[Exception]
+) -> None:
     def boom(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError("no shell")
+        raise exc_type("no shell")
 
     monkeypatch.setattr("weblens.tray.start_tray", boom)
     settings = types.SimpleNamespace(browser_agent_enabled=True, browser_dashboard_enabled=True)
@@ -354,6 +586,196 @@ def test_start_serve_tray_reports_unavailable(
     assert cli._start_serve_tray(settings, "127.0.0.1", 8765, uv) is None
     assert "tray icon unavailable" in capsys.readouterr().err
     assert tray.tray_supported("win32") is True
+
+
+def test_parser_accepts_tray_command_and_skills_command() -> None:
+    parser = cli._build_parser()
+    tray_args = parser.parse_args(["tray", "--port", "8799", "--token", "tok"])
+    assert tray_args.command == "tray"
+    assert tray_args.port == 8799 and tray_args.token == "tok"
+    assert parser.parse_args(["skills", "--category", "browser"]).category == "browser"
+
+
+def test_main_tray_command_routes_to_serve_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_serve_http(args: argparse.Namespace) -> int:
+        captured["args"] = args
+        return 0
+
+    monkeypatch.setattr(cli, "_serve_http", fake_serve_http)
+    assert cli.main(["tray", "--port", "8799", "--token", "tray-key"]) == 0
+    ns = captured["args"]
+    assert ns.http is True and ns.tray is True and ns.tray_quickstart is True
+    assert ns.profile == "full"
+    assert ns.port == 8799 and ns.token == "tray-key"
+
+
+def _quickstart_env(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> dict[str, Any]:
+    """Stub uvicorn, MCP and the tray so ``weblens tray`` runs without a desktop."""
+    import uvicorn
+    from starlette.applications import Starlette
+
+    import weblens.mcp_server as mcp_server
+
+    seen: dict[str, Any] = {}
+
+    class FakeService:
+        def __init__(self, settings: Any = None) -> None:
+            seen["service_settings"] = settings
+
+        async def prewarm(self) -> None:
+            pass
+
+        async def close(self) -> None:
+            pass
+
+    class FakeMcpServer:
+        def streamable_http_app(self, **kwargs: Any) -> Starlette:
+            return Starlette()
+
+    class FakeUvicornServer:
+        def __init__(self, config: Any) -> None:
+            self.config = config
+            self.should_exit = False
+
+        async def startup(self, sockets: Any = None) -> None:
+            pass
+
+        async def serve(self, sockets: Any = None) -> None:
+            await self.startup(sockets=sockets)
+
+    class Handle:
+        def stop(self) -> None:
+            seen["stopped"] = True
+
+    def fake_build_server(service: Any, profile: str | None = None, *, allow_stateful: bool = True) -> Any:
+        seen["profile"] = profile
+        seen["allow_stateful"] = allow_stateful
+        return FakeMcpServer()
+
+    monkeypatch.setattr(cli, "Settings", lambda: settings)
+    monkeypatch.setattr(cli, "WebLens", FakeService)
+    monkeypatch.setattr(cli, "_mount_browser_dashboard", lambda *a, **k: True)
+    monkeypatch.setattr(mcp_server, "build_server", fake_build_server)
+    monkeypatch.setattr(uvicorn, "Server", FakeUvicornServer)
+    monkeypatch.setattr("weblens.tray.start_tray", lambda *a, **k: Handle())
+    return seen
+
+
+def test_tray_command_enables_dashboard_and_generates_one_time_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = Settings(
+        browser_agent_enabled=False,
+        browser_dashboard_enabled=False,
+        api_keys="",
+        http_token=None,
+    )
+    seen = _quickstart_env(monkeypatch, settings)
+    args = cli._build_parser().parse_args(["tray", "--host", "127.0.0.1", "--port", "8799"])
+    assert cli._serve_tray_quickstart(args) == 0
+
+    err = capsys.readouterr().err
+    assert seen["profile"] == "full"
+    assert seen["service_settings"].browser_agent_enabled is True
+    assert seen["service_settings"].browser_dashboard_enabled is True
+    assert seen["stopped"] is True
+    assert (
+        "WebLens tray: dashboard http://127.0.0.1:8799/browser | MCP http://127.0.0.1:8799/mcp (profile full)"
+        in err
+    )
+    key_line = next(line for line in err.splitlines() if line.startswith("one-time sign-in key"))
+    generated = key_line.rsplit(": ", 1)[1]
+    assert generated.startswith("wl_") and len(generated) >= 28
+    # The key is shown once, never embedded in the dashboard or MCP URL.
+    assert err.count(generated) == 1
+    assert "tray icon active; live activity: http://127.0.0.1:8799/browser" in err
+    assert "/browser?key=" not in err and "/mcp?key=" not in err
+
+
+def test_tray_command_with_explicit_token_does_not_generate_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = Settings(
+        browser_agent_enabled=False,
+        browser_dashboard_enabled=False,
+        api_keys="",
+        http_token=None,
+    )
+    seen = _quickstart_env(monkeypatch, settings)
+    args = cli._build_parser().parse_args(["tray", "--host", "127.0.0.1", "--port", "8799", "--token", "chosen-key"])
+    assert cli._serve_tray_quickstart(args) == 0
+    err = capsys.readouterr().err
+    assert seen["profile"] == "full"
+    assert "one-time sign-in key" not in err
+    assert "chosen-key" not in err
+    assert "sign in with your configured API key" in err
+
+
+def test_serve_http_prints_dashboard_url_when_dashboard_mounts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dashboard-enabled `serve --http` must say where the live view is."""
+    import uvicorn
+    from starlette.applications import Starlette
+
+    import weblens.mcp_server as mcp_server
+
+    class FakeService:
+        def __init__(self, settings: Any = None) -> None:
+            pass
+
+        async def prewarm(self) -> None:
+            pass
+
+        async def close(self) -> None:
+            pass
+
+    class FakeMcpServer:
+        def streamable_http_app(self, **kwargs: Any) -> Starlette:
+            return Starlette()
+
+    class FakeUvicornServer:
+        def __init__(self, config: Any) -> None:
+            self.config = config
+            self.should_exit = False
+
+        async def serve(self, sockets: Any = None) -> None:
+            pass
+
+    settings = Settings(
+        browser_agent_enabled=True,
+        browser_dashboard_enabled=True,
+        api_keys='{"me":"configured-key-123"}',
+        http_token=None,
+    )
+    monkeypatch.setattr(cli, "Settings", lambda: settings)
+    monkeypatch.setattr(cli, "WebLens", FakeService)
+    monkeypatch.setattr(mcp_server, "build_server", lambda *a, **k: FakeMcpServer())
+    monkeypatch.setattr(cli, "_mount_browser_dashboard", lambda *a, **k: True)
+    monkeypatch.setattr(uvicorn, "Server", FakeUvicornServer)
+    args = cli._build_parser().parse_args(["serve", "--http", "--host", "127.0.0.1", "--port", "8799"])
+    assert cli._serve_http(args) == 0
+    err = capsys.readouterr().err
+    assert "live activity dashboard: http://127.0.0.1:8799/browser" in err
+    assert "configured-key-123" not in err
+
+
+def test_tray_command_with_configured_api_keys_does_not_generate_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = Settings(
+        browser_agent_enabled=False,
+        browser_dashboard_enabled=False,
+        api_keys='{"me":"configured-key-123"}',
+        http_token=None,
+    )
+    _quickstart_env(monkeypatch, settings)
+    args = cli._build_parser().parse_args(["tray", "--host", "127.0.0.1", "--port", "8799"])
+    assert cli._serve_tray_quickstart(args) == 0
+    err = capsys.readouterr().err
+    assert "one-time sign-in key" not in err
 
 
 def test_browser_commands_ignores_which_failures() -> None:

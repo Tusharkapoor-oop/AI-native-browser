@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import secrets
 import sys
 from typing import Any
 from urllib.parse import parse_qs
@@ -666,6 +667,31 @@ def _mount_browser_dashboard(app, settings, registry, service) -> bool:
     return True
 
 
+def _tray_precondition_error(settings: Any, registry: Any) -> str | None:
+    """Explain why ``--tray`` cannot show the live dashboard, or return None.
+
+    The tray icon's only action is to open ``/browser``. Starting an icon whose
+    link 404s is worse than failing fast, so ``serve --http --tray`` refuses
+    to start until the dashboard is mountable: the browser agent and dashboard
+    flags must both be on, and a key registry must exist so the sign-in form
+    has a tenant to bind to.
+    """
+    missing: list[str] = []
+    if not getattr(settings, "browser_agent_enabled", False):
+        missing.append("set WEBLENS_BROWSER_AGENT_ENABLED=true")
+    if not getattr(settings, "browser_dashboard_enabled", False):
+        missing.append("set WEBLENS_BROWSER_DASHBOARD_ENABLED=true")
+    if not registry:
+        missing.append("configure an API key with WEBLENS_API_KEYS or --token")
+    if not missing:
+        return None
+    return (
+        "--tray requires the live activity dashboard, which is not mounted: "
+        + "; ".join(missing)
+        + " (or run `weblens tray` to enable everything with a one-time key)"
+    )
+
+
 def _start_serve_tray(settings: Any, host: str, port: int, uv: Any) -> Any:
     """Start the opt-in tray icon for the running HTTP server.
 
@@ -692,7 +718,7 @@ def _start_serve_tray(settings: Any, host: str, port: int, uv: Any) -> Any:
         )
         print(f"tray icon active; live activity: {tray_url}", file=sys.stderr)
         return handle
-    except (RuntimeError, ValueError) as exc:
+    except Exception as exc:
         print(f"tray icon unavailable: {exc}", file=sys.stderr)
         return None
 
@@ -708,10 +734,19 @@ def _serve_http(args: argparse.Namespace) -> int:
     except ValidationError as exc:
         print(f"invalid configuration: {_format_validation_error(exc)}", file=sys.stderr)
         return 2
+    quickstart = bool(getattr(args, "tray_quickstart", False))
+    if quickstart:
+        # `weblens tray` is itself the explicit opt-in: it turns on the browser
+        # agent and the dashboard without requiring env flags, and defaults the
+        # MCP profile to full (handled below) so the browsing tools exist.
+        settings = settings.model_copy(
+            update={"browser_agent_enabled": True, "browser_dashboard_enabled": True}
+        )
     log_level = getattr(args, "log_level", None) or getattr(settings, "log_level", None)
     host = args.host or settings.http_host
     port = args.port or settings.http_port
-    tray_requested = bool(getattr(args, "tray", False))
+    tray_requested = bool(getattr(args, "tray", False) or quickstart)
+    profile = getattr(args, "profile", None) or ("full" if tray_requested else None)
     if tray_requested and not getattr(args, "http", False):
         print("--tray requires --http so the live activity dashboard is reachable", file=sys.stderr)
         return 2
@@ -730,6 +765,12 @@ def _serve_http(args: argparse.Namespace) -> int:
             )
             return 2
         keys["default"] = token
+    generated_key = ""
+    if quickstart and not keys:
+        # Local-only convenience: a fresh random key, held in memory and shown
+        # once on stderr. It is never written to disk, logs or the dashboard URL.
+        generated_key = "wl_" + secrets.token_urlsafe(24)
+        keys["default"] = generated_key
     try:
         registry = ApiKeyRegistry(keys)
     except ValueError as exc:
@@ -743,6 +784,30 @@ def _serve_http(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    if tray_requested:
+        tray_problem = _tray_precondition_error(settings, registry)
+        if tray_problem is not None:
+            print(tray_problem, file=sys.stderr)
+            return 2
+    if quickstart:
+        from .tray import dashboard_url
+
+        dash = dashboard_url(host, port)
+        mcp_url = dash.removesuffix("/browser") + "/mcp"
+        print(
+            f"WebLens tray: dashboard {dash} | MCP {mcp_url} (profile full)",
+            file=sys.stderr,
+        )
+        if generated_key:
+            print(
+                f"one-time sign-in key (shown once, also the MCP bearer token): {generated_key}",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "sign in with your configured API key (WEBLENS_API_KEYS or --token); it is not printed here",
+                file=sys.stderr,
+            )
 
     # Protection is always on unless "*" is an explicit opt-out; a blank
     # WEBLENS_ALLOWED_HOSTS falls back to loopback rather than disabling it.
@@ -759,7 +824,7 @@ def _serve_http(args: argparse.Namespace) -> int:
             "stateful tools disabled: non-loopback listener without an API key",
             file=sys.stderr,
         )
-    server = build_server(service, profile=args.profile, allow_stateful=allow_stateful)
+    server = build_server(service, profile=profile, allow_stateful=allow_stateful)
     # build_server imports the MCP SDK, which configures logging via
     # ``logging.basicConfig`` on first use and resets the root level to INFO.
     # Apply the requested level after that so --log-level actually sticks.
@@ -798,7 +863,26 @@ def _serve_http(args: argparse.Namespace) -> int:
 
     # Opt-in watch surface for the headless browser. It has its own auth and
     # CSRF gate, so it can be mounted without reusing the MCP middleware.
-    _mount_browser_dashboard(app, settings, registry, service)
+    dashboard_mounted = _mount_browser_dashboard(app, settings, registry, service)
+    if dashboard_mounted and not tray_requested:
+        # Make the opt-in live activity view discoverable: the flag enabled it,
+        # so say where it is and how to sign in without echoing any key value.
+        from .tray import dashboard_url
+
+        print(
+            f"live activity dashboard: {dashboard_url(host, port)} (sign in with your API key)",
+            file=sys.stderr,
+        )
+    if tray_requested and not dashboard_mounted:
+        print(
+            "--tray requires the live activity dashboard, but the browser runtime could not be composed",
+            file=sys.stderr,
+        )
+        try:
+            asyncio.run(service.close())
+        except Exception:
+            pass
+        return 2
 
     # add_middleware inserts at the front and Starlette builds in reverse, so
     # the last added middleware is outermost. Auth must run before the limiter
@@ -844,17 +928,33 @@ def _serve_http(args: argparse.Namespace) -> int:
             proxy_headers=False,
         )
         uv = uvicorn.Server(config)
-        tray_handle: Any = None
+        tray_handles: list[Any] = []
         if tray_requested:
-            tray_handle = _start_serve_tray(settings, host, port, uv)
+
+            class _TrayServer(uvicorn.Server):  # type: ignore[misc, valid-type]
+                """Bind the socket first, then add the tray icon.
+
+                Starting the icon before ``serve()`` lets an eager click reach a
+                port nothing is listening on yet (prewarm can take seconds), and
+                shows a dead icon when the bind itself fails. ``startup`` runs
+                only after the listener is created and before the accept loop.
+                """
+
+                async def startup(self, sockets: Any = None) -> None:
+                    await super().startup(sockets=sockets)
+                    handle = _start_serve_tray(settings, host, port, self)
+                    if handle is not None:
+                        tray_handles.append(handle)
+
+            uv = _TrayServer(config)
         try:
             prewarm = getattr(service, "prewarm", None)
             if prewarm is not None:
                 await prewarm()
             await uv.serve()
         finally:
-            if tray_handle is not None:
-                tray_handle.stop()
+            for handle in tray_handles:
+                handle.stop()
             await service.close()
 
     try:
@@ -991,6 +1091,53 @@ async def _schema_report() -> dict[str, Any]:
     }
 
 
+def _run_skills_command(args: argparse.Namespace) -> int:
+    """List the built-in skill catalog or print one skill as plain text."""
+    from .skills import list_skills, render_skill, skill_by_name, skill_catalog
+
+    name = getattr(args, "name", None)
+    if name:
+        skill = skill_by_name(name)
+        if skill is None:
+            names = ", ".join(item.name for item in list_skills())
+            print(f"unknown skill {name!r}; available: {names}", file=sys.stderr)
+            return 2
+        if getattr(args, "as_json", False):
+            _emit(skill.to_dict(), bool(getattr(args, "pretty", False)))
+        else:
+            print(render_skill(skill), end="")
+        return 0
+    category = getattr(args, "category", None)
+    skills = list_skills(category)
+    if not skills:
+        print(f"no skills in category {category!r}", file=sys.stderr)
+        return 2
+    if getattr(args, "as_json", False):
+        _emit(skill_catalog(category), bool(getattr(args, "pretty", False)))
+        return 0
+    for skill in skills:
+        print(f"{skill.name}  [{skill.category}]  {skill.description}")
+    return 0
+
+
+def _serve_tray_quickstart(args: argparse.Namespace) -> int:
+    """Translate ``weblens tray`` into the serve HTTP + tray path."""
+    serve_args = argparse.Namespace(
+        command="serve",
+        profile="full",
+        http=True,
+        tray=True,
+        tray_quickstart=True,
+        host=getattr(args, "host", None),
+        port=getattr(args, "port", None),
+        token=getattr(args, "token", None),
+        stateful=getattr(args, "stateful", False),
+        allow_insecure=getattr(args, "allow_insecure", False),
+        log_level=getattr(args, "log_level", None),
+    )
+    return _serve_http(serve_args)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="weblens",
@@ -1022,6 +1169,36 @@ def _build_parser() -> argparse.ArgumentParser:
         help="(Windows, with --http) show a system-tray icon that opens the live activity dashboard",
     )
     s.add_argument("--log-level", default=None)
+
+    tr = sub.add_parser(
+        "tray",
+        help="(Windows) one command: tray icon + live activity dashboard + full browser MCP tools",
+        description=(
+            "Start the HTTP server with the live activity dashboard and browser tools enabled, then add "
+            "a system-tray icon. Uses --token or WEBLENS_API_KEYS when configured; otherwise generates a "
+            "one-time key and prints it once to stderr. Defaults the MCP profile to full."
+        ),
+    )
+    tr.add_argument("--host", default=None, help="bind address (default: WEBLENS_HTTP_HOST or 127.0.0.1)")
+    tr.add_argument("--port", type=int, default=None, help="TCP port (default: WEBLENS_HTTP_PORT or 8765)")
+    tr.add_argument(
+        "--token",
+        default=None,
+        help="API key for dashboard sign-in and MCP bearer auth (default: WEBLENS_API_KEYS or a generated key)",
+    )
+    tr.add_argument(
+        "--stateful",
+        action="store_true",
+        help="keep MCP sessions for legacy HTTP clients that require Mcp-Session-Id",
+    )
+    tr.add_argument("--allow-insecure", action="store_true", help="allow non-loopback without a token")
+    tr.add_argument("--log-level", default=None)
+
+    sk = sub.add_parser("skills", help="list or print the built-in agent skills for local LLMs")
+    sk.add_argument("name", nargs="?", default=None, help="skill name to print in full")
+    sk.add_argument("--category", choices=["research", "browser"], default=None)
+    sk.add_argument("--json", action="store_true", dest="as_json", help="machine-readable output")
+    sk.add_argument("--pretty", action="store_true")
 
     q = sub.add_parser("search", help="search the live web")
     q.add_argument("query")
@@ -1235,6 +1412,10 @@ def main(argv: list[str] | None = None) -> int:
                 return _serve_http(args)
             asyncio.run(_serve_stdio(args))
             return 0
+        if args.command == "tray":
+            return _serve_tray_quickstart(args)
+        if args.command == "skills":
+            return _run_skills_command(args)
         if args.command == "cache":
             return asyncio.run(_run_cache(args))
         if args.command == "tokens":

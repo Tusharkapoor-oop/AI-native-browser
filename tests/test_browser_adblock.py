@@ -352,6 +352,134 @@ def test_filter_list_cosmetic_toggle_exceptions_are_site_scoped() -> None:
     assert "example.test" in script
 
 
+def test_filter_list_genericblock_disables_only_generic_network_rules() -> None:
+    blocker = _list_blocker(
+        "/ads/banner.js\n"
+        "/^https?:\\/\\/cdn\\.example\\.test\\/regex-tracker/\n"
+        "||hostblock.example.test^\n"
+        "||ads.example.test^/track.js\n"
+        "||ads.example.test^$script\n"
+        "||specific.example.test^$script,domain=site.example.test\n"
+        "@@||site.example.test^$genericblock\n"
+        "@@||news.example.test^$genericblock,domain=sub.news.example.test\n"
+    )
+    # Ordinary pages still get generic block, regex and hostname rules.
+    assert blocker.blocks_url("https://cdn.example.test/ads/banner.js") is True
+    assert blocker.blocks_url("https://cdn.example.test/regex-tracker/a") is True
+    assert blocker.blocks_url("https://hostblock.example.test/x") is True
+    # On a $genericblock site, generic rules (including hostname rules) are
+    # disabled, whether generic patterns, regex or hostname buckets.
+    assert (
+        blocker.blocks_url(
+            "https://cdn.example.test/ads/banner.js",
+            resource_type="script",
+            page_url="https://site.example.test/",
+        )
+        is False
+    )
+    assert (
+        blocker.blocks_url(
+            "https://cdn.example.test/regex-tracker/a",
+            resource_type="script",
+            page_url="https://site.example.test/",
+        )
+        is False
+    )
+    assert (
+        blocker.blocks_url(
+            "https://ads.example.test/track.js",
+            resource_type="script",
+            page_url="https://site.example.test/",
+        )
+        is False
+    )
+    assert (
+        blocker.blocks_url(
+            "https://hostblock.example.test/x",
+            resource_type="script",
+            page_url="https://site.example.test/",
+        )
+        is False
+    )
+    # ...but rules bound to the page with $domain= still block, and configured
+    # block domains (not filter-list generic rules) remain in force.
+    assert (
+        blocker.blocks_url(
+            "https://specific.example.test/a.js",
+            resource_type="script",
+            page_url="https://site.example.test/",
+        )
+        is True
+    )
+    assert (
+        blocker.blocks_url(
+            "https://specific.example.test/a.js",
+            resource_type="script",
+            page_url="https://other.example.test/",
+        )
+        is False
+    )
+    assert (
+        blocker.blocks_url(
+            "https://ad.doubleclick.net/ddm/ads",
+            resource_type="script",
+            page_url="https://site.example.test/",
+        )
+        is True
+    )
+    # A document request uses its own target host for $genericblock before the
+    # page URL has been updated.
+    assert (
+        blocker.blocks_url(
+            "https://site.example.test/ads/banner.js",
+            resource_type="document",
+            page_url="https://other.example.test/",
+        )
+        is False
+    )
+    assert (
+        blocker.blocks_url(
+            "https://other.example.test/ads/banner.js",
+            resource_type="document",
+            page_url="https://site.example.test/",
+        )
+        is False
+    )
+    assert (
+        blocker.blocks_url(
+            "https://other.example.test/ads/banner.js",
+            resource_type="document",
+        )
+        is True
+    )
+    # Subdomains inherit the exception; $domain= narrows it to the listed page.
+    assert blocker.generic_block_disabled("sub.site.example.test") is True
+    assert blocker.generic_block_disabled("unrelated.example.test") is False
+    assert blocker.generic_block_disabled("sub.news.example.test") is True
+    assert blocker.generic_block_disabled("news.example.test") is False
+
+
+def test_genericblock_disables_bundled_host_snapshot_for_matching_page() -> None:
+    blocker = AdBlocker(
+        filter_lists=("@@||site.example.test^$genericblock\n",),
+        bundled_lists=True,
+    )
+    url = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"
+    assert blocker.blocks_url(url, page_url="https://other.example.test/") is True
+    assert blocker.blocks_url(url, page_url="https://site.example.test/") is False
+
+
+def test_generic_rule_token_index_matches_rules_beyond_first_bucket() -> None:
+    lines = [f"/unrelated-filler-{index}.js" for index in range(75)]
+    lines.extend(["/banner/*.js", "/analytics.js", "/ad-slot/*"])
+    blocker = _list_blocker("\n".join(lines))
+    assert blocker._filter_generic_rule_count == 78
+    assert blocker.blocks_url("https://cdn.example.test/banner/x.js") is True
+    assert blocker.blocks_url("https://cdn.example.test/analytics.js") is True
+    assert blocker.blocks_url("https://cdn.example.test/ad-slot/leaderboard") is True
+    assert blocker.blocks_url("https://cdn.example.test/app.js") is False
+
+
 def test_filter_list_important_block_beats_plain_exception_but_not_allow_list() -> None:
     blocker = _list_blocker("||ads.example.test^$important\n@@||ads.example.test^\n")
     result = blocker.match_url("https://ads.example.test/a.js")
