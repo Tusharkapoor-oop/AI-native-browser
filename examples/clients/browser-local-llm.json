@@ -5,7 +5,7 @@
       "args": [
         "run",
         "--directory",
-        "C:\\path\\to\\ai-native-browser",
+        "C:\\path\\to\\weblens",
         "weblens",
         "serve",
         "--profile",

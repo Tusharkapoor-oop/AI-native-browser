@@ -41,10 +41,13 @@ playwright install chromium
 weblens tray --port 8765
 #    -> WebLens tray: dashboard http://127.0.0.1:8765/browser | MCP .../mcp (profile full)
 #    -> one-time sign-in key (shown once, also the MCP bearer token): wl_...
-#    Click the tray icon to open the live activity dashboard; copy the MCP URL and
-#    the printed key into your LLM client.
+#    On Windows 11 a new tray icon starts inside the notification-area overflow:
+#    click ^ near the clock (or the startup balloon), then the accent lens icon;
+#    drag it onto the taskbar to pin it. It opens the live dashboard at
+#    /browser directly without sign-in on loopback. Copy the MCP URL and the
+#    printed key into your LLM client.
 
-# 3. See what the model can be taught: list and print the built-in skills (16 playbooks).
+# 3. See what the model can be taught: list and print the built-in skills (18 playbooks).
 weblens skills
 weblens skills browser_apply_to_job
 
@@ -66,24 +69,37 @@ navigate, scroll (`scroll down 800 px` / `scroll up …`), read (chars, paragrap
 count and a redacted excerpt you can click to expand), type/click/submit/select/
 press with their target, best-effort intent tags (`email`, `application`,
 `sign-in`, `purchase`), prepare, approve, execute with its semantic status,
-handoff, challenge detections and adblock counters. Filter buttons
-(navigate/read/scroll/actions/approvals/alerts), a text search box and
-click-to-expand excerpts make it easy to follow. The tray icon only ever holds
-the loopback dashboard URL — never API keys or session leases. The tray is
+handoff, challenge detections and adblock counters. Filter chips
+(navigate/read/scroll/actions/email/approvals/alerts), a text search box and
+click-to-expand excerpts make it easy to follow; on narrow windows the feed
+moves to the top, and the page panel has a session screenshot button. On a
+loopback bind `weblens tray` lets same-origin browser navigations open the
+dashboard as the shared `default` tenant without a sign-in form (cross-site
+pages are refused and mutating calls still need CSRF + same-origin `Origin`);
+a non-loopback bind never gets local access. The tray icon is drawn as an
+accent lens, shows a tooltip, fires a one-time startup balloon pointing at the
+overflow `^`, re-registers after an Explorer restart, and only ever holds the
+loopback dashboard URL — never API keys or session leases. `weblens tray` is
+the one-command quickstart; the explicit `weblens serve --http --tray` form is
 opt-in and requires `--http` (`weblens serve --tray` without `--http` exits 2
-with a message naming the missing requirements), and it needs an interactive
+with a message naming the missing requirements). It needs an interactive
 Windows desktop session; if the shell denies `Shell_NotifyIconW` (for example
 error 5 in a sandboxed or lower-integrity process) the error is reported and
-the HTTP server keeps running without an icon.
+the HTTP server keeps running without an icon, and icon registration cannot be
+verified from a low-integrity automated shell (the tests cover the Win32 call
+sequence with fakes).
 
 ### Skills for local LLMs
 
-The server ships 16 built-in playbooks (13 browser + 3 research) — scroll and
-read long pages, follow links, fill forms, complete job applications, triage
-and reply to webmail, hand off a login or CAPTCHA, handle challenges, walk a
-checkout, run background goals, supervise from the dashboard, compare pages,
-plus evidence-first research and site crawling. Each skill names the exact
-tools, ordered steps, verification and the guardrails that never bend.
+The server ships 18 built-in playbooks (14 browser + 4 research) — connect any
+local LLM, scroll and read long pages, follow links, fill forms, complete job
+applications, triage and reply to webmail, hand off a login or CAPTCHA, handle
+challenges, walk a checkout, run background goals, supervise from the
+dashboard, extract structured data from tables and lists, compare pages, plus
+evidence-first research and site crawling. Each skill names the exact tools,
+ordered steps, verification and the guardrails that never bend (untrusted page
+text, no CAPTCHA solving, no credentials typed by the model, approval for
+every click and submit, honest `semantic_status`).
 
 - **MCP prompts**: any MCP client (Claude Desktop, Cline, Roo, Continue, or a
   local-model MCP bridge) can `prompts/list` and `prompts/get` them. Browser
@@ -160,18 +176,22 @@ cannot disable any of them from a tool argument.
 10. **Injection boundary** — page text and model output are data, never authority.
     Injection findings are advisory warnings and cannot grant approval or invoke
     tools.
-11. **Dashboard** — loopback only, separately enabled, and mounted only when the
-    browser flag, dashboard flag, and an API-key registry all exist. All pages
-    and APIs require bearer or `X-API-Key` auth; a browser visitor signs in
-    once at `/browser` and the key is exchanged for an opaque, HttpOnly,
-    SameSite=Strict session cookie (the key is never stored client-side or put
-    in a URL). APIs also enforce Host, Origin, `X-WebLens-CSRF` and JSON
-    content-type gates. No page HTML, no remote debugging socket, no video
-    streaming. It is a control surface, not a remote desktop. Its live AI
-    activity timeline is an in-memory, tenant-scoped, bounded ring of redacted
-    step events (never secrets, never written to disk); on Windows the opt-in
-    `serve --http --tray` (or one-command `weblens tray`) icon opens that
-    dashboard and never carries a key.
+11. **Dashboard** — loopback only, separately enabled, and mounted when the
+    browser flag, dashboard flag and an API-key registry exist; the single
+    exception is the loopback desktop companion (`weblens tray` on 127.0.0.1 /
+    localhost / ::1 with `WEBLENS_BROWSER_DASHBOARD_LOCAL_ACCESS`), which admits
+    same-origin browser navigations as the shared `default` tenant and is
+    refused on a non-loopback bind. Otherwise all pages and APIs require bearer
+    or `X-API-Key` auth; a browser visitor signs in once at `/browser` and the
+    key is exchanged for an opaque, HttpOnly, SameSite=Strict session cookie
+    (the key is never stored client-side or put in a URL). APIs also enforce
+    Host, Origin (cross-site refused), `X-WebLens-CSRF` and JSON content-type
+    gates, including under local access. No page HTML, no remote debugging
+    socket, no video streaming. It is a control surface, not a remote desktop.
+    Its live AI activity timeline is an in-memory, tenant-scoped, bounded ring
+    of redacted step events (never secrets, never written to disk); on Windows
+    the opt-in `serve --http --tray` (or one-command `weblens tray`) icon opens
+    that dashboard and never carries a key.
 12. **Recovery** — the optional task journal stores only secret-free metadata
     (no leases, approval ids, typed values, predicates, cookies or page text;
     URLs are redacted; sensitive action hashes are omitted). A restart fences
@@ -322,12 +342,18 @@ observations, evidence or logs.
 
 ## Watching it
 
-With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true` and a key registry:
+With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true` and a key registry, or with
+`weblens tray` on a loopback bind (`WEBLENS_BROWSER_DASHBOARD_LOCAL_ACCESS`,
+which admits same-origin navigations as the shared `default` tenant so the tray
+click opens the live feed without sign-in):
 
 - `GET /browser` — session list, approvals panel, current URL, page text,
-  challenge badge. Opened in a browser without a key, it serves the static
-  sign-in form and `POST /browser/api/login` exchanges the API key for an
-  opaque HttpOnly, SameSite=Strict cookie; `POST /browser/api/logout` revokes it.
+  challenge badge, live **AI activity** timeline (filter chips including
+  `email`, search, live on/off, click-to-expand excerpts) and a session
+  screenshot button. Opened in a browser without a key (and without loopback
+  local access), it serves the static sign-in form and `POST /browser/api/login`
+  exchanges the API key for an opaque HttpOnly, SameSite=Strict cookie;
+  `POST /browser/api/logout` revokes it.
 - `GET /browser/api/sessions`
 - `POST /browser/api/observe`
 - `GET /browser/api/approvals`
@@ -337,10 +363,13 @@ With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true` and a key registry:
 - `POST /browser/api/screenshot` — PNG (JSON body), when the adapter renders one.
   Refused while secret fields exist or a sensitive action is pending.
 
-Every dashboard call needs a valid API key; mutating calls also need
-`X-WebLens-CSRF`, a same-origin `Origin`, and a JSON body. The `Host` header is
-checked against `WEBLENS_ALLOWED_HOSTS`, closing the DNS-rebinding path into a
-loopback listener. The MCP HTTP auth middleware hands `/browser` and its
+Every dashboard call needs a valid API key (on loopback, `weblens tray`'s
+local access admits same-origin navigations as the `default` tenant instead; a
+cross-origin `Origin` or `Sec-Fetch-Site: cross-site` is still refused);
+mutating calls also need `X-WebLens-CSRF`, a same-origin `Origin`, and a JSON
+body. Local access is refused on a non-loopback bind (exit 2). The `Host`
+header is checked against `WEBLENS_ALLOWED_HOSTS`, closing the DNS-rebinding
+path into a loopback listener. The MCP HTTP auth middleware hands `/browser` and its
 subpaths to that dashboard gate (refusing traversal, dot segments and duplicate
 slashes), so the sign-in form is reachable without an API-key header while
 every other HTTP route still needs the MCP credential.
@@ -354,6 +383,7 @@ free-form page JavaScript.
 |---|---|---|
 | `WEBLENS_BROWSER_AGENT_ENABLED` | `false` | Master switch. Off means no browser tools at all. |
 | `WEBLENS_BROWSER_DASHBOARD_ENABLED` | `false` | Serve `/browser`. Requires the agent switch. |
+| `WEBLENS_BROWSER_DASHBOARD_LOCAL_ACCESS` | `false` | Loopback-only key-less dashboard for `weblens tray` (admits same-origin navigations as the `default` tenant; refused on a non-loopback bind). |
 | `WEBLENS_BROWSER_BACKGROUND_JOBS` | `true` | Expose the optional `browser_goal_*` tools with the browser surface. |
 | `WEBLENS_BROWSER_MAX_SESSIONS_PER_TENANT` | `4` | Concurrent sessions per tenant. |
 | `WEBLENS_BROWSER_SESSION_IDLE_S` | `600` | Idle seconds before a session is reclaimed. |
@@ -403,8 +433,13 @@ readiness diagnostics, the MCP surface, dashboard auth, and hypothesis fuzzing.
 `test_browser_hostile_live.py` runs a local fixture server in real Chromium and
 covers delayed verification, navigation invalidation, DOM drift, challenge
 `blocked`, injection labelling, secret-field redaction with screenshot refusal,
-download rejection, blocked subresources and expired approvals. LIVE tests are
-skipped — not silently passed — when Chromium is unavailable.
+download rejection, blocked subresources and expired approvals. The opt-in tray
+and loopback local-access dashboard are covered by `test_tray.py`,
+`test_tray_desktop.py`, `test_browser_dashboard.py` and `test_browser_activity.py`;
+the local-LLM skill catalog, CLI and MCP prompts by `test_skills.py`; and
+`test_browser_dashboard_live.py` drives the real dashboard (activity feed, email
+chip, screenshot button) in Chromium. LIVE tests are skipped — not silently
+passed — when Chromium is unavailable.
 
 ## Benchmark
 
@@ -455,9 +490,9 @@ without replaying it. No comparative leadership claim is made.
 | `src/weblens/browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
 | `src/weblens/browser/providers.py` | OpenAI-compatible decision provider adapter (strict JSON, bounded retries, credential isolation). |
 | `src/weblens/browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `weblens doctor`. |
-| `src/weblens/browser/dashboard.py` | Authenticated Starlette watch/approve/handoff surface. |
+| `src/weblens/browser/dashboard.py` | Authenticated Starlette watch/approve/handoff surface, live activity feed and loopback local access. |
 | `src/weblens/browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
-| `src/weblens/tray.py` | Opt-in Windows notification-area icon (ctypes only): URL, menu, launcher, Quit bridge. |
+| `src/weblens/tray.py` | Opt-in Windows notification-area icon (ctypes only): drawn lens icon, balloon, tooltip, TaskbarCreated re-add, URL, menu, launcher, Quit bridge. |
 | `src/weblens/skills.py` | Built-in skill catalog (agent playbooks) exposed as MCP prompts and `weblens skills`. |
 | `src/weblens/mcp_server.py` | `_install_browser_tools` — opt-in MCP registration; `_install_skill_prompts` — skill prompts. |
 | `src/weblens/net/browser_proxy.py` | Loopback egress proxy used by Chromium. |
@@ -477,8 +512,10 @@ out of scope for this package.
 This is a working v0.3.0 implementation, not a claim of comparative leadership.
 
 - Core runtime, egress hardening, approval binding, goal runner, handoff,
-  dashboard (with the live AI activity timeline), tray companion, skill
-  catalog / MCP prompts (16 playbooks), redaction, MCP surface, secret-free
+  dashboard (with the live AI activity timeline), tray companion (drawn lens
+  icon, startup balloon, TaskbarCreated re-add), loopback local-access
+  dashboard for `weblens tray`, skill catalog / MCP prompts (18 playbooks),
+  redaction, MCP surface, secret-free
   crash recovery journal,
   provider-neutral bounded decision loop, OpenAI-compatible decision provider
   (`weblens.browser.providers`), readiness diagnostics

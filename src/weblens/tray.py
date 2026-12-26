@@ -10,6 +10,12 @@ puts a small icon in the Windows notification area (taskbar tray):
 * **Copy dashboard link** copies the local URL to the clipboard
 * **Quit WebLens tray** stops the dashboard server that launched the icon
 
+Discoverability: a new tray icon starts inside Windows 11's hidden overflow
+flyout, so the icon shows a one-time balloon at startup pointing there, uses a
+distinct lens glyph (drawn at runtime, generic icon as fallback), survives
+taskbar restarts via the ``TaskbarCreated`` broadcast, and hovers as
+"WebLens — click to watch the AI browse".
+
 It is pure standard library (``ctypes``) and strictly opt-in: nothing imports
 this module unless the operator passes ``weblens serve --http --tray``. The
 Win32 shell is deliberately thin; the URL normalisation, launcher selection,
@@ -75,10 +81,13 @@ _WM_RBUTTONUP = 0x0205
 _WM_CONTEXTMENU = 0x007B
 
 _NIM_ADD = 0x00000000
+_NIM_MODIFY = 0x00000001
 _NIM_DELETE = 0x00000002
 _NIF_MESSAGE = 0x00000001
 _NIF_ICON = 0x00000002
 _NIF_TIP = 0x00000004
+_NIF_INFO = 0x00000010
+_NIIF_INFO = 0x00000001
 _MF_STRING = 0x00000000
 _TPM_RIGHTBUTTON = 0x0002
 _TPM_BOTTOMALIGN = 0x0020
@@ -86,6 +95,17 @@ _TPM_RETURNCMD = 0x0100
 _IDI_APPLICATION = 32512
 _CF_UNICODETEXT = 13
 _GMEM_MOVEABLE = 0x0002
+
+# Windows keeps new tray icons inside the overflow ("^") flyout by default and
+# never tells the process. A one-time balloon at startup is the only way to
+# point the operator at it, so the copy includes where to find the icon.
+_TRAY_TIP_SUFFIX = " — click to watch the AI browse"
+_BALLOON_TITLE = "WebLens is watching"
+_BALLOON_TEXT = (
+    "Every navigation, page read, scroll and action appears in the live "
+    "activity dashboard. Click the tray icon to open it. Can't see the icon? "
+    "Click ^ near the clock and drag WebLens onto the taskbar."
+)
 
 
 class _GUID(ctypes.Structure):
@@ -159,6 +179,100 @@ _MENU_SPEC: tuple[tuple[str, str], ...] = (
 def menu_spec() -> list[tuple[str, str]]:
     """Ordered ``(label, command)`` pairs shown in the tray context menu."""
     return list(_MENU_SPEC)
+
+
+def tray_tooltip(title: str = _TRAY_TITLE) -> str:
+    """Hover text that says what the icon does, capped to the Win32 127 chars."""
+    return f"{title}{_TRAY_TIP_SUFFIX}"[:127]
+
+
+def _lens_icon_pixels(size: int = 32) -> tuple[list[list[bool]], tuple[int, int, int]]:
+    """A small magnifying-lens glyph so the icon is findable in the tray.
+
+    Returns a boolean pixel map (True = drawn) plus an RGB colour. Drawn
+    top-down here; the bitmap bytes are laid out bottom-up, so callers flip.
+    """
+    ring = size * 0.30  # ring outer radius around the lens centre
+    centre = size * 0.44
+    thickness = max(2.0, size / 12.0)
+    handle_start = size * 0.68
+    handle_end = size * 0.92
+    pixels: list[list[bool]] = [[False] * size for _ in range(size)]
+
+    def in_ring(x: float, y: float) -> bool:
+        d = ((x - centre) ** 2 + (y - centre) ** 2) ** 0.5
+        return ring - thickness / 2 <= d <= ring + thickness / 2
+
+    for y in range(size):
+        for x in range(size):
+            if in_ring(float(x), float(y)):
+                pixels[y][x] = True
+                continue
+            # Handle: a diagonal stroke from the ring edge to the corner.
+            t = (float(x) + float(y)) / 2.0
+            if handle_start <= t <= handle_end and abs(float(x) - float(y)) <= thickness:
+                pixels[y][x] = True
+    return pixels, (0x58, 0xA6, 0xFF)  # the dashboard's accent blue
+
+
+def _make_tray_icon(user32: Any, kernel32: Any) -> Any:
+    """Build a coloured lens HICON at runtime; ``None`` means "use the default".
+
+    Pure ctypes: two DIBs (1bpp mask, 32bpp colour) fed to CreateIconIndirect.
+    Any failure — including a platform without these exports — returns None so
+    the tray still starts with the generic application icon.
+    """
+    try:
+        size = 32
+        pixels, (r, g, b) = _lens_icon_pixels(size)
+        row_bytes = size // 8  # 1bpp mask rows, DWORD-aligned for 32px
+        mask = bytearray(row_bytes * size)
+        color = bytearray(4 * size * size)
+        for y in range(size):
+            src = size - 1 - y  # bottom-up
+            for x in range(size):
+                if pixels[src][x]:
+                    mask[y * row_bytes + x // 8] |= 0x80 >> (x % 8)
+                    offset = 4 * (y * size + x)
+                    color[offset] = b
+                    color[offset + 1] = g
+                    color[offset + 2] = r
+                    color[offset + 3] = 0xFF
+        kernel32.GetModuleHandleW.restype = _HANDLE
+        user32.CreateBitmap.restype = _HANDLE
+        user32.CreateBitmap.argtypes = [ctypes.c_int, ctypes.c_int, _UINT, _UINT, ctypes.c_char_p]
+        user32.CreateIconIndirect.restype = _HANDLE
+        user32.CreateIconIndirect.argtypes = [ctypes.c_void_p]
+        user32.DeleteObject.restype = _BOOL
+        user32.DeleteObject.argtypes = [_HANDLE]
+
+        class _ICONINFO(ctypes.Structure):
+            _fields_ = [
+                ("fIcon", _BOOL),
+                ("xHotspot", _DWORD),
+                ("yHotspot", _DWORD),
+                ("hbmMask", _HANDLE),
+                ("hbmColor", _HANDLE),
+            ]
+
+        mask_bitmap = user32.CreateBitmap(size, size, 1, 1, bytes(mask))
+        color_bitmap = user32.CreateBitmap(size, size, 1, 32, bytes(color))
+        if not mask_bitmap or not color_bitmap:
+            raise OSError("CreateBitmap failed")
+        try:
+            info = _ICONINFO()
+            info.fIcon = True
+            info.xHotspot = size // 2
+            info.yHotspot = size // 2
+            info.hbmMask = mask_bitmap
+            info.hbmColor = color_bitmap
+            icon = user32.CreateIconIndirect(ctypes.byref(info))
+            return icon or None
+        finally:
+            user32.DeleteObject(mask_bitmap)
+            user32.DeleteObject(color_bitmap)
+    except Exception:
+        return None
 
 
 def tray_supported(platform: str = sys.platform) -> bool:
@@ -427,6 +541,7 @@ class _WindowsTray:
         self._icon_added = False
         self._wndproc_ref: Any = None
         self._nid: _NOTIFYICONDATAW | None = None
+        self._taskbar_created_msg: int | None = None
         self._ready = threading.Event()
         self._error = ""
         self._user32: Any = None
@@ -532,6 +647,15 @@ class _WindowsTray:
         user32.TranslateMessage.argtypes = [ctypes.POINTER(_MSG)]
         user32.DispatchMessageW.restype = _LRESULT
         user32.DispatchMessageW.argtypes = [ctypes.POINTER(_MSG)]
+        try:
+            # Explorer broadcasts this registered message when the taskbar is
+            # (re)created; the icon must be re-added or it disappears until
+            # the next server restart. Optional: a hostile test double without
+            # the export must not break startup.
+            user32.RegisterWindowMessageW.restype = _UINT
+            user32.RegisterWindowMessageW.argtypes = [ctypes.c_wchar_p]
+        except AttributeError:
+            pass
         shell32.Shell_NotifyIconW.restype = _BOOL
         shell32.Shell_NotifyIconW.argtypes = [_DWORD, ctypes.POINTER(_NOTIFYICONDATAW)]
         self._user32 = user32
@@ -549,6 +673,16 @@ class _WindowsTray:
         wc.lpfnWndProc = self._wndproc_ref
         wc.hInstance = instance
         wc.lpszClassName = _TRAY_CLASS
+        try:
+            user32.RegisterWindowMessageW  # noqa: B018 - presence probe
+            self._taskbar_created_msg = int(user32.RegisterWindowMessageW("TaskbarCreated")) or None
+        except Exception:
+            self._taskbar_created_msg = None
+        icon = _make_tray_icon(user32, kernel32)
+        if icon is None:
+            icon = user32.LoadIconW(None, _IDI_APPLICATION)
+        wc.hIcon = icon
+        wc.hIconSm = icon
         user32.RegisterClassExW(ctypes.byref(wc))
         hwnd = user32.CreateWindowExW(
             0,
@@ -571,10 +705,16 @@ class _WindowsTray:
         nid.cbSize = ctypes.sizeof(_NOTIFYICONDATAW)
         nid.hWnd = hwnd
         nid.uID = _TRAY_ICON_ID
-        nid.uFlags = _NIF_MESSAGE | _NIF_ICON | _NIF_TIP
+        # _NIF_INFO makes Windows show the one-time balloon above, which is the
+        # only affordance that tells the operator the icon exists at all (new
+        # icons start inside the hidden overflow flyout on Windows 11).
+        nid.uFlags = _NIF_MESSAGE | _NIF_ICON | _NIF_TIP | _NIF_INFO
         nid.uCallbackMessage = _WM_TRAY_ICON
-        nid.hIcon = user32.LoadIconW(None, _IDI_APPLICATION)
-        nid.szTip = self._title
+        nid.hIcon = icon
+        nid.szTip = tray_tooltip(self._title)
+        nid.szInfoTitle = _BALLOON_TITLE
+        nid.szInfo = _BALLOON_TEXT
+        nid.dwInfoFlags = _NIIF_INFO
         if not self._shell32.Shell_NotifyIconW(_NIM_ADD, ctypes.byref(nid)):
             error = int(kernel32.GetLastError())
             user32.DestroyWindow(hwnd)
@@ -614,6 +754,15 @@ class _WindowsTray:
     def _wndproc(self, hwnd: Any, msg: int, wparam: Any, lparam: Any) -> int:
         try:
             user32 = self._user32
+            if self._taskbar_created_msg is not None and msg == self._taskbar_created_msg:
+                # Explorer restarted (or the taskbar was recreated): re-add the
+                # icon or it silently disappears until the next launch.
+                if self._icon_added and self._nid is not None:
+                    try:
+                        self._shell32.Shell_NotifyIconW(_NIM_ADD, ctypes.byref(self._nid))
+                    except Exception:
+                        pass
+                return 0
             if msg == _WM_TRAY_ICON:
                 event = int(lparam) & 0xFFFF
                 if event == _WM_LBUTTONUP:

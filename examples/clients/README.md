@@ -1,8 +1,7 @@
 # Client config examples
 
-These files are starting points, not universal configs. Replace
-`/path/to/ai-native-browser` (or `C:\path\to\ai-native-browser`) with the
-absolute path to your checkout before using them.
+These files are starting points, not universal configs. The absolute path in
+each file points at this checkout; change it if you move the project.
 
 - `claude-desktop.json` - merge the `mcpServers` object into
   `%APPDATA%\Claude\claude_desktop_config.json`.
@@ -17,7 +16,7 @@ absolute path to your checkout before using them.
 - `browser-local-llm.json` - stdio config that turns the browser tools on
   (`serve --profile full` plus `WEBLENS_BROWSER_AGENT_ENABLED=true`) for a
   desktop client driving a local model. Without those the four read-only core
-  tools and the three research skill prompts are all the client sees.
+  tools and the four research skill prompts are all the client sees.
 
 ## Skills and local models
 
@@ -27,14 +26,14 @@ browser surface is actually available. For a local model that cannot read MCP
 prompts, print a playbook and paste it into the system prompt instead:
 
 ```bash
-weblens skills                      # list all 16 playbooks
+weblens skills                      # list all 18 playbooks
 weblens skills browser_scroll_long_page
 ```
 
 To watch what the model does, run `weblens tray` on Windows (tray icon +
-live activity dashboard at `http://127.0.0.1:8765/browser`) or
-`weblens serve --http --profile full` with `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`
-and an API key.
+loopback live activity dashboard at `http://127.0.0.1:8765/browser`, opening
+without sign-in) or `weblens serve --http --profile full` with
+`WEBLENS_BROWSER_DASHBOARD_ENABLED=true` and an API key.
 
 See [`../../README.md`](../../README.md),
 [`../../docs/BROWSER.md`](../../docs/BROWSER.md) and

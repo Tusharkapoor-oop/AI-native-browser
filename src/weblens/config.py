@@ -163,6 +163,14 @@ class Settings(BaseSettings):
     # surfaces are opt-in; enabling rendering does not enable actions.
     browser_agent_enabled: bool = False
     browser_dashboard_enabled: bool = False
+    # Loopback-only, key-less dashboard access for ``weblens tray``. The
+    # dashboard normally derives its tenant from an API key; this flag lets the
+    # desktop companion serve the same "default" tenant the MCP transport uses
+    # on an unauthenticated loopback listener. It is bound to 127.0.0.1/::1
+    # only, Host-allowlisted, and mutating routes still require the CSRF header
+    # plus a same-origin Origin, so a hostile web page cannot read the feed or
+    # trigger an action. Never enable it for a non-loopback bind.
+    browser_dashboard_local_access: bool = False
     # Size of the in-memory, per-process activity ring buffer that powers the
     # dashboard's live "what is the agent doing" timeline. Entries are
     # redacted and bounded; nothing is persisted to disk.

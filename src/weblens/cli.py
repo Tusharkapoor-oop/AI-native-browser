@@ -636,6 +636,13 @@ def _mount_browser_dashboard(app, settings, registry, service) -> bool:
       a shared identity. There is no dashboard whose tenant boundary is
       undefined.
 
+    The one exception is the loopback desktop companion
+    (``browser_dashboard_local_access``), which is set only by ``weblens
+    tray`` on a loopback bind. It admits browser navigations as the shared
+    ``default`` tenant the MCP transport already uses on loopback, so an
+    empty registry still has a defined identity and the tray click lands on
+    the live feed instead of a sign-in form.
+
     Returns True when the dashboard was mounted. A refusal is reported on
     stderr rather than raised: a missing optional surface must not stop the
     server from serving the tools that do exist.
@@ -644,12 +651,15 @@ def _mount_browser_dashboard(app, settings, registry, service) -> bool:
         return False
     if not getattr(settings, "browser_dashboard_enabled", False):
         return False
-    if not registry:
+    local_access = bool(getattr(settings, "browser_dashboard_local_access", False))
+    if not registry and not local_access:
         print(
             "browser dashboard disabled: no API key registry, so requests cannot be bound to a tenant",
             file=sys.stderr,
         )
         return False
+    if not registry:
+        registry = ApiKeyRegistry({})
 
     from .browser.dashboard import create_dashboard
 
@@ -681,7 +691,7 @@ def _tray_precondition_error(settings: Any, registry: Any) -> str | None:
         missing.append("set WEBLENS_BROWSER_AGENT_ENABLED=true")
     if not getattr(settings, "browser_dashboard_enabled", False):
         missing.append("set WEBLENS_BROWSER_DASHBOARD_ENABLED=true")
-    if not registry:
+    if not registry and not getattr(settings, "browser_dashboard_local_access", False):
         missing.append("configure an API key with WEBLENS_API_KEYS or --token")
     if not missing:
         return None
@@ -777,6 +787,21 @@ def _serve_http(args: argparse.Namespace) -> int:
         print(f"invalid API key configuration: {exc}", file=sys.stderr)
         return 2
     loopback = host in ("127.0.0.1", "localhost", "::1")
+    if quickstart and loopback:
+        # The tray's click opens the dashboard in a browser, which cannot
+        # attach an API-key header. On a loopback bind the companion admits
+        # that navigation as the shared "default" tenant (same identity as a
+        # loopback MCP client); a remote bind never gets this and still needs
+        # the key.
+        settings = settings.model_copy(update={"browser_dashboard_local_access": True})
+    if getattr(settings, "browser_dashboard_local_access", False) and not loopback:
+        print(
+            "browser dashboard local access is only allowed on a loopback bind "
+            "(127.0.0.1, localhost or ::1); remove WEBLENS_BROWSER_DASHBOARD_LOCAL_ACCESS "
+            "or bind loopback",
+            file=sys.stderr,
+        )
+        return 2
     if not loopback and not registry and not args.allow_insecure:
         print(
             "refusing to bind a non-loopback address without an API key or bearer token; "
@@ -798,9 +823,21 @@ def _serve_http(args: argparse.Namespace) -> int:
             f"WebLens tray: dashboard {dash} | MCP {mcp_url} (profile full)",
             file=sys.stderr,
         )
+        local_dashboard = bool(getattr(settings, "browser_dashboard_local_access", False))
         if generated_key:
             print(
                 f"one-time sign-in key (shown once, also the MCP bearer token): {generated_key}",
+                file=sys.stderr,
+            )
+            if local_dashboard:
+                print(
+                    "loopback dashboard opens without sign-in; the key above is only for MCP clients",
+                    file=sys.stderr,
+                )
+        elif local_dashboard:
+            print(
+                "sign in with your configured API key for MCP clients; it is not printed here "
+                "(the loopback dashboard opens without sign-in)",
                 file=sys.stderr,
             )
         else:

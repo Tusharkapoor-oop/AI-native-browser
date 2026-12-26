@@ -84,7 +84,10 @@ def test_skill_by_name_missing_and_catalog_json() -> None:
     assert payload["skills"][0]["category"] == "browser"
     assert "guardrails" in payload["skills"][0]
     json.dumps(payload)
-    assert skills.render_skills("research").count("# Skill:") == len(REQUIRED_RESEARCH_SKILLS)
+    rendered_research = skills.render_skills("research")
+    assert rendered_research.count("# Skill:") == len(skills.list_skills("research"))
+    assert len(skills.list_skills("research")) >= len(REQUIRED_RESEARCH_SKILLS)
+    assert "local_llm_quickstart" in rendered_research
 
 
 def _skills_args(**overrides: Any) -> types.SimpleNamespace:

@@ -19,6 +19,12 @@ dispatches an action that was already prepared and approved through the MCP
 surface. ``/browser/api/handoff/begin`` and ``/handoff/end`` pause and resume
 agent control for an explicit manual takeover (login, CAPTCHA, a sensitive
 confirmation); both require the session lease, like every other session call.
+
+``weblens tray`` mounts this same app with ``browser_dashboard_local_access``
+on a loopback-only bind: a browser navigation to the dashboard is admitted as
+the shared ``default`` tenant (what an unauthenticated loopback MCP client
+gets) instead of the sign-in form. Cross-site pages are refused, and every
+state-changing route still requires the CSRF header plus a same-origin Origin.
 """
 
 from __future__ import annotations
@@ -46,6 +52,10 @@ _COOKIE_NAME = "weblens_dashboard"
 _COOKIE_PATH = "/browser"
 _SESSION_TTL_S = 12 * 3600
 _MAX_SESSIONS = 256
+# Tenant used by the loopback-only, key-less desktop companion (``weblens
+# tray``). It must equal the MCP transport's default tenant so the dashboard
+# shows the same sessions and activity an agent on this machine sees.
+_LOCAL_TENANT = "default"
 _HTML_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -129,7 +139,43 @@ class _Guard:
         )
         if via_header is not None:
             return via_header
-        return self._cookie_tenant(request.cookies.get(_COOKIE_NAME))
+        via_cookie = self._cookie_tenant(request.cookies.get(_COOKIE_NAME))
+        if via_cookie is not None:
+            return via_cookie
+        # Local desktop companion: the tray dashboard on a loopback-only bind
+        # gets the same identity an unauthenticated loopback MCP client gets.
+        # Cross-site pages are refused below, and mutating routes still pass
+        # the CSRF/Origin checks in gate(), so a hostile website can neither
+        # read the feed nor trigger an action.
+        if self.local_ok(request):
+            return _LOCAL_TENANT
+        return None
+
+    def local_access(self) -> bool:
+        """True when the operator launched the key-less desktop companion."""
+        return bool(getattr(self.s, "browser_dashboard_local_access", False))
+
+    def local_ok(self, request: Request) -> bool:
+        """Local-access admission: loopback companion rules, nothing weaker.
+
+        * the flag must be on (only ``weblens tray`` sets it, and only for a
+          loopback bind)
+        * the Host allowlist must already accept the request (DNS-rebinding
+          defence), so only localhost/127.0.0.1/[::1] hosts pass by default
+        * a cross-site web page is refused: browsers send ``Origin`` on
+          cross-origin requests and ``Sec-Fetch-Site: cross-site`` on
+          navigations, and the tray/bookmarks (``none``) and same-origin
+          fetches pass.
+        """
+        if not self.local_access():
+            return False
+        if not self.host_ok(request):
+            return False
+        origin = (request.headers.get("origin") or "").strip()
+        if origin and not self.origin_ok(request):
+            return False
+        fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        return fetch_site != "cross-site"
 
     @staticmethod
     def _host_name(value: str) -> str:
@@ -274,7 +320,7 @@ background:#0d1117;color:#c9d1d9}
 header{display:flex;align-items:center;gap:12px;padding:12px 16px;
 border-bottom:1px solid #21262d;background:#161b22;position:sticky;top:0;z-index:5}
 h1{font-size:13px;margin:0;letter-spacing:.08em;text-transform:uppercase;color:#8b949e}
-main{display:grid;grid-template-columns:280px 1fr 340px;height:calc(100vh - 49px)}
+main{display:grid;grid-template-columns:280px 1fr 430px;height:calc(100vh - 49px)}
 #side{border-right:1px solid #21262d;overflow:auto;display:flex;flex-direction:column}
 #approvals{border-bottom:1px solid #21262d;flex:0 0 auto}
 #sessions{flex:1 1 auto;overflow:auto}
@@ -337,12 +383,18 @@ background:#161b22;display:flex;gap:10px;flex-wrap:wrap}
 #adblock b{color:#c9d1d9;font-weight:600}
 button.live-on{border-color:#3fb950;color:#3fb950}
 button.live-off{color:#8b949e}
-@media (max-width:960px){
+@media (max-width:1100px){
+  /* The live AI activity feed is the point of this window: on a narrow app
+     window it moves above the session list and page text instead of below
+     the fold, so a tray click shows the feed immediately. */
   main{grid-template-columns:1fr;height:auto}
+  #activity{order:-1;border-left:0;border-bottom:1px solid #21262d;max-height:none;min-height:60vh}
   #side{border-right:0;border-bottom:1px solid #21262d}
-  #activity{border-left:0;border-top:1px solid #21262d;max-height:60vh}
   #view{max-height:none}
 }
+#shot{max-width:100%;border:1px solid #21262d;border-radius:6px;margin-top:10px;display:none}
+#view-tools{display:flex;align-items:center;gap:8px;margin:8px 0}
+#shot-note{color:#6e7681;font-size:11px}
 </style></head><body>
 <header>
 <h1>WebLens browser</h1>
@@ -355,8 +407,11 @@ button.live-off{color:#8b949e}
 </header>
 <main>
 <div id="side"><div id="approvals"></div><div id="sessions"></div></div>
-<div id="view"><div id="empty">Select a session to watch it.</div>
-<div id="meta"></div><div id="text"></div></div>
+<div id="view"><div id="empty">Select a session to watch it. Click a session, then enter its lease
+(the agent prints it when it creates the session) to see live page text and a screenshot.</div>
+<div id="meta"></div>
+<div id="view-tools"><button id="shot-btn">screenshot</button><span id="shot-note"></span></div>
+<div id="text"></div><img id="shot" alt="Screenshot of the watched page"></div>
 <div id="activity" aria-label="AI activity">
 <div class="panel-h" id="act-head"><span>AI activity</span><span id="act-status"></span></div>
 <div id="act-tools">
@@ -366,10 +421,12 @@ button.live-off{color:#8b949e}
 <button class="chip" data-cat="read" aria-pressed="false">read</button>
 <button class="chip" data-cat="scroll" aria-pressed="false">scroll</button>
 <button class="chip" data-cat="action" aria-pressed="false">actions</button>
+<button class="chip" data-cat="email" aria-pressed="false">email</button>
 <button class="chip" data-cat="approval" aria-pressed="false">approvals</button>
 <button class="chip" data-cat="alert" aria-pressed="false">alerts</button>
 </div>
-<div id="feed"><div id="empty">Waiting for the agent to start…</div></div>
+<div id="feed"><div id="empty">Waiting for the agent to start… Activity appears here as the AI navigates,
+reads paragraphs, scrolls, clicks, types, sends email and asks for approvals.</div></div>
 <div id="act-foot"><span id="adblock">adblock: no requests yet</span></div>
 </div>
 </main>
@@ -418,7 +475,9 @@ function category(e) {
   return 'session';
 }
 function matches(e) {
-  if (activityFilter !== 'all' && category(e) !== activityFilter) return false;
+  if (activityFilter === 'email') {
+    if ((e.intent || '') !== 'email') return false;
+  } else if (activityFilter !== 'all' && category(e) !== activityFilter) return false;
   if (!activityQuery) return true;
   const hay = [e.event, e.kind, e.summary, e.detail, e.node, e.url, e.excerpt, e.intent, e.status]
     .filter(Boolean).join(' ').toLowerCase();
@@ -467,7 +526,11 @@ async function loadSessions() {
     const list = await api('/browser/api/sessions');
     box.textContent = '';
     document.getElementById('count').textContent = list.length + (list.length === 1 ? ' session' : ' sessions');
-    if (!list.length) { box.append(el('div', 'sess', 'No live sessions.')); return; }
+    if (!list.length) {
+      box.append(el('div', 'sess', 'No live sessions yet. Create one from your agent '
+        + '(MCP browser_create_session); it appears here with its activity.'));
+      return;
+    }
     for (const s of list) {
       const d = el('div', 'sess' + (current && current.session_id === s.session_id ? ' on' : ''));
       d.append(el('div', 'u', s.url || 'about:blank'));
@@ -493,6 +556,10 @@ async function loadSessions() {
         if (!lease) return;
         sessionStorage.setItem('wl_lease_' + s.session_id, lease);
         current = {session_id: s.session_id, lease: lease};
+        const img = document.getElementById('shot');
+        img.style.display = 'none';
+        img.removeAttribute('src');
+        document.getElementById('shot-note').textContent = '';
         loadSessions(); watch();
       };
       box.append(d);
@@ -623,7 +690,8 @@ function renderActivity() {
   const status = document.getElementById('act-status');
   feed.textContent = '';
   if (!activityEvents.length) {
-    feed.append(el('div', 'sess', 'Waiting for the agent to start…'));
+    feed.append(el('div', 'sess', 'Waiting for the agent to start… Navigations, paragraph reads, '
+      + 'scrolls, clicks, typed input, emails and approvals show up here live.'));
     status.textContent = '';
     return;
   }
@@ -683,6 +751,29 @@ function setLive(on) {
 }
 document.getElementById('live').onclick = () => setLive(!liveOn);
 document.getElementById('refresh').onclick = () => { loadSessions(); loadApprovals(); loadActivity(); };
+async function takeShot() {
+  const note = document.getElementById('shot-note');
+  const img = document.getElementById('shot');
+  if (!current) { note.textContent = 'select a session first'; return; }
+  note.textContent = 'capturing…';
+  try {
+    const r = await fetch('/browser/api/screenshot', {
+      method: 'POST', credentials: 'same-origin',
+      headers: Object.assign({'Content-Type': 'application/json'}, H),
+      body: JSON.stringify({session_id: current.session_id, lease: current.lease})
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    const blob = await r.blob();
+    const reader = new FileReader();
+    reader.onload = () => {
+      img.src = String(reader.result || '');
+      img.style.display = 'block';
+      note.textContent = 'captured ' + hhmmss(Date.now() / 1000);
+    };
+    reader.readAsDataURL(blob);
+  } catch (e) { note.textContent = e.message; }
+}
+document.getElementById('shot-btn').onclick = takeShot;
 for (const chip of document.querySelectorAll('#act-tools button.chip')) {
   chip.onclick = () => {
     activityFilter = chip.getAttribute('data-cat') || 'all';
@@ -729,6 +820,9 @@ def create_dashboard(
             # A browser navigation cannot attach X-API-Key. Serve the static
             # sign-in form (no data, no secrets) so an operator can exchange a
             # key for an HttpOnly cookie; API/JSON clients still get 401.
+            # The loopback desktop companion never reaches this branch:
+            # local_ok() inside tenant() already admitted it, so the tray
+            # click lands straight on the live activity view.
             accept = (request.headers.get("accept") or "").lower()
             if "text/html" in accept:
                 if not guard.host_ok(request):

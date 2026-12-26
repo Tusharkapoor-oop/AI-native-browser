@@ -1,15 +1,13 @@
 {
-  "generated_at": "2026-12-24T13:33:24Z",
+  "generated_at": "2026-12-25T20:29:57Z",
   "adblock": {
     "enabled": true,
     "cosmetic": true,
     "bundled_lists": true,
     "bundled_hosts": 94572,
     "filter_list": "local:easylist.txt, local:easyprivacy.txt, local:pgl_adservers.txt, local:ubo_filters.txt, local:ubo_privacy.txt, local:ubo_quickfixes.txt, local:ubo_badware.txt",
-    "filter_list_rules_loaded": 121402,
-    "filter_warnings": [
-      "filter generic rule limit reached; remaining ignored"
-    ],
+    "filter_list_rules_loaded": 124235,
+    "filter_warnings": [],
     "snapshot": {
       "name": "weblens-adblock-snapshot",
       "generated_at": "2026-12-24T08:00:00Z",
@@ -87,27 +85,27 @@
   ],
   "batches": [
     {
-      "generated_at": "2026-12-24T13:28:38Z",
+      "generated_at": "2026-12-25T20:19:16Z",
       "sites": 25,
-      "ok": 21,
-      "empty_page": 2,
-      "challenge_reported": 1,
-      "nav_error": 1,
-      "requests_matched": 164,
-      "route_blocked": 148
+      "ok": 22,
+      "empty_page": 3,
+      "challenge_reported": 0,
+      "nav_error": 0,
+      "requests_matched": 215,
+      "route_blocked": 184
     },
     {
-      "generated_at": "2026-12-24T13:29:43Z",
+      "generated_at": "2026-12-25T20:26:48Z",
       "sites": 25,
-      "ok": 24,
+      "ok": 23,
       "empty_page": 0,
       "challenge_reported": 0,
-      "nav_error": 1,
-      "requests_matched": 283,
+      "nav_error": 2,
+      "requests_matched": 264,
       "route_blocked": 244
     },
     {
-      "generated_at": "2026-12-24T13:32:54Z",
+      "generated_at": "2026-12-25T20:29:55Z",
       "sites": 12,
       "ok": 11,
       "empty_page": 0,
@@ -126,12 +124,12 @@
       "text_len": 0,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 10.673,
-      "requests_seen": 4,
+      "elapsed_s": 12.824,
+      "requests_seen": 9,
       "requests_matched": 0,
       "matched_domains": [],
       "blocked_samples": [],
-      "route_checked": 4,
+      "route_checked": 7,
       "route_blocked": 0,
       "route_sources": {},
       "route_blocked_domains": [],
@@ -145,32 +143,33 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 16.165,
-      "requests_seen": 168,
-      "requests_matched": 23,
+      "elapsed_s": 9.614,
+      "requests_seen": 176,
+      "requests_matched": 24,
       "matched_domains": [
         "ads.stickyadstv.com (2)",
         "static.chartbeat.com (2)",
         "z.cdp-dev.cnn.com (2)",
         "8512b548-2306-4976-a576-a880f2c35e4e.edge.permutive.app (1)",
+        "bea4.v.fwmrm.net (1)",
         "btloader.com (1)",
         "cadmus.script.ac (1)",
-        "cdn.ml314.com (1)",
         "cdn.optimizely.com (1)",
-        "experience.piano.io (1)",
-        "imasdk.googleapis.com (1)"
+        "cookies-data.onetrust.io (1)",
+        "eq97f.publishers.tremorhub.com (1)"
       ],
       "blocked_samples": [
         "https://cdn.optimizely.com/public/125375509/s/landingprod.js",
+        "https://lightning.cnn.com/launch/7be62238e4c3/97fa00444124/launch-2878c87af5e3.min.js",
         "https://z.cdp-dev.cnn.com/zion-web-client/3.0/zion-web-client.min.js",
         "https://static.chartbeat.com/js/chartbeat_mab.js",
-        "https://secure-us.imrworldwide.com/cgi-bin/m?ci=us-204044h&cg=0&cc=1&si=https%3A//edition.cnn.com/&rp=&ts=compact&rnd=1798118571486",
-        "https://cdn.ml314.com/taglw.js"
+        "https://tag.wknd.ai/7291/i.js"
       ],
-      "route_checked": 45,
-      "route_blocked": 22,
+      "route_checked": 50,
+      "route_blocked": 20,
       "route_sources": {
-        "host": 22
+        "host": 18,
+        "rule": 2
       },
       "route_blocked_domains": [
         "ads.stickyadstv.com (2)",
@@ -179,8 +178,8 @@
         "8512b548-2306-4976-a576-a880f2c35e4e.edge.permutive.app (1)",
         "btloader.com (1)",
         "cadmus.script.ac (1)",
-        "cdn.ml314.com (1)",
         "cdn.optimizely.com (1)",
+        "cookies-data.onetrust.io (1)",
         "experience.piano.io (1)",
         "imasdk.googleapis.com (1)"
       ],
@@ -191,14 +190,16 @@
       "status": "ok",
       "final_url": "https://www.theverge.com/",
       "title": "The Verge",
-      "text_len": 691,
+      "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 7.438,
-      "requests_seen": 207,
-      "requests_matched": 8,
+      "elapsed_s": 6.982,
+      "requests_seen": 217,
+      "requests_matched": 11,
       "matched_domains": [
         "www.theverge.com (3)",
+        "cdn.concert.io (2)",
+        "btloader.com (1)",
         "c.amazon-adsystem.com (1)",
         "cdn.bullwhip.cloud (1)",
         "pub.doubleverify.com (1)",
@@ -212,14 +213,16 @@
         "https://pub.doubleverify.com/dvtag/21236410/DV464041/pub.js",
         "https://cdn.bullwhip.cloud/sonar/vox-verge.umd.js"
       ],
-      "route_checked": 74,
-      "route_blocked": 8,
+      "route_checked": 77,
+      "route_blocked": 11,
       "route_sources": {
-        "host": 4,
-        "rule": 4
+        "host": 5,
+        "rule": 6
       },
       "route_blocked_domains": [
         "www.theverge.com (3)",
+        "cdn.concert.io (2)",
+        "btloader.com (1)",
         "c.amazon-adsystem.com (1)",
         "cdn.bullwhip.cloud (1)",
         "pub.doubleverify.com (1)",
@@ -233,11 +236,11 @@
       "status": "ok",
       "final_url": "https://www.walmart.com/",
       "title": "Walmart | Save Money. Live better.",
-      "text_len": 220,
+      "text_len": 1614,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 8.278,
-      "requests_seen": 414,
+      "elapsed_s": 6.494,
+      "requests_seen": 424,
       "requests_matched": 5,
       "matched_domains": [
         "tpc.googlesyndication.com (2)",
@@ -245,13 +248,13 @@
         "i5.walmartimages.com (1)"
       ],
       "blocked_samples": [
-        "https://www.walmart.com/akam/13/1c1ec3e0",
+        "https://www.walmart.com/akam/13/1c1ec261",
         "https://www.walmart.com/px/PXu6b0qd2S/init.js",
         "https://i5.walmartimages.com/beacon/beacon.js?bd=b.www.walmart.com&bh=beacon.lightest.walmart.com",
         "https://tpc.googlesyndication.com/simgad/13270147923435340916?",
         "https://tpc.googlesyndication.com/simgad/13270147923435340916?"
       ],
-      "route_checked": 296,
+      "route_checked": 299,
       "route_blocked": 2,
       "route_sources": {
         "rule": 2
@@ -267,28 +270,38 @@
       "status": "ok",
       "final_url": "https://www.amazon.com/",
       "title": "Amazon.com. Spend less. Smile more.",
-      "text_len": 280,
+      "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 3.994,
-      "requests_seen": 45,
-      "requests_matched": 3,
+      "elapsed_s": 5.294,
+      "requests_seen": 119,
+      "requests_matched": 21,
       "matched_domains": [
-        "fls-na.amazon.com (2)",
-        "m.media-amazon.com (1)"
+        "unagi.amazon.com (8)",
+        "fls-na.amazon.com (7)",
+        "unagi-na.amazon.com (3)",
+        "m.media-amazon.com (1)",
+        "s.amazon-adsystem.com (1)",
+        "www.amazon.com (1)"
       ],
       "blocked_samples": [
-        "https://fls-na.amazon.com/1/batch/1/OP/ATVPDKIKX0DER:141-2583824-6996123:R7EBZ6XRXJ25SC1NTNWS$uedata=s:%2Frd%2Fuedata%3Fstaticb%26id%3DR7EBZ6XRXJ25SC1NTNWS:0",
-        "https://fls-na.amazon.com/1/batch/1/OP/ATVPDKIKX0DER:141-2583824-6996123:R7EBZ6XRXJ25SC1NTNWS$uedata=s:%2Frd%2Fuedata%3Fstaticb%26id%3DR7EBZ6XRXJ25SC1NTNWS:0",
-        "https://m.media-amazon.com/images/G/01/csm/showads.v2.js?wpstealthadsjs=1&_=-banner-ads-"
+        "https://fls-na.amazon.com/1/batch/1/OP/ATVPDKIKX0DER:146-5670694-4187159:F88GHCBQEPVMF577W6DN$uedata=s:%2Frd%2Fuedata%3Fstaticb%26id%3DF88GHCBQEPVMF577W6DN:0",
+        "https://fls-na.amazon.com/1/batch/1/OP/ATVPDKIKX0DER:146-5670694-4187159:F88GHCBQEPVMF577W6DN$uedata=s:%2Frd%2Fuedata%3Fstaticb%26id%3DF88GHCBQEPVMF577W6DN:0",
+        "https://m.media-amazon.com/images/G/01/csm/showads.v2.js?wpstealthadsjs=1&_=-banner-ads-",
+        "https://www.amazon.com/empty.gif?1798229690566",
+        "https://unagi.amazon.com/1/events/com.amazon.csm.csa.prod"
       ],
-      "route_checked": 21,
-      "route_blocked": 1,
+      "route_checked": 40,
+      "route_blocked": 13,
       "route_sources": {
-        "rule": 1
+        "rule": 12,
+        "host": 1
       },
       "route_blocked_domains": [
-        "m.media-amazon.com (1)"
+        "unagi.amazon.com (8)",
+        "unagi-na.amazon.com (3)",
+        "m.media-amazon.com (1)",
+        "s.amazon-adsystem.com (1)"
       ],
       "error": ""
     },
@@ -297,42 +310,46 @@
       "status": "ok",
       "final_url": "https://www.youtube.com/",
       "title": "YouTube",
-      "text_len": 70,
+      "text_len": 368,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.531,
-      "requests_seen": 18,
-      "requests_matched": 1,
+      "elapsed_s": 4.339,
+      "requests_seen": 29,
+      "requests_matched": 2,
       "matched_domains": [
-        "googleads.g.doubleclick.net (1)"
+        "googleads.g.doubleclick.net (1)",
+        "www.youtube.com (1)"
       ],
       "blocked_samples": [
-        "https://googleads.g.doubleclick.net/pagead/id"
+        "https://googleads.g.doubleclick.net/pagead/id",
+        "https://www.youtube.com/youtubei/v1/log_event?alt=json"
       ],
-      "route_checked": 13,
-      "route_blocked": 1,
+      "route_checked": 20,
+      "route_blocked": 2,
       "route_sources": {
-        "host": 1
+        "host": 1,
+        "rule": 1
       },
       "route_blocked_domains": [
-        "googleads.g.doubleclick.net (1)"
+        "googleads.g.doubleclick.net (1)",
+        "www.youtube.com (1)"
       ],
       "error": ""
     },
     {
       "url": "https://www.espn.com/",
-      "status": "challenge_reported",
+      "status": "empty_page",
       "final_url": "https://www.espn.com/",
-      "title": "",
+      "title": "ESPN - Serving Sports Fans. Anytime. Anywhere.",
       "text_len": 0,
-      "challenge": true,
-      "challenge_vendor": "aws-waf",
-      "elapsed_s": 6.807,
-      "requests_seen": 4,
+      "challenge": false,
+      "challenge_vendor": "",
+      "elapsed_s": 3.425,
+      "requests_seen": 60,
       "requests_matched": 0,
       "matched_domains": [],
       "blocked_samples": [],
-      "route_checked": 4,
+      "route_checked": 10,
       "route_blocked": 0,
       "route_sources": {},
       "route_blocked_domains": [],
@@ -346,12 +363,14 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 4.481,
-      "requests_seen": 77,
-      "requests_matched": 11,
+      "elapsed_s": 5.075,
+      "requests_seen": 110,
+      "requests_matched": 13,
       "matched_domains": [
         "www.cbc.ca (7)",
         "api.receptivity.io (1)",
+        "beacon.viafoura.io (1)",
+        "i.viafoura.co (1)",
         "o148878.ingest.sentry.io (1)",
         "rumcdn.geoedge.be (1)",
         "securepubads.g.doubleclick.net (1)"
@@ -363,15 +382,16 @@
         "https://www.cbc.ca/g/stats/js/cbc-admiral.js",
         "https://www.cbc.ca/g/stats/js/cbc-prebid.js"
       ],
-      "route_checked": 51,
-      "route_blocked": 11,
+      "route_checked": 59,
+      "route_blocked": 12,
       "route_sources": {
         "rule": 8,
-        "host": 3
+        "host": 4
       },
       "route_blocked_domains": [
         "www.cbc.ca (7)",
         "api.receptivity.io (1)",
+        "beacon.viafoura.io (1)",
         "o148878.ingest.sentry.io (1)",
         "rumcdn.geoedge.be (1)",
         "securepubads.g.doubleclick.net (1)"
@@ -383,12 +403,12 @@
       "status": "ok",
       "final_url": "https://www.theglobeandmail.com/",
       "title": "The Globe and Mail: Canadian, World, Politics and Business News & Analysis",
-      "text_len": 1186,
+      "text_len": 1555,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 9.167,
-      "requests_seen": 107,
-      "requests_matched": 11,
+      "elapsed_s": 8.631,
+      "requests_seen": 112,
+      "requests_matched": 10,
       "matched_domains": [
         "s.go-mpulse.net (2)",
         "securepubads.g.doubleclick.net (2)",
@@ -396,18 +416,17 @@
         "cdn.confiant-integrations.net (1)",
         "cdn.sophi.io (1)",
         "js.datadome.co (1)",
-        "pt.dwcdn.net (1)",
         "sb.scorecardresearch.com (1)",
         "static.chartbeat.com (1)"
       ],
       "blocked_samples": [
         "https://js.datadome.co/tags.js",
+        "https://s.go-mpulse.net/boomerang/JQ423-JN76F-XMLFJ-DAJ7S-H9FA7",
         "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
         "https://c.amazon-adsystem.com/aax2/apstag.js",
-        "https://s.go-mpulse.net/boomerang/JQ423-JN76F-XMLFJ-DAJ7S-H9FA7",
         "https://s.go-mpulse.net/boomerang/JQ423-JN76F-XMLFJ-DAJ7S-H9FA7"
       ],
-      "route_checked": 38,
+      "route_checked": 49,
       "route_blocked": 10,
       "route_sources": {
         "rule": 2,
@@ -433,7 +452,7 @@
       "text_len": 71,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 4.726,
+      "elapsed_s": 4.754,
       "requests_seen": 1,
       "requests_matched": 0,
       "matched_domains": [],
@@ -449,11 +468,11 @@
       "status": "ok",
       "final_url": "https://www.uol.com.br/",
       "title": "UOL - Seu universo online",
-      "text_len": 504,
+      "text_len": 555,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.016,
-      "requests_seen": 225,
+      "elapsed_s": 5.906,
+      "requests_seen": 353,
       "requests_matched": 10,
       "matched_domains": [
         "tm.jsuol.com.br (4)",
@@ -492,13 +511,14 @@
       "status": "ok",
       "final_url": "https://www.clarin.com/",
       "title": "Noticias. Últimas noticias de Argentina y el Mundo | Clarín",
-      "text_len": 1776,
+      "text_len": 1809,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 10.745,
-      "requests_seen": 426,
-      "requests_matched": 12,
+      "elapsed_s": 5.67,
+      "requests_seen": 450,
+      "requests_matched": 19,
       "matched_domains": [
+        "placement-prd.jwpltx.com (7)",
         "www.googletagmanager.com (3)",
         "07652d0f-3e99-4279-ab32-950ddf1523f0.edge.permutive.app (1)",
         "applets.ebxcdn.com (1)",
@@ -507,17 +527,16 @@
         "sb.scorecardresearch.com (1)",
         "sdk.mrf.io (1)",
         "securepubads.g.doubleclick.net (1)",
-        "ssl.p.jwpcdn.com (1)",
-        "static.cloudflareinsights.com (1)"
+        "ssl.p.jwpcdn.com (1)"
       ],
       "blocked_samples": [
         "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
         "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092",
+        "https://sdk.mrf.io/statics/marfeel-sdk.js?id=2687",
         "https://applets.ebxcdn.com/ebx.js",
-        "https://www.googletagmanager.com/gtag/js?id=G-R810N2R7L3",
-        "https://get.s-onetag.com/b9b0d517-a3ef-4043-bfbc-abc88c44fdb9/tag.min.js"
+        "https://www.googletagmanager.com/gtag/js?id=G-R810N2R7L3"
       ],
-      "route_checked": 85,
+      "route_checked": 90,
       "route_blocked": 12,
       "route_sources": {
         "host": 10,
@@ -542,23 +561,23 @@
       "status": "ok",
       "final_url": "https://www.eltiempo.com/",
       "title": "Últimas noticias de Colombia y el Mundo - ELTIEMPO.COM",
-      "text_len": 644,
+      "text_len": 547,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.633,
+      "elapsed_s": 5.513,
       "requests_seen": 59,
-      "requests_matched": 19,
+      "requests_matched": 20,
       "matched_domains": [
         "ced.sascdn.com (2)",
         "tags.tiqcdn.com (2)",
+        "5d0bb38d-5d11-422f-9df7-9b1c3bded5d7.prmutv.co (1)",
         "api.permutive.com (1)",
         "applets.ebxcdn.com (1)",
         "c.amazon-adsystem.com (1)",
         "c2.piano.io (1)",
         "cdn.cxense.com (1)",
         "cdn.id5-sync.com (1)",
-        "connect.facebook.net (1)",
-        "hb.20m.es (1)"
+        "connect.facebook.net (1)"
       ],
       "blocked_samples": [
         "https://sdk.mrf.io/statics/marfeel-sdk.js?id=1645",
@@ -567,23 +586,23 @@
         "https://applets.ebxcdn.com/ebx.js",
         "https://securepubads.g.doubleclick.net/tag/js/gpt.js"
       ],
-      "route_checked": 42,
-      "route_blocked": 19,
+      "route_checked": 43,
+      "route_blocked": 20,
       "route_sources": {
-        "rule": 4,
+        "rule": 5,
         "host": 15
       },
       "route_blocked_domains": [
         "ced.sascdn.com (2)",
         "tags.tiqcdn.com (2)",
+        "5d0bb38d-5d11-422f-9df7-9b1c3bded5d7.prmutv.co (1)",
         "api.permutive.com (1)",
         "applets.ebxcdn.com (1)",
         "c.amazon-adsystem.com (1)",
         "c2.piano.io (1)",
         "cdn.cxense.com (1)",
         "cdn.id5-sync.com (1)",
-        "connect.facebook.net (1)",
-        "hb.20m.es (1)"
+        "connect.facebook.net (1)"
       ],
       "error": ""
     },
@@ -592,67 +611,97 @@
       "status": "ok",
       "final_url": "https://elcomercio.pe/",
       "title": "Noticias del Perú y de Estados Unidos | EL COMERCIO PERÚ",
-      "text_len": 301,
+      "text_len": 353,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.083,
-      "requests_seen": 69,
+      "elapsed_s": 4.407,
+      "requests_seen": 55,
       "requests_matched": 10,
       "matched_domains": [
         "s.go-mpulse.net (2)",
+        "d1r08wok4169a5.cloudfront.net (1)",
         "device-api.indigitall.com (1)",
         "experience.piano.io (1)",
-        "googleads.g.doubleclick.net (1)",
         "micro.rubiconproject.com (1)",
         "sdk.mrf.io (1)",
         "securepubads.g.doubleclick.net (1)",
-        "static.doubleclick.net (1)",
+        "servg1.net (1)",
         "www.googletagmanager.com (1)"
       ],
       "blocked_samples": [
         "https://sdk.mrf.io/statics/marfeel-sdk.js?id=2749",
         "https://s.go-mpulse.net/boomerang/DKVVE-VBC65-XAQWT-VGRT2-VG8CU",
-        "https://micro.rubiconproject.com/prebid/dynamic/19186.js",
-        "https://securepubads.g.doubleclick.net/tag/js/gpt.js?network-code=28253241",
-        "https://www.googletagmanager.com/gtm.js?id=GTM-PFFL5R9"
+        "https://www.googletagmanager.com/gtm.js?id=GTM-PFFL5R9",
+        "https://s.go-mpulse.net/boomerang/DKVVE-VBC65-XAQWT-VGRT2-VG8CU",
+        "https://micro.rubiconproject.com/prebid/dynamic/19186.js"
       ],
-      "route_checked": 23,
-      "route_blocked": 10,
+      "route_checked": 15,
+      "route_blocked": 9,
       "route_sources": {
         "rule": 2,
-        "host": 8
+        "host": 7
       },
       "route_blocked_domains": [
         "s.go-mpulse.net (2)",
         "device-api.indigitall.com (1)",
         "experience.piano.io (1)",
-        "googleads.g.doubleclick.net (1)",
         "micro.rubiconproject.com (1)",
         "sdk.mrf.io (1)",
         "securepubads.g.doubleclick.net (1)",
-        "static.doubleclick.net (1)",
+        "servg1.net (1)",
         "www.googletagmanager.com (1)"
       ],
       "error": ""
     },
     {
       "url": "https://www.eluniversal.com.mx/",
-      "status": "nav_error",
-      "final_url": "",
-      "title": "",
-      "text_len": 0,
+      "status": "ok",
+      "final_url": "https://www.eluniversal.com.mx/",
+      "title": "El Universal | El periódico de México líder en noticias y clasificados",
+      "text_len": 1762,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.689,
-      "requests_seen": 0,
-      "requests_matched": 0,
-      "matched_domains": [],
-      "blocked_samples": [],
-      "route_checked": 0,
-      "route_blocked": 0,
-      "route_sources": {},
-      "route_blocked_domains": [],
-      "error": "Error: Page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.eluniversal.com.mx/\nCall log:\n  - navigating to \"https://www.eluniversal.com.mx/\", waiting until \"domcontentloaded\"\n"
+      "elapsed_s": 5.15,
+      "requests_seen": 129,
+      "requests_matched": 12,
+      "matched_domains": [
+        "s.go-mpulse.net (2)",
+        "api.retargetly.com (1)",
+        "applets.ebxcdn.com (1)",
+        "c.amazon-adsystem.com (1)",
+        "cdn.adkaora.space (1)",
+        "cdn.taboola.com (1)",
+        "connect.facebook.net (1)",
+        "experience.piano.io (1)",
+        "sdk.mrf.io (1)",
+        "securepubads.g.doubleclick.net (1)"
+      ],
+      "blocked_samples": [
+        "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
+        "https://sdk.mrf.io/statics/marfeel-sdk.js?id=3282",
+        "https://s.go-mpulse.net/boomerang/TXV5Y-VJV34-CCEAV-47AW4-WYLTH",
+        "https://applets.ebxcdn.com/ebx.js",
+        "https://cdn.taboola.com/webpush/publishers/1954665/taboola-push-sdk.js"
+      ],
+      "route_checked": 28,
+      "route_blocked": 12,
+      "route_sources": {
+        "host": 10,
+        "rule": 2
+      },
+      "route_blocked_domains": [
+        "s.go-mpulse.net (2)",
+        "api.retargetly.com (1)",
+        "applets.ebxcdn.com (1)",
+        "c.amazon-adsystem.com (1)",
+        "cdn.adkaora.space (1)",
+        "cdn.taboola.com (1)",
+        "connect.facebook.net (1)",
+        "experience.piano.io (1)",
+        "sdk.mrf.io (1)",
+        "securepubads.g.doubleclick.net (1)"
+      ],
+      "error": ""
     },
     {
       "url": "https://www.emol.com/",
@@ -662,11 +711,11 @@
       "text_len": 44,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 10.637,
-      "requests_seen": 196,
-      "requests_matched": 17,
+      "elapsed_s": 8.581,
+      "requests_seen": 170,
+      "requests_matched": 15,
       "matched_domains": [
-        "statsmp2.emol.com (7)",
+        "statsmp2.emol.com (5)",
         "rvv3.pdnegocios.cl (3)",
         "mediaserver.emol.cl (2)",
         "ssl.google-analytics.com (2)",
@@ -676,12 +725,12 @@
       ],
       "blocked_samples": [
         "https://mediaserver.emol.cl/rtracker/rt_hud.ofs.js",
-        "https://mediaserver.emol.cl/rtracker/ofs.rtt.js?ts=1798118786104",
+        "https://mediaserver.emol.cl/rtracker/ofs.rtt.js?ts=1798229825010",
         "https://connect.facebook.net/es_LA/sdk.js",
-        "https://ssl.google-analytics.com/ga_exp.js?utmxkey=17931989-2&utmx=&utmxx=&utmxtime=1798118786781",
+        "https://ssl.google-analytics.com/ga_exp.js?utmxkey=17931989-2&utmx=&utmxx=&utmxtime=1798229825779",
         "https://ssl.google-analytics.com/ga.js"
       ],
-      "route_checked": 90,
+      "route_checked": 82,
       "route_blocked": 9,
       "route_sources": {
         "rule": 5,
@@ -704,22 +753,39 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.896,
-      "requests_seen": 133,
-      "requests_matched": 1,
+      "elapsed_s": 5.244,
+      "requests_seen": 143,
+      "requests_matched": 9,
       "matched_domains": [
-        "mybbc-analytics.files.bbci.co.uk (1)"
+        "cdn.cxense.com (2)",
+        "cdn.optimizely.com (2)",
+        "c2-eu.piano.io (1)",
+        "cdn.privacy-mgmt.com (1)",
+        "mybbc-analytics.files.bbci.co.uk (1)",
+        "pagead2.googlesyndication.com (1)",
+        "static.chartbeat.com (1)"
       ],
       "blocked_samples": [
-        "https://mybbc-analytics.files.bbci.co.uk/echo-client-js/echo-2.6.0-avi.min.js"
+        "https://mybbc-analytics.files.bbci.co.uk/echo-client-js/echo-2.6.0-avi.min.js",
+        "https://cdn.cxense.com/ari.js",
+        "https://cdn.privacy-mgmt.com/wrapper/v2/pv-data?hasCsp=true&env=prod&ch=535534413535534413ef18515130582e42b&scriptVersion=4.42.0&scriptType=unified",
+        "https://cdn.optimizely.com/public/4621041136/s/bbcx_prod.js",
+        "https://cdn.optimizely.com/datafiles/Y67aV8AjKqtntTQvKqk1A.json"
       ],
-      "route_checked": 78,
-      "route_blocked": 1,
+      "route_checked": 92,
+      "route_blocked": 9,
       "route_sources": {
-        "host": 1
+        "host": 8,
+        "rule": 1
       },
       "route_blocked_domains": [
-        "mybbc-analytics.files.bbci.co.uk (1)"
+        "cdn.cxense.com (2)",
+        "cdn.optimizely.com (2)",
+        "c2-eu.piano.io (1)",
+        "cdn.privacy-mgmt.com (1)",
+        "mybbc-analytics.files.bbci.co.uk (1)",
+        "pagead2.googlesyndication.com (1)",
+        "static.chartbeat.com (1)"
       ],
       "error": ""
     },
@@ -731,26 +797,29 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.238,
-      "requests_seen": 125,
-      "requests_matched": 11,
+      "elapsed_s": 6.157,
+      "requests_seen": 132,
+      "requests_matched": 12,
       "matched_domains": [
-        "ophan.theguardian.com (11)"
+        "ophan.theguardian.com (11)",
+        "sourcepoint.theguardian.com (1)"
       ],
       "blocked_samples": [
-        "https://ophan.theguardian.com/img/1?v=17&platform=next-gen&url=https%3A%2F%2Fwww.theguardian.com%2Finternational&ref=&visibilityState=visible&tz=-330&navigationType=navigate&contentType=network%20front&frontsTestExposure=%7B%22variant%22%3A%22b%22%2C%22dt%22%3A1798118814627%2C%22path%22%3A%22%2Finte",
-        "https://ophan.theguardian.com/img/2?viewId=my1likhrg0ntcjws32pn&edition=International",
-        "https://ophan.theguardian.com/img/2?viewId=my1likhrg0ntcjws32pn&experiences=dotcom-rendering",
-        "https://ophan.theguardian.com/img/2?viewId=my1likhrg0ntcjws32pn&inPrivateBrowsingMode=false",
-        "https://ophan.theguardian.com/img/2?viewId=my1likhrg0ntcjws32pn&attentionMs=0"
+        "https://ophan.theguardian.com/img/1?v=17&platform=next-gen&url=https%3A%2F%2Fwww.theguardian.com%2Finternational&ref=&visibilityState=visible&tz=-330&navigationType=navigate&contentType=network%20front&frontsTestExposure=%7B%22variant%22%3A%22b%22%2C%22dt%22%3A1798229850442%2C%22path%22%3A%22%2Finte",
+        "https://ophan.theguardian.com/img/2?viewId=my3fmgb56k4uo1ok6ae9&edition=International",
+        "https://ophan.theguardian.com/img/2?viewId=my3fmgb56k4uo1ok6ae9&experiences=dotcom-rendering",
+        "https://ophan.theguardian.com/img/2?viewId=my3fmgb56k4uo1ok6ae9&attentionMs=0",
+        "https://ophan.theguardian.com/img/2?viewId=my3fmgb56k4uo1ok6ae9&inPrivateBrowsingMode=false"
       ],
       "route_checked": 70,
-      "route_blocked": 11,
+      "route_blocked": 12,
       "route_sources": {
-        "host": 11
+        "host": 11,
+        "rule": 1
       },
       "route_blocked_domains": [
-        "ophan.theguardian.com (11)"
+        "ophan.theguardian.com (11)",
+        "sourcepoint.theguardian.com (1)"
       ],
       "error": ""
     },
@@ -762,7 +831,7 @@
       "text_len": 121,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 3.691,
+      "elapsed_s": 3.665,
       "requests_seen": 2,
       "requests_matched": 0,
       "matched_domains": [],
@@ -781,8 +850,8 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.307,
-      "requests_seen": 35,
+      "elapsed_s": 4.631,
+      "requests_seen": 34,
       "requests_matched": 2,
       "matched_domains": [
         "cmp.lemonde.fr (1)",
@@ -808,11 +877,11 @@
       "status": "ok",
       "final_url": "https://www.france24.com/en/",
       "title": "France 24 - International breaking news, top stories and headlines",
-      "text_len": 472,
+      "text_len": 527,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.101,
-      "requests_seen": 35,
+      "elapsed_s": 6.808,
+      "requests_seen": 36,
       "requests_matched": 1,
       "matched_domains": [
         "tms.fmm.io (1)"
@@ -835,10 +904,10 @@
       "status": "ok",
       "final_url": "https://www.spiegel.de/",
       "title": "DER SPIEGEL | Online-Nachrichten",
-      "text_len": 1153,
+      "text_len": 1027,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 8.128,
+      "elapsed_s": 7.96,
       "requests_seen": 39,
       "requests_matched": 4,
       "matched_domains": [
@@ -847,10 +916,10 @@
         "sams.spiegel.de (1)"
       ],
       "blocked_samples": [
-        "https://sams.spiegel.de/ee/v1/identity/acquire?configId=e79bddca-b217-449f-9523-b2936763bbdb&requestId=c4ca6568-b1f1-4aa2-8b55-e4513c2ed5d3",
+        "https://sams.spiegel.de/ee/v1/identity/acquire?configId=e79bddca-b217-449f-9523-b2936763bbdb&requestId=c04d1575-8abf-40ab-bda5-83df2b273812",
         "https://assets.adobedtm.com/cc10f7b4369d/32ae8c3350c5/4205747fea95/RC0118948576ac4d62a83d547c23bb667f-source.min.js",
-        "https://tisoomi.com/dt.html?cb=1798118869241&x=/ads?client=ca-pub-1234567890123456",
-        "https://tisoomi.com/dt.html?cb=1798118869744&x=/ads?client=ca-pub-1234567890123456"
+        "https://tisoomi.com/dt.html?cb=1798229905031&x=/ads?client=ca-pub-1234567890123456",
+        "https://tisoomi.com/dt.html?cb=1798229905542&x=/ads?client=ca-pub-1234567890123456"
       ],
       "route_checked": 23,
       "route_blocked": 4,
@@ -873,7 +942,7 @@
       "text_len": 0,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 4.166,
+      "elapsed_s": 4.311,
       "requests_seen": 4,
       "requests_matched": 0,
       "matched_domains": [],
@@ -889,16 +958,17 @@
       "status": "ok",
       "final_url": "https://elpais.com/",
       "title": "EL PAÍS: el periódico global",
-      "text_len": 1870,
+      "text_len": 1833,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.276,
-      "requests_seen": 70,
-      "requests_matched": 10,
+      "elapsed_s": 7.275,
+      "requests_seen": 68,
+      "requests_matched": 11,
       "matched_domains": [
         "fundingchoicesmessages.google.com (5)",
         "assets.adobedtm.com (2)",
         "dpm.demdex.net (2)",
+        "dd.elpais.com (1)",
         "smetrics.elpais.com (1)"
       ],
       "blocked_samples": [
@@ -906,18 +976,19 @@
         "https://fundingchoicesmessages.google.com/f/AGSKWxWl4OHVOhONFmrW5xi_scJ2jYwch61PP591wCtLQJVTlKBzlHvrAnxtgHVpItmxcNRmUnc2DlVHjXZ1d7PY",
         "https://fundingchoicesmessages.google.com/f/AGSKWxWl4OHVOhONFmrW5xi_scJ2jYwch61PP591wCtLQJVTlKBzlHvrAnxtgHVpItmxcNRmUnc2DlVHjXZ1d7PY",
         "https://fundingchoicesmessages.google.com/f/AGSKWxWl4OHVOhONFmrW5xi_scJ2jYwch61PP591wCtLQJVTlKBzlHvrAnxtgHVpItmxcNRmUnc2DlVHjXZ1d7PY",
-        "https://dpm.demdex.net/id?d_visid_ver=5.5.0&d_fieldgroup=MC&d_rtbd=json&d_ver=2&d_verify=1&d_orgid=2387401053DB208C0A490D4C%40AdobeOrg&d_nsid=0&ts=1798118896301"
+        "https://dpm.demdex.net/id?d_visid_ver=5.5.0&d_fieldgroup=MC&d_rtbd=json&d_ver=2&d_verify=1&d_orgid=2387401053DB208C0A490D4C%40AdobeOrg&d_nsid=0&ts=1798229933819"
       ],
-      "route_checked": 35,
-      "route_blocked": 10,
+      "route_checked": 34,
+      "route_blocked": 11,
       "route_sources": {
-        "rule": 7,
+        "rule": 8,
         "host": 3
       },
       "route_blocked_domains": [
         "fundingchoicesmessages.google.com (5)",
         "assets.adobedtm.com (2)",
         "dpm.demdex.net (2)",
+        "dd.elpais.com (1)",
         "smetrics.elpais.com (1)"
       ],
       "error": ""
@@ -927,15 +998,14 @@
       "status": "ok",
       "final_url": "https://www.repubblica.it/",
       "title": "la Repubblica - Ultime notizie di Cronaca, Politica, Economia, Sport, Esteri",
-      "text_len": 1299,
+      "text_len": 1217,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.377,
-      "requests_seen": 55,
-      "requests_matched": 5,
+      "elapsed_s": 5.196,
+      "requests_seen": 50,
+      "requests_matched": 4,
       "matched_domains": [
         "www.googletagmanager.com (2)",
-        "connect.facebook.net (1)",
         "sdk.mrf.io (1)",
         "securepubads.g.doubleclick.net (1)"
       ],
@@ -943,18 +1013,16 @@
         "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
         "https://sdk.mrf.io/statics/marfeel-sdk.js?id=6517",
         "https://www.googletagmanager.com/gtm.js?id=GTM-WT5GJ7M",
-        "https://www.googletagmanager.com/gtm.js?id=GTM-WT5GJ7M",
-        "https://connect.facebook.net/it_IT/sdk.js"
+        "https://www.googletagmanager.com/gtm.js?id=GTM-WT5GJ7M"
       ],
-      "route_checked": 36,
-      "route_blocked": 5,
+      "route_checked": 31,
+      "route_blocked": 4,
       "route_sources": {
-        "host": 4,
+        "host": 3,
         "rule": 1
       },
       "route_blocked_domains": [
         "www.googletagmanager.com (2)",
-        "connect.facebook.net (1)",
         "sdk.mrf.io (1)",
         "securepubads.g.doubleclick.net (1)"
       ],
@@ -968,41 +1036,45 @@
       "text_len": 1774,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 21.444,
-      "requests_seen": 112,
-      "requests_matched": 10,
+      "elapsed_s": 10.379,
+      "requests_seen": 125,
+      "requests_matched": 16,
       "matched_domains": [
+        "dpm.demdex.net (3)",
         "cdn-gl.imrworldwide.com (2)",
         "static.chartbeat.com (2)",
+        "api.permutive.app (1)",
         "cdn.cxense.com (1)",
+        "cdn.permutive.app (1)",
         "components2.rcsobjects.it (1)",
         "fundingchoicesmessages.google.com (1)",
         "sdk.mrf.io (1)",
-        "securepubads.g.doubleclick.net (1)",
-        "websdk.appsflyer.com (1)"
+        "securepubads.g.doubleclick.net (1)"
       ],
       "blocked_samples": [
-        "https://fundingchoicesmessages.google.com/i/pub-1003797122955615?ers=1",
         "https://sdk.mrf.io/statics/marfeel-sdk.js?id=2247",
-        "https://websdk.appsflyer.com/?st=banners&",
+        "https://fundingchoicesmessages.google.com/i/pub-1003797122955615?ers=1",
         "https://cdn.cxense.com/ari-ci.js",
+        "https://websdk.appsflyer.com/?st=banners&",
         "https://static.chartbeat.com/js/chartbeat_mab.js"
       ],
-      "route_checked": 43,
-      "route_blocked": 10,
+      "route_checked": 54,
+      "route_blocked": 15,
       "route_sources": {
         "rule": 3,
-        "host": 7
+        "host": 12
       },
       "route_blocked_domains": [
+        "dpm.demdex.net (3)",
         "cdn-gl.imrworldwide.com (2)",
         "static.chartbeat.com (2)",
+        "api.permutive.app (1)",
         "cdn.cxense.com (1)",
+        "cdn.permutive.app (1)",
         "components2.rcsobjects.it (1)",
         "fundingchoicesmessages.google.com (1)",
         "sdk.mrf.io (1)",
-        "securepubads.g.doubleclick.net (1)",
-        "websdk.appsflyer.com (1)"
+        "securepubads.g.doubleclick.net (1)"
       ],
       "error": ""
     },
@@ -1011,10 +1083,10 @@
       "status": "ok",
       "final_url": "https://nos.nl/",
       "title": "NOS.nl - Nieuws, Sport en Evenementen | Nederlandse Omroep Stichting",
-      "text_len": 1634,
+      "text_len": 1638,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.87,
+      "elapsed_s": 5.339,
       "requests_seen": 94,
       "requests_matched": 5,
       "matched_domains": [
@@ -1026,8 +1098,8 @@
       "blocked_samples": [
         "https://o314617.ingest.sentry.io/api/5686804/envelope/?sentry_version=7&sentry_key=3caf4fd1080f42859504caf5189fa266&sentry_client=sentry.javascript.nextjs%2F10.75.3",
         "https://o314617.ingest.sentry.io/api/5686804/envelope/?sentry_version=7&sentry_key=3caf4fd1080f42859504caf5189fa266&sentry_client=sentry.javascript.nextjs%2F10.75.3",
-        "https://nmonpoendpoint.2cnt.net/?vendor=at&cs_fpid=1798118581719_12596938",
-        "https://topspin.npo.nl/web-event?p=1%3Amy1ldktg%3A2a9d8cedc18e49e7be7c649673d5d922",
+        "https://nmonpoendpoint.2cnt.net/?vendor=at&cs_fpid=1798229983990_49190158",
+        "https://topspin.npo.nl/web-event?p=1%3Amy3fpbl5%3A11828653b0f14f04babd03c18468884c",
         "https://cdn.optoutadvertising.com/script/ootag.v2.min.js"
       ],
       "route_checked": 78,
@@ -1049,48 +1121,48 @@
       "status": "ok",
       "final_url": "https://www.onet.pl/",
       "title": "Onet – Jesteś na bieżąco",
-      "text_len": 1258,
+      "text_len": 1278,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 8.517,
-      "requests_seen": 177,
-      "requests_matched": 16,
+      "elapsed_s": 4.49,
+      "requests_seen": 188,
+      "requests_matched": 17,
       "matched_domains": [
-        "csr.onet.pl (4)",
+        "csr.onet.pl (5)",
+        "events.ocdn.eu (2)",
         "simetra.tracking.ringieraxelspringer.tech (2)",
         "cmp.dreamlab.pl (1)",
-        "events.ocdn.eu (1)",
         "k266d5zsl.onet.pl (1)",
         "onet.hit.gemius.pl (1)",
         "s-eu-1.pushpushgo.com (1)",
         "securepubads.g.doubleclick.net (1)",
-        "unit.cyclonebreeze.me (1)",
-        "www.googletagmanager.com (1)"
+        "www.googletagmanager.com (1)",
+        "www.npttech.com (1)"
       ],
       "blocked_samples": [
-        "https://unit.cyclonebreeze.me/zl4/Fthq7v/ndf96/EY3Dh-GE-0f2680b3.js",
         "https://www.npttech.com/advertising.js",
+        "https://events.ocdn.eu/v2/EA-1746213/me?_ac=events&_ts=1798229992141",
         "https://onet.hit.gemius.pl/xgemius.js",
-        "https://events.ocdn.eu/v2/EA-1746213/me?_ac=events&_ts=1798118597657",
-        "https://csr.onet.pl/1746213/consent"
+        "https://csr.onet.pl/1746213/consent",
+        "https://csr.onet.pl/1746213/cmp?v=3"
       ],
-      "route_checked": 97,
-      "route_blocked": 15,
+      "route_checked": 105,
+      "route_blocked": 16,
       "route_sources": {
-        "host": 13,
+        "host": 14,
         "rule": 2
       },
       "route_blocked_domains": [
-        "csr.onet.pl (4)",
+        "csr.onet.pl (5)",
+        "events.ocdn.eu (2)",
         "simetra.tracking.ringieraxelspringer.tech (2)",
         "cmp.dreamlab.pl (1)",
-        "events.ocdn.eu (1)",
         "onet.hit.gemius.pl (1)",
         "s-eu-1.pushpushgo.com (1)",
         "securepubads.g.doubleclick.net (1)",
-        "unit.cyclonebreeze.me (1)",
         "www.googletagmanager.com (1)",
-        "www.npttech.com (1)"
+        "www.npttech.com (1)",
+        "www.onet.pl (1)"
       ],
       "error": ""
     },
@@ -1102,10 +1174,11 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.899,
-      "requests_seen": 101,
-      "requests_matched": 14,
+      "elapsed_s": 2.883,
+      "requests_seen": 109,
+      "requests_matched": 17,
       "matched_domains": [
+        "prd.jwpltx.com (3)",
         "static.chartbeat.com (2)",
         "api-esp.piano.io (1)",
         "cdn.id5-sync.com (1)",
@@ -1114,8 +1187,7 @@
         "id5-sync.com (1)",
         "sb.scorecardresearch.com (1)",
         "securepubads.g.doubleclick.net (1)",
-        "ssl.p.jwpcdn.com (1)",
-        "static.cloudflareinsights.com (1)"
+        "ssl.p.jwpcdn.com (1)"
       ],
       "blocked_samples": [
         "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092",
@@ -1124,7 +1196,7 @@
         "https://cdn.piano.io/api/tinypass.min.js",
         "https://www.googletagmanager.com/gtm.js?id=GTM-W5VV9N"
       ],
-      "route_checked": 44,
+      "route_checked": 50,
       "route_blocked": 14,
       "route_sources": {
         "host": 12,
@@ -1149,10 +1221,10 @@
       "status": "ok",
       "final_url": "https://timesofindia.indiatimes.com/",
       "title": "Access Denied",
-      "text_len": 119,
+      "text_len": 121,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 3.98,
+      "elapsed_s": 10.705,
       "requests_seen": 2,
       "requests_matched": 0,
       "matched_domains": [],
@@ -1171,45 +1243,45 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 8.016,
-      "requests_seen": 260,
-      "requests_matched": 20,
+      "elapsed_s": 9.745,
+      "requests_seen": 249,
+      "requests_matched": 22,
       "matched_domains": [
         "static.tblcontent.com (3)",
         "www.googletagmanager.com (3)",
+        "hb-ndtvcom.ascendeum.com (2)",
         "imasdk.googleapis.com (2)",
+        "link.rubiconproject.com (2)",
         "sdk.mrf.io (2)",
         "securepubads.g.doubleclick.net (2)",
         "c.amazon-adsystem.com (1)",
         "cdn.r9x.in (1)",
-        "cdn.taboola.com (1)",
-        "delivery.adrecover.com (1)",
-        "hb-ndtvcom.ascendeum.com (1)"
+        "cdn.taboola.com (1)"
       ],
       "blocked_samples": [
         "https://sdk.mrf.io/statics/marfeel-sdk.js?id=10485",
-        "https://hb-ndtvcom.ascendeum.com/asc_prebid.js",
-        "https://link.rubiconproject.com/magnite/11990.js",
         "https://www.googletagmanager.com/gtm.js?id=GTM-N2R2KQQ",
-        "https://cdn.taboola.com/libtrc/ndtv/loader.js"
+        "https://cdn.taboola.com/libtrc/ndtv/loader.js",
+        "https://static.tblcontent.com/libtrc/tr5?type=pixel&publisher=ndtv",
+        "https://sb.scorecardresearch.com/beacon.js"
       ],
-      "route_checked": 56,
-      "route_blocked": 18,
+      "route_checked": 58,
+      "route_blocked": 20,
       "route_sources": {
-        "rule": 3,
-        "host": 15
+        "rule": 4,
+        "host": 16
       },
       "route_blocked_domains": [
         "www.googletagmanager.com (3)",
+        "hb-ndtvcom.ascendeum.com (2)",
         "imasdk.googleapis.com (2)",
+        "link.rubiconproject.com (2)",
         "sdk.mrf.io (2)",
         "securepubads.g.doubleclick.net (2)",
         "c.amazon-adsystem.com (1)",
         "cdn.r9x.in (1)",
         "cdn.taboola.com (1)",
-        "delivery.adrecover.com (1)",
-        "hb-ndtvcom.ascendeum.com (1)",
-        "link.rubiconproject.com (1)"
+        "delivery.adrecover.com (1)"
       ],
       "error": ""
     },
@@ -1218,11 +1290,11 @@
       "status": "ok",
       "final_url": "https://www.flipkart.com/",
       "title": "Online Shopping Site for Mobiles, Electronics, Furniture, Grocery, Lifestyle, Books & More. Best Offers!",
-      "text_len": 1505,
+      "text_len": 1507,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 7.051,
-      "requests_seen": 101,
+      "elapsed_s": 9.457,
+      "requests_seen": 98,
       "requests_matched": 10,
       "matched_domains": [
         "sonic.fdp.api.flipkart.com (8)",
@@ -1252,11 +1324,11 @@
       "status": "ok",
       "final_url": "https://news.web.nhk/newsweb",
       "title": "NHKニュース 速報・最新情報",
-      "text_len": 411,
+      "text_len": 309,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 14.412,
-      "requests_seen": 111,
+      "elapsed_s": 14.856,
+      "requests_seen": 112,
       "requests_matched": 0,
       "matched_domains": [],
       "blocked_samples": [],
@@ -1271,11 +1343,11 @@
       "status": "ok",
       "final_url": "https://www.yahoo.co.jp/",
       "title": "Yahoo! JAPAN",
-      "text_len": 447,
+      "text_len": 469,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 7.029,
-      "requests_seen": 42,
+      "elapsed_s": 7.808,
+      "requests_seen": 40,
       "requests_matched": 16,
       "matched_domains": [
         "clb.yahoo.co.jp (8)",
@@ -1285,10 +1357,10 @@
       ],
       "blocked_samples": [
         "https://www.googletagmanager.com/gtm.js?id=GTM-TQJW5V3W",
-        "https://yads.yjtag.yahoo.co.jp/v2/tag?s=84653_277872&fr_id=yads_4618478-0&p_elem=REALTIME&u=https%3A%2F%2Fwww.yahoo.co.jp%2F&pv_ts=1798118696207&cu=https%3A%2F%2Fwww.yahoo.co.jp%2F&suid=1798118696.33ca4830-2735-4181-bd65-56db3b21baaa&async=1&is_v2yda=1",
-        "https://clb.yahoo.co.jp/api/v1/clb?clSdk=cl-web&clHid=0&clTs=1798118696803&clSdkv=1.1.0&clRnd=8z2eCJs2LA3cZkG7my1lg21v&clCmp=0",
-        "https://clb.yahoo.co.jp/api/v1/clb?clSdk=cl-web&clHid=0&clTs=1798118697257&clSdkv=1.1.0&clRnd=20hdGgUAvuuaaTpzmy1lg2eh&clCmp=0",
-        "https://clb.yahoo.co.jp/api/v1/clb?clSdk=cl-web&clHid=0&clTs=1798118697263&clSdkv=1.1.0&clRnd=kBGdxd1YvCX2NKZnmy1lg2en&clCmp=0"
+        "https://yads.yjtag.yahoo.co.jp/v2/tag?s=84653_277872&fr_id=yads_9116268-0&p_elem=REALTIME&u=https%3A%2F%2Fwww.yahoo.co.jp%2F&pv_ts=1798230124913&cu=https%3A%2F%2Fwww.yahoo.co.jp%2F&suid=1798230125.77374b3f-b2bf-436f-8418-4d46f00069ee&async=1&is_v2yda=1",
+        "https://clb.yahoo.co.jp/api/v1/clb?clSdk=cl-web&clHid=0&clTs=1798230125345&clSdkv=1.1.0&clRnd=cwkBFAtXr3kFeMdymy3fscv5&clCmp=0",
+        "https://clb.yahoo.co.jp/api/v1/clb?clSdk=cl-web&clHid=0&clTs=1798230125742&clSdkv=1.1.0&clRnd=I6fRIHetMCkWuvVLmy3fsd66&clCmp=0",
+        "https://clb.yahoo.co.jp/api/v1/clb?clSdk=cl-web&clHid=0&clTs=1798230125746&clSdkv=1.1.0&clRnd=dAYFvjfwgDr8ObBTmy3fsd6a&clCmp=0"
       ],
       "route_checked": 31,
       "route_blocked": 15,
@@ -1310,33 +1382,33 @@
       "text_len": 268,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 9.96,
-      "requests_seen": 173,
-      "requests_matched": 7,
+      "elapsed_s": 9.995,
+      "requests_seen": 192,
+      "requests_matched": 8,
       "matched_domains": [
         "www.rakuten.co.jp (4)",
+        "rat.rakuten.co.jp (2)",
         "grp15.ias.rakuten.co.jp (1)",
-        "image.rakuten.co.jp (1)",
-        "rat.rakuten.co.jp (1)"
+        "image.rakuten.co.jp (1)"
       ],
       "blocked_samples": [
         "https://image.rakuten.co.jp/com/js/omniture/s_code.js",
         "https://www.rakuten.co.jp/com/js/omniture/plugin/sc_genesis.js?v=20160201",
         "https://www.rakuten.co.jp/com/js/omniture/plugin/sc_trackingexternal.min.js?v=20150629",
         "https://www.rakuten.co.jp/com/js/omniture/codetopaste/www/sc_top.js",
-        "https://www.rakuten.co.jp/akam/13/4b94b95f"
+        "https://www.rakuten.co.jp/akam/13/4b94b9dc"
       ],
       "route_checked": 52,
-      "route_blocked": 7,
+      "route_blocked": 8,
       "route_sources": {
         "rule": 6,
-        "host": 1
+        "host": 2
       },
       "route_blocked_domains": [
         "www.rakuten.co.jp (4)",
+        "rat.rakuten.co.jp (2)",
         "grp15.ias.rakuten.co.jp (1)",
-        "image.rakuten.co.jp (1)",
-        "rat.rakuten.co.jp (1)"
+        "image.rakuten.co.jp (1)"
       ],
       "error": ""
     },
@@ -1348,7 +1420,7 @@
       "text_len": 0,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.127,
+      "elapsed_s": 1.828,
       "requests_seen": 0,
       "requests_matched": 0,
       "matched_domains": [],
@@ -1357,62 +1429,59 @@
       "route_blocked": 0,
       "route_sources": {},
       "route_blocked_domains": [],
-      "error": "Error: Page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.baidu.com/\nCall log:\n  - navigating to \"https://www.baidu.com/\", waiting until \"domcontentloaded\"\n"
+      "error": "Error: Page.goto: net::ERR_CONNECTION_CLOSED at https://www.baidu.com/\nCall log:\n  - navigating to \"https://www.baidu.com/\", waiting until \"domcontentloaded\"\n"
     },
     {
       "url": "https://www.sina.com.cn/",
-      "status": "ok",
-      "final_url": "https://www.sina.com.cn/",
-      "title": "新浪网",
-      "text_len": 333,
+      "status": "nav_error",
+      "final_url": "",
+      "title": "",
+      "text_len": 0,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 12.511,
-      "requests_seen": 287,
-      "requests_matched": 45,
-      "matched_domains": [
-        "saxn.sina.com.cn (24)",
-        "hm.baidu.com (16)",
-        "sbeacon.sina.com.cn (3)",
-        "gk.sina.cn (2)"
-      ],
-      "blocked_samples": [
-        "https://gk.sina.cn/v1/gkmatch?id=r3748",
-        "https://sbeacon.sina.com.cn/a.gif?V=2.1.16&CI=sz:1366x900|dp:24|ac:Mozilla|an:Netscape|cpu:undefined|pf:Win32|jv:1.3|ct:unkown|lg:en-US|tz:-5.5|fv:undefined|ja:0&PI=pid:30-9999-0-131-1|st:0|et:1|ref:|hp:unkown|PGLS:PGLS000022|ZT:|MT:|keys:|dom:36|ifr:0&UI=vid:undefined|sid:5733829800620.801.17981187",
-        "https://sbeacon.sina.com.cn/ckctl.html",
-        "https://saxn.sina.com.cn/view?type=bottom&t=UERQUzAwMDAwMDA1ODA0Mw==&_sinaads_sio_log_jes4hw",
-        "https://saxn.sina.com.cn/view?adunitid=PDPS000000058184&bidid=pcbottom-c976-3b23-9365-add2portaljs&bidtype=PCWAPBOTTOM&dsp=pcportal&reqid=6e02946b-a0cb-3ec5-ae11-4fa75abcb16f&t=cGNib3R0b20tYzk3Ni0zYjIzLTkzNjUtYWRkMnBvcnRhbGpzCXBjcG9ydGFsCVBEUFMwMDAwMDAwNTgxODQJMAlib3R0b21fcGNwb3J0YWwJLQlQQ1dBUEJPVFR"
-      ],
-      "route_checked": 169,
-      "route_blocked": 19,
-      "route_sources": {
-        "host": 3,
-        "rule": 16
-      },
-      "route_blocked_domains": [
-        "hm.baidu.com (16)",
-        "gk.sina.cn (2)",
-        "sbeacon.sina.com.cn (1)"
-      ],
-      "error": ""
+      "elapsed_s": 5.844,
+      "requests_seen": 0,
+      "requests_matched": 0,
+      "matched_domains": [],
+      "blocked_samples": [],
+      "route_checked": 0,
+      "route_blocked": 0,
+      "route_sources": {},
+      "route_blocked_domains": [],
+      "error": "Error: Page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://www.sina.com.cn/\nCall log:\n  - navigating to \"https://www.sina.com.cn/\", waiting until \"domcontentloaded\"\n"
     },
     {
       "url": "https://www.naver.com/",
       "status": "ok",
       "final_url": "https://www.naver.com/",
       "title": "NAVER",
-      "text_len": 89,
+      "text_len": 403,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 8.292,
-      "requests_seen": 25,
-      "requests_matched": 0,
-      "matched_domains": [],
-      "blocked_samples": [],
-      "route_checked": 19,
-      "route_blocked": 0,
-      "route_sources": {},
-      "route_blocked_domains": [],
+      "elapsed_s": 5.335,
+      "requests_seen": 129,
+      "requests_matched": 8,
+      "matched_domains": [
+        "tivan.naver.com (7)",
+        "ntm.pstatic.net (1)"
+      ],
+      "blocked_samples": [
+        "https://ntm.pstatic.net/scripts/ntm_27291e35193e.js",
+        "https://tivan.naver.com/sc2/1/PxVi3hLvhvq4tEE5wiIl8gu5yqQzRPP3paAm0FtMhh0Z1NSPT14JI38fShwuatR5OhhYrx-I6kg6nJn4-rXKx-XOe35Lj17yYHu4-I00K3PevL7UyvCEHS5si210uHhODyo_5GXbLwuii4xPujwNQpXbUZ-f82A_A1VyS8P0eC6gS3W-IEnbTpiR4_4_RBxMTt-Go2BqZNeSKMi90pE47TYeMXR3NPa56yVlRMzgkw0Z6lZWvwtBqV4yg2GMYv7qPHMqWHoRCI7UVM",
+        "https://tivan.naver.com/sc2/1/tyEZTXcojDmBKGPNq2-S4MDyPvHO3J_fgrgWNSfk3Z5-eK7G9zanB8RybQ7JPXY86OUjwj3qfsG-YkcmKNPg7N-zOrFM2dN2p0vl8XQUgGIbE37GoyjqgZt7BF_cT406a3ocbVDrO4khEb7oyUVutKTDOqynPXgw0xLNm9P7WTMG3abYVcf9mN3W1rbRXyi-aV6B1B5XSlENVnG1TPyh4sKufhH2MtIrva_mm9LEDWzDMIwVBCMNSjI__Pg-DLwiD-sZiTlhTQyvM1",
+        "https://tivan.naver.com/sc2/11/tyEZTXcojDmBKGPNq2-S4MDyPvHO3J_fgrgWNSfk3Z5-eK7G9zanB8RybQ7JPXY86OUjwj3qfsG-YkcmKNPg7N-zOrFM2dN2p0vl8XQUgGIbE37GoyjqgZt7BF_cT406a3ocbVDrO4khEb7oyUVutKTDOqynPXgw0xLNm9P7WTMG3abYVcf9mN3W1rbRXyi-aV6B1B5XSlENVnG1TPyh4sKufhH2MtIrva_mm9LEDWzDMIwVBCMNSjI__Pg-DLwiD-sZiTlhTQyvM",
+        "https://tivan.naver.com/g/200/s8KXjZEz9Nac-5zmKpH04HpAKpmsuoKqJlVz0C2KSfJvXRuXh30HTSisNtC4Mb0BUukeZYakn96KzBP_QmOOEZDWzI5hWu0rA4kIhbDSX63QzKNSptbZCtpC7UEzbjmKYE1L8ARU87t8gjYkfRCeTQly7eMLPCZUTlyhObm0LTnjBlYcF7RskaQ8DQnI4fLawSJlXZSMsR0KC7NAp9GhKuQFRvOuy2kBMV9m2BNGvLezYNL_eh3qUvxQygDJWK0Eit_DpPfL1-_H0z"
+      ],
+      "route_checked": 54,
+      "route_blocked": 8,
+      "route_sources": {
+        "rule": 1,
+        "host": 7
+      },
+      "route_blocked_domains": [
+        "tivan.naver.com (7)",
+        "ntm.pstatic.net (1)"
+      ],
       "error": ""
     },
     {
@@ -1420,14 +1489,14 @@
       "status": "ok",
       "final_url": "https://www.detik.com/",
       "title": "detikcom - Informasi Berita Terkini dan Terbaru Hari Ini",
-      "text_len": 529,
+      "text_len": 751,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 17.19,
-      "requests_seen": 178,
-      "requests_matched": 6,
+      "elapsed_s": 7.764,
+      "requests_seen": 239,
+      "requests_matched": 13,
       "matched_domains": [
-        "www.googletagmanager.com (2)",
+        "www.googletagmanager.com (9)",
         "applets.ebxcdn.com (1)",
         "micro.rubiconproject.com (1)",
         "newrevive.detik.com (1)",
@@ -1440,14 +1509,14 @@
         "https://www.googletagmanager.com/gtm.js?id=GTM-NG6BTJ",
         "https://newrevive.detik.com/delivery/asyncjs.php"
       ],
-      "route_checked": 61,
-      "route_blocked": 6,
+      "route_checked": 82,
+      "route_blocked": 13,
       "route_sources": {
-        "host": 5,
+        "host": 12,
         "rule": 1
       },
       "route_blocked_domains": [
-        "www.googletagmanager.com (2)",
+        "www.googletagmanager.com (9)",
         "applets.ebxcdn.com (1)",
         "micro.rubiconproject.com (1)",
         "newrevive.detik.com (1)",
@@ -1460,11 +1529,11 @@
       "status": "ok",
       "final_url": "https://vnexpress.net/",
       "title": "Báo VnExpress - Báo tiếng Việt nhiều người xem nhất",
-      "text_len": 991,
+      "text_len": 1039,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.359,
-      "requests_seen": 94,
+      "elapsed_s": 5.327,
+      "requests_seen": 110,
       "requests_matched": 19,
       "matched_domains": [
         "scdn.eclick.vn (6)",
@@ -1485,7 +1554,7 @@
         "https://vnexpress.net/microservice/fc",
         "https://s.eclick.vn/delivery/inventory.js"
       ],
-      "route_checked": 64,
+      "route_checked": 66,
       "route_blocked": 17,
       "route_sources": {
         "host": 14,
@@ -1511,8 +1580,8 @@
       "text_len": 1791,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 7.281,
-      "requests_seen": 126,
+      "elapsed_s": 6.144,
+      "requests_seen": 125,
       "requests_matched": 10,
       "matched_domains": [
         "cdn.taboola.com (2)",
@@ -1527,7 +1596,7 @@
       ],
       "blocked_samples": [
         "https://cdn.taboola.com/webpush/publishers/1411258/taboola-push-sdk.js",
-        "https://static.bangkokpost.com/v3/assets/ads/index.js?v=0.63&mt=20261224082326",
+        "https://static.bangkokpost.com/v3/assets/ads/index.js?v=0.65&mt=20261226032057",
         "https://sdk.k-words.io/script.js",
         "https://anymind360.com/js/1855/ats.js",
         "https://s.skimresources.com/js/250639X1734427.skimlinks.js"
@@ -1556,10 +1625,10 @@
       "status": "ok",
       "final_url": "https://www.inquirer.net/",
       "title": "Latest Philippines Headlines, Breaking News, Media & Sports News | Inquirer.net",
-      "text_len": 2000,
+      "text_len": 1964,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 7.666,
+      "elapsed_s": 7.384,
       "requests_seen": 37,
       "requests_matched": 3,
       "matched_domains": [
@@ -1590,11 +1659,11 @@
       "status": "ok",
       "final_url": "https://www.straitstimes.com/global",
       "title": "The Straits Times - Breaking news, Singapore news, Asia and world news & multimedia",
-      "text_len": 739,
+      "text_len": 791,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.481,
-      "requests_seen": 97,
+      "elapsed_s": 5.406,
+      "requests_seen": 99,
       "requests_matched": 17,
       "matched_domains": [
         "dev.visualwebsiteoptimizer.com (3)",
@@ -1609,8 +1678,8 @@
         "static.qovani.com (1)"
       ],
       "blocked_samples": [
-        "https://dev.visualwebsiteoptimizer.com/j.php?a=786871&u=https%3A%2F%2Fwww.straitstimes.com%2Fglobal&vn=2.2&ph=1&st=775.0999999940395&x=true",
         "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
+        "https://dev.visualwebsiteoptimizer.com/j.php?a=786871&u=https%3A%2F%2Fwww.straitstimes.com%2Fglobal&vn=2.2&ph=1&st=1059&x=true",
         "https://adtag.sphdigital.com/pub/st/apm-init.js",
         "https://cdp.sph.com.sg/activation/activation.js",
         "https://static.chartbeat.com/js/chartbeat_mab.js"
@@ -1640,11 +1709,11 @@
       "status": "ok",
       "final_url": "https://www.nzherald.co.nz/",
       "title": "NZ Herald: Breaking & Latest New Zealand News - NZ Herald",
-      "text_len": 2000,
+      "text_len": 1939,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 8.853,
-      "requests_seen": 80,
+      "elapsed_s": 12.153,
+      "requests_seen": 99,
       "requests_matched": 16,
       "matched_domains": [
         "www.nzherald.co.nz (5)",
@@ -1663,7 +1732,7 @@
         "https://s.go-mpulse.net/boomerang/UWPKL-8SUZA-9NCKM-A8X6N-X2F79",
         "https://www.nzherald.co.nz/pf/resources/scripts/tracking/data-ref.js?d=1087"
       ],
-      "route_checked": 45,
+      "route_checked": 60,
       "route_blocked": 12,
       "route_sources": {
         "host": 6,
@@ -1685,32 +1754,33 @@
       "status": "ok",
       "final_url": "https://www.abc.net.au/",
       "title": "ABC News & Headlines – Australian Broadcasting Corporation",
-      "text_len": 1883,
+      "text_len": 1817,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.918,
-      "requests_seen": 143,
-      "requests_matched": 4,
+      "elapsed_s": 7.503,
+      "requests_seen": 147,
+      "requests_matched": 5,
       "matched_domains": [
+        "collector.abc.net.au (2)",
         "static.chartbeat.com (2)",
-        "collector.abc.net.au (1)",
         "www.googletagmanager.com (1)"
       ],
       "blocked_samples": [
         "https://www.googletagmanager.com/gtm.js?id=GTM-NZ6NQM6F",
         "https://static.chartbeat.com/js/chartbeat_video.js",
         "https://static.chartbeat.com/js/chartbeat_mab.js",
+        "https://collector.abc.net.au/com.snowplowanalytics.snowplow/tp2",
         "https://collector.abc.net.au/com.snowplowanalytics.snowplow/tp2"
       ],
-      "route_checked": 57,
-      "route_blocked": 4,
+      "route_checked": 59,
+      "route_blocked": 5,
       "route_sources": {
         "host": 3,
-        "rule": 1
+        "rule": 2
       },
       "route_blocked_domains": [
+        "collector.abc.net.au (2)",
         "static.chartbeat.com (2)",
-        "collector.abc.net.au (1)",
         "www.googletagmanager.com (1)"
       ],
       "error": ""
@@ -1723,20 +1793,20 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.882,
-      "requests_seen": 101,
-      "requests_matched": 21,
+      "elapsed_s": 8.667,
+      "requests_seen": 104,
+      "requests_matched": 30,
       "matched_domains": [
         "tags.news.com.au (7)",
-        "autoooze.com (2)",
+        "aax.amazon-adsystem.com (2)",
+        "cdn.optimizely.com (2)",
+        "merequartz.com (2)",
+        "pagead2.googlesyndication.com (2)",
         "tags.tiqcdn.com (2)",
+        "tpc.googlesyndication.com (2)",
         "www.news.com.au (2)",
         "assets.vidora.com (1)",
-        "cdn.optimizely.com (1)",
-        "cdn.parsely.com (1)",
-        "cdn.speedcurve.com (1)",
-        "imasdk.googleapis.com (1)",
-        "login.newscorpaustralia.com (1)"
+        "au.tags.newscgp.com (1)"
       ],
       "blocked_samples": [
         "https://www.news.com.au/afx_prid/2023.11.10.2/auth/ps/p202311102.js?lcsid=3DF8D572-B3D7-46ED-9C6D-1088A8DC4886",
@@ -1745,23 +1815,23 @@
         "https://tags.news.com.au/prod/tad/tad.main.bundle.js",
         "https://tags.news.com.au/prod/prebid/prebid.js"
       ],
-      "route_checked": 51,
-      "route_blocked": 21,
+      "route_checked": 57,
+      "route_blocked": 27,
       "route_sources": {
-        "rule": 11,
-        "host": 10
+        "rule": 12,
+        "host": 15
       },
       "route_blocked_domains": [
         "tags.news.com.au (7)",
-        "autoooze.com (2)",
+        "aax.amazon-adsystem.com (2)",
+        "cdn.optimizely.com (2)",
+        "pagead2.googlesyndication.com (2)",
         "tags.tiqcdn.com (2)",
+        "tpc.googlesyndication.com (2)",
         "www.news.com.au (2)",
         "assets.vidora.com (1)",
-        "cdn.optimizely.com (1)",
-        "cdn.parsely.com (1)",
-        "cdn.speedcurve.com (1)",
-        "imasdk.googleapis.com (1)",
-        "login.newscorpaustralia.com (1)"
+        "au.tags.newscgp.com (1)",
+        "cdn.parsely.com (1)"
       ],
       "error": ""
     },
@@ -1773,11 +1843,10 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 9.341,
-      "requests_seen": 117,
-      "requests_matched": 21,
+      "elapsed_s": 8.847,
+      "requests_seen": 97,
+      "requests_matched": 9,
       "matched_domains": [
-        "powa-ingest-prod-us-east-1.video-player.arcpublishing.com (12)",
         "www.googletagmanager.com (2)",
         "beacon.viafoura.io (1)",
         "cdn.insurads.com (1)",
@@ -1794,14 +1863,13 @@
         "https://loader.mantis-intelligence.com/media24/loader.js",
         "https://cdn.insurads.com/bootstrap/R0PFNQA6.js"
       ],
-      "route_checked": 75,
-      "route_blocked": 20,
+      "route_checked": 66,
+      "route_blocked": 8,
       "route_sources": {
         "host": 7,
-        "rule": 13
+        "rule": 1
       },
       "route_blocked_domains": [
-        "powa-ingest-prod-us-east-1.video-player.arcpublishing.com (12)",
         "www.googletagmanager.com (2)",
         "beacon.viafoura.io (1)",
         "cdn.insurads.com (1)",
@@ -1820,8 +1888,8 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.72,
-      "requests_seen": 50,
+      "elapsed_s": 5.597,
+      "requests_seen": 51,
       "requests_matched": 9,
       "matched_domains": [
         "c.amazon-adsystem.com (1)",
@@ -1841,7 +1909,7 @@
         "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7167863529667065",
         "https://tentacles.smartocto.com/ten/tentacle.js"
       ],
-      "route_checked": 17,
+      "route_checked": 18,
       "route_blocked": 9,
       "route_sources": {
         "host": 7,
@@ -1868,8 +1936,8 @@
       "text_len": 392,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.06,
-      "requests_seen": 48,
+      "elapsed_s": 6.322,
+      "requests_seen": 50,
       "requests_matched": 11,
       "matched_domains": [
         "securepubads.g.doubleclick.net (3)",
@@ -1887,7 +1955,7 @@
         "https://maps.googleapis.com/maps/api/mapsjs/gen_204?csp_test=true",
         "https://securepubads.g.doubleclick.net/tag/js/gpt.js"
       ],
-      "route_checked": 28,
+      "route_checked": 30,
       "route_blocked": 11,
       "route_sources": {
         "host": 9,
@@ -1909,10 +1977,10 @@
       "status": "ok",
       "final_url": "https://www.dawn.com/",
       "title": "Home - DAWN.COM",
-      "text_len": 2000,
+      "text_len": 290,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.257,
+      "elapsed_s": 4.527,
       "requests_seen": 53,
       "requests_matched": 3,
       "matched_domains": [
@@ -1943,11 +2011,11 @@
       "status": "ok",
       "final_url": "https://www.nrk.no/",
       "title": "NRK.no – nyheter, tv og radio fra Norge og hele verden",
-      "text_len": 268,
+      "text_len": 352,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 10.369,
-      "requests_seen": 94,
+      "elapsed_s": 11.79,
+      "requests_seen": 86,
       "requests_matched": 4,
       "matched_domains": [
         "s.go-mpulse.net (2)",
@@ -1960,7 +2028,7 @@
         "https://s.go-mpulse.net/boomerang/QM4SJ-4XUXE-M9QDD-XSP34-BF2PT",
         "https://s.go-mpulse.net/boomerang/QM4SJ-4XUXE-M9QDD-XSP34-BF2PT"
       ],
-      "route_checked": 25,
+      "route_checked": 27,
       "route_blocked": 4,
       "route_sources": {
         "host": 4
@@ -1973,15 +2041,15 @@
       "error": ""
     },
     {
-      "url": "https://yle.fi/",
+      "url": "https://www.yle.fi/",
       "status": "ok",
       "final_url": "https://yle.fi/",
       "title": "Yle.fi | Uutiset, urheilu, ilmiöt",
-      "text_len": 1224,
+      "text_len": 1274,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.591,
-      "requests_seen": 51,
+      "elapsed_s": 6.814,
+      "requests_seen": 58,
       "requests_matched": 2,
       "matched_domains": [
         "haavi.yle.fi (1)",
@@ -2007,38 +2075,40 @@
       "status": "ok",
       "final_url": "https://www.srf.ch/",
       "title": "Schweizer Radio und Fernsehen (SRF)",
-      "text_len": 1788,
+      "text_len": 1789,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 11.782,
-      "requests_seen": 102,
-      "requests_matched": 11,
+      "elapsed_s": 5.716,
+      "requests_seen": 92,
+      "requests_matched": 12,
       "matched_domains": [
         "api.datahub-srgssr.ch (2)",
         "js-agent.newrelic.com (2)",
         "s.go-mpulse.net (2)",
         "static.chartbeat.com (2)",
         "uct.service.usercentrics.eu (2)",
-        "app.usercentrics.eu (1)"
+        "app.usercentrics.eu (1)",
+        "www.srf.ch (1)"
       ],
       "blocked_samples": [
         "https://s.go-mpulse.net/boomerang/BZPKL-66AFB-DVMB6-MFEJJ-9KHCE",
         "https://s.go-mpulse.net/boomerang/BZPKL-66AFB-DVMB6-MFEJJ-9KHCE",
-        "https://app.usercentrics.eu/session/1px.png?settingsId=bNAhh8SkB",
-        "https://uct.service.usercentrics.eu/uct?v=2&sid=REDACTED&t=24&abv=&r=https%3A%2F%2Fwww.srf.ch%2F&cb=1798119038473",
-        "https://uct.service.usercentrics.eu/uct?v=2&sid=REDACTED&t=1&abv=&r=https%3A%2F%2Fwww.srf.ch%2F&cb=1798119038528"
+        "https://www.srf.ch/static-assets/mapp/smart-pixel.min.js",
+        "https://api.datahub-srgssr.ch/tracking/pageview",
+        "https://api.datahub-srgssr.ch/tracking/uievent"
       ],
       "route_checked": 49,
-      "route_blocked": 8,
+      "route_blocked": 9,
       "route_sources": {
         "host": 6,
-        "rule": 2
+        "rule": 3
       },
       "route_blocked_domains": [
         "api.datahub-srgssr.ch (2)",
         "js-agent.newrelic.com (2)",
         "s.go-mpulse.net (2)",
-        "static.chartbeat.com (2)"
+        "static.chartbeat.com (2)",
+        "www.srf.ch (1)"
       ],
       "error": ""
     },
@@ -2050,21 +2120,25 @@
       "text_len": 411,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.173,
+      "elapsed_s": 5.549,
       "requests_seen": 41,
-      "requests_matched": 1,
+      "requests_matched": 2,
       "matched_domains": [
+        "data-dda7d24eb2.derstandard.at (1)",
         "px.staticfiles.at (1)"
       ],
       "blocked_samples": [
-        "https://px.staticfiles.at/dst-bi-px.js"
+        "https://px.staticfiles.at/dst-bi-px.js",
+        "https://data-dda7d24eb2.derstandard.at/iomm/latest/bootstrap/loader.js"
       ],
       "route_checked": 37,
-      "route_blocked": 1,
+      "route_blocked": 2,
       "route_sources": {
-        "host": 1
+        "host": 1,
+        "rule": 1
       },
       "route_blocked_domains": [
+        "data-dda7d24eb2.derstandard.at (1)",
         "px.staticfiles.at (1)"
       ],
       "error": ""
@@ -2074,24 +2148,33 @@
       "status": "ok",
       "final_url": "https://www.vrt.be/nl",
       "title": "Homepage | VRT",
-      "text_len": 1591,
+      "text_len": 1525,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 4.537,
-      "requests_seen": 106,
-      "requests_matched": 1,
+      "elapsed_s": 4.913,
+      "requests_seen": 109,
+      "requests_matched": 5,
       "matched_domains": [
+        "assets.adobedtm.com (3)",
+        "gabe.hit.gemius.pl (1)",
         "o1278829.ingest.us.sentry.io (1)"
       ],
       "blocked_samples": [
-        "https://o1278829.ingest.us.sentry.io/api/4510663701430272/envelope/?sentry_version=7&sentry_key=8feeaf7cd890cf4dfb0ba24224fc9c5a&sentry_client=sentry.javascript.nextjs%2F10.32.1"
+        "https://o1278829.ingest.us.sentry.io/api/4510663701430272/envelope/?sentry_version=7&sentry_key=8feeaf7cd890cf4dfb0ba24224fc9c5a&sentry_client=sentry.javascript.nextjs%2F10.32.1",
+        "https://assets.adobedtm.com/extensions/EP171e731c9ba34f1c950c36d26e3efd61/AppMeasurement.min.js",
+        "https://assets.adobedtm.com/extensions/EP171e731c9ba34f1c950c36d26e3efd61/AppMeasurement_Module_ActivityMap.min.js",
+        "https://gabe.hit.gemius.pl/xgemius.js",
+        "https://assets.adobedtm.com/e1f6ce4fc1d1/33a944fde33a/81f335bfe04f/RCe3947108ac684a4aacc610702b215607-source.min.js"
       ],
-      "route_checked": 26,
-      "route_blocked": 1,
+      "route_checked": 37,
+      "route_blocked": 5,
       "route_sources": {
-        "rule": 1
+        "rule": 4,
+        "host": 1
       },
       "route_blocked_domains": [
+        "assets.adobedtm.com (3)",
+        "gabe.hit.gemius.pl (1)",
         "o1278829.ingest.us.sentry.io (1)"
       ],
       "error": ""
@@ -2101,11 +2184,11 @@
       "status": "ok",
       "final_url": "https://www.publico.pt/",
       "title": "PÚBLICO – Abrir portas onde se erguem muros",
-      "text_len": 1491,
+      "text_len": 259,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.604,
-      "requests_seen": 192,
+      "elapsed_s": 4.472,
+      "requests_seen": 196,
       "requests_matched": 7,
       "matched_domains": [
         "fundingchoicesmessages.google.com (4)",
@@ -2141,11 +2224,11 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 9.845,
-      "requests_seen": 135,
-      "requests_matched": 15,
+      "elapsed_s": 8.209,
+      "requests_seen": 127,
+      "requests_matched": 11,
       "matched_domains": [
-        "powa-ingest-prod-us-east-1.video-player.arcpublishing.com (9)",
+        "powa-ingest-prod-us-east-1.video-player.arcpublishing.com (5)",
         "static.cloudflareinsights.com (2)",
         "fce2b75e-f11a-48ad-a60f-7e004eb1d340.edge.permutive.app (1)",
         "prod.webpu.sh (1)",
@@ -2160,13 +2243,13 @@
         "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092"
       ],
       "route_checked": 65,
-      "route_blocked": 15,
+      "route_blocked": 11,
       "route_sources": {
         "host": 5,
-        "rule": 10
+        "rule": 6
       },
       "route_blocked_domains": [
-        "powa-ingest-prod-us-east-1.video-player.arcpublishing.com (9)",
+        "powa-ingest-prod-us-east-1.video-player.arcpublishing.com (5)",
         "static.cloudflareinsights.com (2)",
         "fce2b75e-f11a-48ad-a60f-7e004eb1d340.edge.permutive.app (1)",
         "prod.webpu.sh (1)",
@@ -2183,7 +2266,7 @@
       "text_len": 23,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 3.392,
+      "elapsed_s": 3.928,
       "requests_seen": 1,
       "requests_matched": 0,
       "matched_domains": [],
@@ -2202,10 +2285,11 @@
       "text_len": 2000,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 5.093,
-      "requests_seen": 109,
-      "requests_matched": 4,
+      "elapsed_s": 4.267,
+      "requests_seen": 121,
+      "requests_matched": 5,
       "matched_domains": [
+        "pub.doubleverify.com (1)",
         "securepubads.g.doubleclick.net (1)",
         "static.chartbeat.com (1)",
         "static.cloudflareinsights.com (1)",
@@ -2215,14 +2299,16 @@
         "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
         "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092",
         "https://static.chartbeat.com/js/chartbeat.js",
-        "https://www.googletagmanager.com/gtm.js?id=GTM-K2V74X2"
+        "https://www.googletagmanager.com/gtm.js?id=GTM-K2V74X2",
+        "https://pub.doubleverify.com/dvtag/36979782/DV1687754/pub.js"
       ],
-      "route_checked": 39,
-      "route_blocked": 4,
+      "route_checked": 43,
+      "route_blocked": 5,
       "route_sources": {
-        "host": 4
+        "host": 5
       },
       "route_blocked_domains": [
+        "pub.doubleverify.com (1)",
         "securepubads.g.doubleclick.net (1)",
         "static.chartbeat.com (1)",
         "static.cloudflareinsights.com (1)",
@@ -2235,42 +2321,35 @@
       "status": "ok",
       "final_url": "https://www.haaretz.com/",
       "title": "Haaretz | Israel News, the Middle East and the Jewish World - Haaretz",
-      "text_len": 427,
+      "text_len": 343,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 4.75,
-      "requests_seen": 124,
-      "requests_matched": 8,
+      "elapsed_s": 4.836,
+      "requests_seen": 111,
+      "requests_matched": 5,
       "matched_domains": [
         "www.googletagmanager.com (2)",
-        "connect.facebook.net (1)",
         "rumcdn.geoedge.be (1)",
         "script.crazyegg.com (1)",
-        "securepubads.g.doubleclick.net (1)",
-        "static.ads-twitter.com (1)",
-        "www.haaretz.com (1)"
+        "securepubads.g.doubleclick.net (1)"
       ],
       "blocked_samples": [
         "https://www.googletagmanager.com/gtag/js?id=G-MDEFPY237V",
         "https://www.googletagmanager.com/gtag/js?id=AW-955543703",
-        "https://script.crazyegg.com/pages/scripts/0011/5351.js?499477",
+        "https://script.crazyegg.com/pages/scripts/0011/5351.js?499508",
         "https://rumcdn.geoedge.be/eb22baca-8600-4c9f-9593-e39b553b5cdb/grumi-ip.js",
         "https://securepubads.g.doubleclick.net/tag/js/gpt.js"
       ],
-      "route_checked": 97,
-      "route_blocked": 8,
+      "route_checked": 83,
+      "route_blocked": 5,
       "route_sources": {
-        "host": 7,
-        "rule": 1
+        "host": 5
       },
       "route_blocked_domains": [
         "www.googletagmanager.com (2)",
-        "connect.facebook.net (1)",
         "rumcdn.geoedge.be (1)",
         "script.crazyegg.com (1)",
-        "securepubads.g.doubleclick.net (1)",
-        "static.ads-twitter.com (1)",
-        "www.haaretz.com (1)"
+        "securepubads.g.doubleclick.net (1)"
       ],
       "error": ""
     },
@@ -2282,7 +2361,7 @@
       "text_len": 741,
       "challenge": false,
       "challenge_vendor": "",
-      "elapsed_s": 6.859,
+      "elapsed_s": 6.556,
       "requests_seen": 72,
       "requests_matched": 2,
       "matched_domains": [
@@ -2312,12 +2391,12 @@
       "text_len": 268,
       "challenge": true,
       "challenge_vendor": "cloudflare",
-      "elapsed_s": 3.292,
-      "requests_seen": 6,
+      "elapsed_s": 3.33,
+      "requests_seen": 7,
       "requests_matched": 0,
       "matched_domains": [],
       "blocked_samples": [],
-      "route_checked": 5,
+      "route_checked": 6,
       "route_blocked": 0,
       "route_sources": {},
       "route_blocked_domains": [],
@@ -2327,17 +2406,16 @@
   "summary": {
     "sites": 62,
     "ok": 56,
-    "empty_page": 2,
-    "challenge_reported": 2,
+    "empty_page": 3,
+    "challenge_reported": 1,
     "nav_error": 2,
     "blocked_by_policy": 0,
-    "requests_seen": 6160,
-    "requests_matched": 502,
-    "route_checked": 2663,
-    "route_blocked": 443,
-    "sites_with_matched_requests": 50,
+    "requests_seen": 6551,
+    "requests_matched": 534,
+    "route_checked": 2691,
+    "route_blocked": 479,
+    "sites_with_matched_requests": 51,
     "challenge_vendors": [
-      "aws-waf",
       "cloudflare"
     ],
     "challenge_sites": [
@@ -2348,25 +2426,16 @@
         "title": "nytimes.com",
         "challenge_vendor": "",
         "requests_matched": 0,
-        "requests_seen": 4
+        "requests_seen": 9
       },
       {
         "url": "https://www.espn.com/",
-        "status": "challenge_reported",
+        "status": "empty_page",
         "final_url": "https://www.espn.com/",
-        "title": "",
-        "challenge_vendor": "aws-waf",
-        "requests_matched": 0,
-        "requests_seen": 4
-      },
-      {
-        "url": "https://www.eluniversal.com.mx/",
-        "status": "nav_error",
-        "final_url": "",
-        "title": "",
+        "title": "ESPN - Serving Sports Fans. Anytime. Anywhere.",
         "challenge_vendor": "",
         "requests_matched": 0,
-        "requests_seen": 0
+        "requests_seen": 60
       },
       {
         "url": "https://www.zeit.de/",
@@ -2387,13 +2456,22 @@
         "requests_seen": 0
       },
       {
+        "url": "https://www.sina.com.cn/",
+        "status": "nav_error",
+        "final_url": "",
+        "title": "",
+        "challenge_vendor": "",
+        "requests_matched": 0,
+        "requests_seen": 0
+      },
+      {
         "url": "https://www.pravda.com.ua/",
         "status": "challenge_reported",
         "final_url": "https://www.pravda.com.ua/",
         "title": "Just a moment...",
         "challenge_vendor": "cloudflare",
         "requests_matched": 0,
-        "requests_seen": 6
+        "requests_seen": 7
       }
     ]
   }

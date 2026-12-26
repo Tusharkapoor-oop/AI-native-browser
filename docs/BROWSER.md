@@ -23,12 +23,18 @@ There is no "success" without evidence. That is the whole design.
 
 ## Enable it
 
-```bash
-# one command (Windows): browser tools + live dashboard + tray icon + full MCP profile.
-# Uses --token / WEBLENS_API_KEYS if set; otherwise generates a one-time sign-in key
-# and prints it once on stderr (never in a URL).
+On Windows, one command starts the browser tools, the loopback live activity
+dashboard, the tray icon and the full MCP profile:
+
+```powershell
 weblens tray --port 8765
 ```
+
+It enables the browser agent and the dashboard in memory, defaults the profile
+to `full`, and uses `--token` / `WEBLENS_API_KEYS` when set or otherwise
+generates a one-time key printed once on stderr (never put in a URL). The key is
+also the MCP bearer token; on a loopback bind the dashboard itself opens without
+sign-in.
 
 Or opt in by hand on any platform:
 
@@ -41,8 +47,6 @@ export WEBLENS_BROWSER_DASHBOARD_ENABLED=true
 export WEBLENS_API_KEYS='{"me":"a-long-api-key"}'
 
 weblens serve --http --profile full
-# when the dashboard is mounted the server prints where it is:
-#   live activity dashboard: http://127.0.0.1:8765/browser (sign in with your API key)
 ```
 
 Playwright is an optional extra:
@@ -169,14 +173,21 @@ The opt-in browser includes a request-level ad/tracker content filter:
   `$badfilter` (two-pass signature matching that works before or after the rule
   it disables, is option-order insensitive and preserves `@@` polarity), and
   the cosmetic switch exceptions `$generichide`/`$ghide`,
-  `$elemhide`/`$ehide` and `$specifichide`/`$shide`. A block rule carrying
-  `$redirect=` or `$rewrite=` is enforced as a strict abort — the package ships
-  no redirect stub resources — and a redirecting `@@` exception is skipped
+  `$elemhide`/`$ehide` and `$specifichide`/`$shide`, and `$genericblock`
+  (a site-scoped `@@` exception that disables generic network and regex rules
+  on matching pages — including hostname rules and the bundled host snapshot —
+  while rules bound to the page with `$domain=`, configured block domains and
+  exceptions stay active). A block rule carrying
+  `$redirect=` or `$rewrite=` is enforced as a strict abort - the package ships
+  no redirect stub resources - and a redirecting `@@` exception is skipped
   rather than turned into an allowlist entry. Lists are read from the local
   filesystem only; the browser never downloads a list. Unknown options,
   scriptlets and extended CSS are ignored conservatively so an unsupported
   rule cannot over-block. Rule counts, per-host rule lists and list
-  sizes are bounded, lists are parsed one at a time, and pathological regex
+  sizes are bounded (including a 10,000-rule generic-network cap and the
+  exception cap), lists are parsed one at a time, and generic network rules are
+  indexed by a token prefix so a full list does not require a linear scan on
+  every request; pathological regex
   shapes (nested or stacked unbounded quantifiers, quantified alternations or
   optional groups) are rejected so a list cannot stall the request handler;
   the first limits hit produce non-fatal warnings. Third-party/first-party
@@ -208,13 +219,13 @@ The opt-in browser includes a request-level ad/tracker content filter:
   applied on that site, while `@@||site^$specifichide` (or `$shide`) drops that
   site's domain-specific sheet and keeps generic selectors. `$elemhide`
   suppresses all cosmetic hiding for the site.
-- **Context-level routing and popups** — the route handler is installed on the
+- **Context-level routing and popups** - the route handler is installed on the
   browser context, not just the first page, so frames and any popup or extra
   tab created by page script are subject to the same scheme, destination,
   allowlist, static-subresource and ad/tracker checks. A popup owned by the
   session is aborted and closed, so an unexpected window cannot continue
   browsing outside the observation boundary with the session's cookies.
-- **Scope and limits** — this is a content filter, not an anti-bot or
+- **Scope and limits** - this is a content filter, not an anti-bot or
   challenge-bypass feature. It does not solve CAPTCHAs or work around bot walls,
   does not disable the domain allowlist/egress policy, and cannot guarantee
   blocking every advert: first-party sponsored content, ad creatives served
@@ -228,12 +239,12 @@ The opt-in browser includes a request-level ad/tracker content filter:
   reach the server, allowed scripts still run, generic/domain cosmetic selectors
   apply, and a site exception rescues only its site. A strict-CSP fixture
   verifies ads are still hidden and late-inserted ad nodes are covered through
-  the constructed-stylesheet/inline fallback. It also checks that `$generichide`
-  suppresses only the generic sheet, `$specifichide` drops only the site sheet,
-  a CAPTCHA page is reported as a challenge and never bypassed, and an
-  unexpected `window.open` popup is aborted at context routing and closed. The
-  opt-in `examples/adblock_live_probe.py` visits public sites once and reports
-  matched request counts, engine-aborted counts
+  the constructed-stylesheet/inline fallback. It also checks that
+  `$generichide` suppresses only the generic sheet, `$specifichide` drops only
+  the site sheet, a CAPTCHA page is reported as a challenge and never bypassed,
+  and an unexpected `window.open` popup is aborted at context routing and
+  closed. The opt-in `examples/adblock_live_probe.py` visits public sites once
+  and reports matched request counts, engine-aborted counts
   (`BrowserEngine.adblock_metrics()`), timings and challenge status with a
   best-effort vendor label.
 - **Public-site probe** — two sanitized observations from
@@ -245,25 +256,26 @@ The opt-in browser includes a request-level ad/tracker content filter:
     `cloudflare` (indeed.com) — never solved or bypassed. Across all 12 sites,
     81 requests matched the filter and 76 were aborted at the engine's route
     handler. Report: `benchmarks/results/adblock_live_probe.json`.
-  - Worldwide run with seven local lists on 2026-12-24 (EasyList,
+  - Worldwide run with seven local lists on 2026-12-25T20:29Z (EasyList,
     EasyPrivacy, PGL adservers, uBlock Origin filters/privacy/quickfixes/
-    badware; 121,402 local rules loaded alongside the snapshot, with the
-    3,000-rule generic-network cap warning): 62 public homepages across the
-    Americas, Europe, Africa, Asia, the Middle East and Oceania. 56 loaded with
-    visible text (`ok`), 2 produced no visible text (`empty_page`: nytimes.com,
-    zeit.de), 2 were challenge pages (`challenge_reported`: espn.com labelled
-    `aws-waf`; pravda.com.ua title "Just a moment..." labelled `cloudflare`) —
-    never solved or bypassed — and 2 failed before content (`nav_error`,
-    `ERR_TUNNEL_CONNECTION_FAILED`: eluniversal.com.mx, baidu.com); 0 policy
-    blocks. 6,160 requests were observed; 502 requests across 50 sites matched
-    the filter, 2,663 requests reached the route filter and 443 were aborted
-    there (the remaining matched requests are static subresources aborted
-    earlier by the static-subresource boundary). One `ok` row
-    (hurriyet.com.tr) was an HTTP 403 page with visible text: `ok` means visible
-    text was observed, not HTTP 2xx. Report:
-    `benchmarks/results/adblock_live_probe_worldwide.json` (per-list sizes and
-    SHA-256 digests, local paths withheld). A single run is an observation, not
-    a deterministic test, and public sites change.
+    badware; 124,235 local rules loaded alongside the snapshot, no filter
+    warnings — the former 3,000-rule generic-network cap warning is gone after
+    raising the cap to 10,000 and adding the token-prefix index): 62 public
+    homepages across the Americas, Europe, Africa, Asia, the Middle East and
+    Oceania. 56 loaded with visible text (`ok`), 3 produced no visible text
+    (`empty_page`: nytimes.com, espn.com, zeit.de), 1 was a challenge page
+    (`challenge_reported`: pravda.com.ua title "Just a moment..." labelled
+    `cloudflare`) — never solved or bypassed — and 2 failed before content
+    (`nav_error`: baidu.com `ERR_CONNECTION_CLOSED`, sina.com.cn
+    `ERR_TUNNEL_CONNECTION_FAILED`); 0 policy blocks. 6,551 requests were
+    observed; 534 requests across 51 sites matched the filter, 2,691 requests
+    reached the route filter and 479 were aborted there (the remaining matched
+    requests are static subresources aborted earlier by the
+    static-subresource boundary). `ok` means visible text was observed, not
+    HTTP 2xx. Report:
+    `benchmarks/results/adblock_live_probe_worldwide.json` (per-list
+    sizes and SHA-256 digests, local paths withheld). A single run is an
+    observation, not a deterministic test, and public sites change.
 - **Metrics** — `BrowserEngine.adblock_metrics()` returns bounded counters for
   the process (`checked`, `blocked`, `sources` by rule kind, up to 500
   `blocked_hosts` and 100 `blocked_samples`). `blocked_samples` URLs pass
@@ -404,40 +416,43 @@ With `WEBLENS_BROWSER_DASHBOARD_ENABLED=true`:
 - `GET /browser` — a live view: session list, approvals panel, current URL, page
   text, challenge badge (with a best-effort vendor label when one was
   classified) and a live **AI activity** timeline that shows each step as it
-  happens: session open/close, navigate, read (chars, paragraph count and a
-  redacted excerpt), scroll (`scroll down 800 px` / `scroll up …`), type
-  (`typed "…"` for non-sensitive input), click/submit/press/select/wait with
-  their target, best-effort intent tags (`email`, `application`, `sign-in`,
-  `purchase`) when the target label says so, prepared actions, approval
-  requests, executed actions and their status, handoffs, challenge detections
-  and adblock counters. The timeline polls
-  `GET /browser/api/activity?since=<cursor>` every 1.5s, has a **live: on/off**
-  toggle, per-category filter buttons
-  (navigate/read/scroll/actions/approvals/alerts), a text search box and
-  click-to-expand excerpts. Opened in a browser without a
-  key, it serves a static sign-in form; `POST /browser/api/login` exchanges the
-  API key for an opaque, HttpOnly, SameSite=Strict cookie held in process
-  memory, and `POST /browser/api/logout` revokes it. The key is never stored in
-  the page or placed in a URL.
+  happens: session open/close, navigate, read (characters, paragraph count and a
+  redacted excerpt), scroll (`scroll down 800 px` / `scroll up ...`), type
+  (`typed "…"` for non-sensitive input only), click/submit/press/select/wait
+  with their target, best-effort intent tags (`email`, `application`,
+  `sign-in`, `purchase`) when the target label says so, prepared actions,
+  approval requests, executed actions and their status, handoffs, challenge
+  detections and adblock counters. The panel polls
+  `GET /browser/api/activity?since=<cursor>` every 1.5s, has **live: on/off**,
+  per-category filter chips (navigate, read, scroll, actions, email, approvals,
+  alerts), a text search box, and click-to-expand excerpts. The page-text panel
+  has a **screenshot** button for the selected session (lease required) that
+  renders the PNG through a `data:` URL. On narrow windows (≤1100px) the
+  activity feed moves to the top and empty states explain how to start a
+  session. With explicit `weblens serve --http` (no loopback local access), it
+  serves a static sign-in form; `POST /browser/api/login` exchanges the API key
+  for an opaque, HttpOnly, SameSite=Strict cookie held in process memory, and
+  `POST /browser/api/logout` revokes it. The key is never stored in the page or
+  placed in a URL.
 - `GET /browser/api/sessions`
 - `GET /browser/api/activity?since=<cursor>&limit=<n>` — tenant-scoped copy of
   the bounded in-memory activity ring (`WEBLENS_BROWSER_ACTIVITY_MAX_EVENTS`,
-  default 200, clamped 20–2000) plus the adapter's adblock counters. Entries
-  are best-effort observability only: URLs are redacted, excerpts/fields are
-  length-capped (`WEBLENS_BROWSER_ACTIVITY_EXCERPT_CHARS`, default 400, clamped
-  80–2000) and control characters stripped, sensitive typed values are never
-  recorded, and a malformed field can never fail a browser operation. Nothing
-  is persisted to disk.
+  default 200, clamped 20–2000) plus the adapter's adblock counters. Excerpts
+  are capped by `WEBLENS_BROWSER_ACTIVITY_EXCERPT_CHARS` (default 400, clamped
+  80–2000); URLs are redacted, control characters stripped, sensitive typed
+  values are never recorded, and a malformed field can never fail an operation.
+  Nothing is persisted to disk.
 - `POST /browser/api/observe`
 - `GET /browser/api/approvals`
 - `POST /browser/api/execute` — execute an already prepared action.
 - `POST /browser/api/screenshot` — PNG (JSON body), when the adapter renders one.
   Refused while secret fields exist or a sensitive action is pending.
 
-Every mutating dashboard call needs three things: a valid API key, a
-`X-WebLens-CSRF` header, and a same-origin `Origin`. The `Host` header is
-checked against `WEBLENS_ALLOWED_HOSTS`, which closes the DNS-rebinding path into
-a loopback listener.
+Every dashboard call needs a valid API key (or the loopback local-access
+admission described below). Every mutating dashboard call needs a
+`X-WebLens-CSRF` header and a same-origin `Origin`, with or without local
+access. The `Host` header is always checked against `WEBLENS_ALLOWED_HOSTS`,
+which closes the DNS-rebinding path into a loopback listener.
 
 The MCP HTTP auth middleware lets `/browser` and its subpaths reach that
 dashboard gate (refusing `..`, `.` segments and `//` shapes), so a browser
@@ -447,71 +462,65 @@ still needs the MCP credential.
 The dashboard can watch and approve. It cannot prepare an arbitrary action or run
 free-form page JavaScript.
 
+**Loopback desktop companion.** `weblens tray` (and only it, on a loopback bind)
+sets `WEBLENS_BROWSER_DASHBOARD_LOCAL_ACCESS`. A browser navigation cannot attach
+an API-key header, so on loopback the dashboard admits a same-origin browser
+navigation as the shared `default` tenant — the same identity a loopback MCP
+client already gets — and the tray click lands on the live feed instead of a
+sign-in form. The guard stays strict: the Host allowlist must pass, a
+cross-origin `Origin` or `Sec-Fetch-Site: cross-site` is refused, and every
+mutating route still requires the `X-WebLens-CSRF` header plus a same-origin
+`Origin`. Enabling the flag on a non-loopback bind is refused (exit 2), and any
+configured API key remains the MCP bearer token.
+
 ### System-tray icon (Windows, optional)
 
-The shortest path is one command — no environment variables, no separate
-flags:
-
-```powershell
-weblens tray --port 8765
-```
-
-It enables the browser agent and the dashboard in memory, defaults the MCP
-profile to `full` so the browsing tools are registered, and adds the tray icon
-once uvicorn has bound the port. If `--token` was passed or `WEBLENS_API_KEYS`
-is configured, that key is used; otherwise a fresh random key is generated for
-this process and printed **once** on stderr (it is also the MCP bearer token;
-it is never written to disk, logs or the dashboard URL). The startup banner
-names both URLs:
-
-```
-WebLens tray: dashboard http://127.0.0.1:8765/browser | MCP http://127.0.0.1:8765/mcp (profile full)
-one-time sign-in key (shown once, also the MCP bearer token): wl_...
-```
-
-The equivalent explicit form is `weblens serve --http --tray` with the browser
-dashboard enabled and an API key configured:
-
-```powershell
-$env:WEBLENS_BROWSER_AGENT_ENABLED = "true"
-$env:WEBLENS_BROWSER_DASHBOARD_ENABLED = "true"
-$env:WEBLENS_API_KEYS = '{"default":"<your-key>"}'
-weblens serve --http --port 8765 --tray
-```
-
-If a precondition is missing, `serve --http --tray` exits 2 with a message that
-names only what is missing and points at `weblens tray`.
+`weblens tray` starts the same server as `weblens serve --http --tray` and sets
+the browser agent, dashboard, full profile and one-time key defaults in memory.
+`weblens serve --http --tray` is the explicit form: it requires `--http`
+(running `weblens serve --tray` without `--http` exits 2), the browser and
+dashboard flags, and an API key; if a precondition is missing it exits 2 naming
+what is missing and pointing at `weblens tray`.
 
 - **Left click** or **Open WebLens live activity** opens
-  `http://127.0.0.1:<port>/browser` in a chromeless Edge/Chrome `--app=`
-  window when one is installed (falls back to the default browser). A bind
-  address of `0.0.0.0` / `::` is normalised to loopback for the link.
-- **Copy dashboard link** copies the local URL to the clipboard. The link
-  never contains an API key or session lease; the dashboard shows its
-  sign-in form the first time.
-- **Quit WebLens tray** stops the uvicorn server that launched the icon.
+  `http://127.0.0.1:<port>/browser` in a chromeless Edge/Chrome `--app=` window
+  when one is installed (falling back to the default browser). A bind address of
+  `0.0.0.0` / `::` is normalised to loopback for the link.
+- **Copy dashboard link** copies the local URL to the clipboard. The tray only
+  ever holds the loopback URL — never an API key or session lease — and
+  **Quit WebLens tray** stops the server that launched the icon.
+- The icon is drawn at runtime as an accent-blue lens (with the generic
+  application icon as fallback), its tooltip reads
+  `WebLens — click to watch the AI browse`, and a one-time startup balloon
+  points at the Windows 11 notification-area overflow: **click `^` near the
+  clock**, then the icon (drag it onto the taskbar to pin it). New tray icons
+  start inside that overflow by default. The icon re-registers itself if
+  Explorer restarts (`TaskbarCreated`).
 - The tray is pure standard library (`ctypes`, `weblens/tray.py`), strictly
-  opt-in, and only supported on Windows; on other platforms `--tray` prints a
-  clear message and the server runs normally. Without `--http`, `--tray`
-  exits with status 2.
-- The icon needs an interactive desktop session. If the shell refuses
+  opt-in, and only supported on Windows; on other platforms `--tray` prints
+  `tray icon unavailable: the WebLens tray icon is only supported on Windows`
+  and the server runs normally.
+- It needs an interactive desktop session. If the Windows shell refuses
   `Shell_NotifyIconW` (for example error 5, access denied, in a sandboxed or
-  lower-integrity process), the reported error includes the Win32 code and
-  that hint, and the HTTP server keeps running without an icon.
+  lower-integrity process), the Win32 error is reported on stderr and the HTTP
+  server keeps running without an icon. Icon registration cannot be verified
+  from a low-integrity automated shell; the tray tests cover the Win32 call
+  sequence with fakes.
 
 ## Skills and MCP prompts (for local LLMs)
 
 Every skill is a short, tool-accurate playbook: when to use it, the tools in
 order, how to verify, and the guardrails that never bend (untrusted page text,
 no CAPTCHA solving, no credentials typed by the model, approval for every click
-and submit, honest `semantic_status`). The catalog lives in
-`src/weblens/skills.py` and is surfaced three ways:
+and submit, honest `semantic_status`). The catalog (18 skills: 14 browser, 4
+research) lives in `src/weblens/skills.py` and is surfaced three ways:
 
 1. **MCP prompts** — `prompts/list` / `prompts/get` on any MCP client. Browser
    skills are listed only when the browser surface actually exists
    (`--profile full`, `WEBLENS_BROWSER_AGENT_ENABLED=true`, stateful tools
    allowed), so a client is never offered a workflow whose tools are absent.
-   Research skills are available in every profile.
+   Research skills, including `local_llm_quickstart`, are available in every
+   profile.
 2. **CLI** — for local models that do not speak MCP prompts:
 
    ```bash
@@ -521,11 +530,15 @@ and submit, honest `semantic_status`). The catalog lives in
    weblens skills --json  /  weblens skills <name> --json [--pretty]
    ```
 
-3. **Server instructions** — the MCP `initialize` instructions point the model
-   at the browser workflow and the skill names.
+3. **Server instructions** — the MCP `initialize` instructions name the skills
+   and the browser workflow order.
 
 | Skill | Category | What it teaches |
 |---|---|---|
+| `local_llm_quickstart` | research | Start `weblens tray` or `serve`, discover tools/skills, run a first grounded task from Ollama, LM Studio, llama.cpp or any OpenAI-compatible/MCP client. |
+| `web_research` | research | Search → extract verbatim spans → synthesize with citations. |
+| `source_comparison` | research | Compare sources and report agreement, conflict and gaps. |
+| `site_crawl_and_answer` | research | Map/crawl a docs site, index with Crawl2RAG, answer grounded. |
 | `browser_browse_and_read` | browser | Create a session, navigate, read, follow changes, close. |
 | `browser_scroll_long_page` | browser | Scroll in 800px steps (negative = up), re-observe, stop when nothing new appears. |
 | `browser_follow_link` | browser | Click links and use back/forward/reload inside the allowlist. |
@@ -538,10 +551,8 @@ and submit, honest `semantic_status`). The catalog lives in
 | `browser_checkout` | browser | Cart and checkout steps; read totals; stop before payment until confirmed. |
 | `browser_background_goal` | browser | Submit an ordered step plan, poll status, cancel, resume approvals. |
 | `browser_supervised_operator` | browser | Use the tray/dashboard live activity feed and approvals panel. |
+| `browser_extract_structured_data` | browser | Read a rendered table, list or card set into records without inventing missing cells. |
 | `browser_compare_pages` | browser | Multiple sessions side by side, scrolling tables, quoting claims. |
-| `web_research` | research | Search → extract verbatim spans → synthesize with citations. |
-| `source_comparison` | research | Compare sources and report agreement, conflict and gaps. |
-| `site_crawl_and_answer` | research | Map/crawl a docs site, index with Crawl2RAG, answer grounded. |
 
 Local-LLM wiring and copy-paste prompt patterns are in
 [docs/SKILLS.md](SKILLS.md) and [examples/clients/](../examples/clients/README.md).
@@ -662,6 +673,7 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
 |---|---|---|
 | `WEBLENS_BROWSER_AGENT_ENABLED` | `false` | Master switch. Off means no browser tools at all. |
 | `WEBLENS_BROWSER_DASHBOARD_ENABLED` | `false` | Serve `/browser`. Requires the agent switch. |
+| `WEBLENS_BROWSER_DASHBOARD_LOCAL_ACCESS` | `false` | Loopback-only key-less dashboard for `weblens tray` (admits same-origin navigations as the `default` tenant; refused on a non-loopback bind). |
 | `WEBLENS_BROWSER_ACTIVITY_MAX_EVENTS` | `200` | Bounded in-memory activity ring for the dashboard live panel (20–2000). |
 | `WEBLENS_BROWSER_ACTIVITY_EXCERPT_CHARS` | `400` | Characters of each page/action excerpt kept in an activity entry (80–2000). |
 | `WEBLENS_BROWSER_MAX_SESSIONS_PER_TENANT` | `4` | Concurrent sessions per tenant. |
@@ -766,8 +778,8 @@ without replaying it. No comparative leadership claim is made.
 | `browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
 | `browser/providers.py` | OpenAI-compatible decision provider adapter (strict JSON, bounded retries, credential isolation). |
 | `browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `doctor`. |
-| `browser/dashboard.py` | Authenticated Starlette watch/approve surface and live activity feed (`/browser/api/activity`). |
-| `tray.py` | Opt-in Windows notification-area icon (ctypes) that opens the live dashboard. |
+| `browser/dashboard.py` | Authenticated Starlette watch/approve surface, live activity feed and loopback local access. |
+| `tray.py` | Opt-in Windows notification-area icon (ctypes) with a drawn lens icon and startup balloon that opens the live dashboard. |
 | `skills.py` | Built-in skill catalog (playbooks) rendered as MCP prompts and `weblens skills` text. |
 | `browser/redaction.py` | Shared secret-value redaction and secret-field detection. |
 | `net/browser_proxy.py` | Loopback egress proxy used by Chromium (pinned DNS/SSRF validation). |
@@ -787,9 +799,10 @@ pytest tests/test_browser_engine.py \
        tests/test_browser_decision.py \
        tests/test_browser_dashboard.py \
        tests/test_browser_activity.py \
+       tests/test_tray.py \
+       tests/test_tray_desktop.py \
        tests/test_browser_mcp.py \
-       tests/test_skills.py \
-       tests/test_tray.py
+       tests/test_skills.py
 
 # live Chromium suites (real browser binary required; set PLAYWRIGHT_BROWSERS_PATH
 # when Chromium lives in a non-default cache)
@@ -802,7 +815,11 @@ WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
 
 `test_browser_engine.py` runs the real engine against a stub Playwright, so the
 proxy wiring, context hardening, route handler and action dispatch are all
-covered without a browser binary. `test_browser_out_of_scope.py` pins the
+covered without a browser binary. `test_browser_activity.py` pins the live
+activity feed (ring bounds, tenant scope, URL redaction, scroll/read/email
+detail fields, excerpt cap, and the filter/search/expand panel), and
+`test_tray.py` covers the opt-in tray menu, launcher selection and command
+dispatch without a desktop session. `test_browser_out_of_scope.py` pins the
 declared boundaries of the filter and challenge handling: local-only filter
 lists (URL entries are never fetched), first-party ad limits, conservative
 skipping of unsupported options, IDNA/IP host matching, challenge-detection
@@ -820,8 +837,8 @@ suite is in `tests/test_browser_adversarial_s5.py`; the OpenAI-compatible
 provider adapter tests are in `tests/test_browser_providers.py`; readiness
 diagnostics tests are in `tests/test_browser_readiness.py`. The skill catalog,
 its CLI and MCP prompt registration are in `tests/test_skills.py`.
-`tests/test_browser_dashboard_live.py` drives the real dashboard in Chromium
-(sign-in, cookie flags, activity rendering/redaction, category chips including
-scroll, search, excerpt expansion, live polling, pause/resume, approvals,
-adblock badge, narrow layout, sign-out) and is opted in with
-`WEBLENS_LIVE_BROWSER=1`.
+`tests/test_tray_desktop.py` covers the tray icon/balloon/TaskbarCreated
+sequence with fake Win32 libraries and the loopback local-access dashboard guard
+(same-origin admission, cross-site refusal, CSRF/Origin on mutations, non-loopback
+refusal). `tests/test_browser_dashboard_live.py` drives the real dashboard in
+Chromium.
