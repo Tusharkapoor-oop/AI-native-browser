@@ -791,6 +791,15 @@ copy (re-run after the type-only `runtime.py` annotations):
 **2350 passed, 24 skipped, 1 warning in 403.07s**, coverage **90.73%**
 (20,762 statements, 1,925 missing), exit 0.
 
+CI run `52139042194` on `b7c5411` (this pass) passed all six jobs:
+`ubuntu-latest` Python 3.11 and 3.13 (coverage 90.62% on both, 20,782
+statements), `windows-latest` Python 3.11 (90.65%) and 3.13 (90.63%), Real
+Chromium (ubuntu), and Build wheel / fresh install / smoke test (ubuntu,
+Python 3.13). The
+`test_devtools_engine_drives_a_real_browser_end_to_end` live test passed on both
+ubuntu jobs with the idle-socket proxy fix, and the `pyright src` type check
+passed on all four matrix jobs.
+
 ## Known limits and deferred work
 
 - **No external benchmark.** BrowserGym/WebArena-style evaluations and
