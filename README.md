@@ -59,12 +59,15 @@ weblens skills browser_apply_to_job
 #    Set these in the process environment (not .env); leave API_KEY unset locally.
 $env:WEBLENS_LLM_BASE_URL = "http://127.0.0.1:11434/v1"   # PowerShell; use export on bash
 $env:WEBLENS_LLM_MODEL = "qwen2.5:7b"
+$env:WEBLENS_LLM_PROMPT_FORMAT = "text"   # default; "json" for a strict JSON observation
 weblens agent "Summarize the first heading" --url https://example.com
 #    -> JSON with status (ok / partial / awaiting_approval / blocked / ...),
-#       session_id, lease and the per-step record. The model only proposes steps:
-#       approvals, verification, allowlist, egress and challenge stops still apply.
+#       the model's answer (when it replied done), session_id, lease and the
+#       per-step record. The model only proposes steps: approvals, verification,
+#       allowlist, egress and challenge stops still apply.
 #       Exit 0 only for ok, 2 when no LLM endpoint is configured, 1 otherwise.
-#    Over MCP the same one-call loop is the browser_agent_run tool (profile full).
+#    Over MCP the same one-call loop is the browser_agent_run tool (profile full),
+#    whose result also carries answer.
 
 # Alternative without the tray (any OS): set the flags yourself, then serve.
 #    PowerShell: use $env:NAME="value" instead of export.
@@ -129,13 +132,22 @@ every click and submit, honest `semantic_status`).
   `browser_session_create` → `browser_navigate` → `browser_observe` →
   `browser_action_prepare` → approval → `browser_action_execute`.
 
+Server instructions also name the one-call helpers `browser_act` (read-only kinds
+execute immediately; sensitive or verified actions return an approval ticket),
+`browser_find`, `browser_wait`, `browser_extract` and `browser_observe(offset,
+limit)` text paging.
+
 See [docs/SKILLS.md](docs/SKILLS.md) for the catalog and local-LLM recipes.
 
 Optional extras: `[browser]` (Playwright), `[pdf]` (PyMuPDF PDF extraction),
 `[redis]` (Redis cache backend), `[hybrid]` (local hybrid retrieval), `[dev]`
 (pytest, ruff, mypy, pyright, bandit, build).
 
-Without Playwright the tools still register, but opening a page fails with a
+In an existing install, `weblens setup` installs the optional Playwright package
+and Chromium in one step and reports readiness as JSON
+(`pip install 'ai-native-browser[browser]'` and `playwright install chromium`
+are the manual equivalent; `weblens doctor` reports the detail). Without
+Playwright the tools still register, but opening a page fails with a
 Playwright import/launch error. `FakeBrowserEngine` is a test seam only, not a
 fallback for real work. A default install with the browser flag off keeps
 exactly the four read-only core MCP tools. Ready-to-copy MCP client configs
@@ -235,10 +247,29 @@ stateful tools. A default install keeps its four read-only `core` tools.
 
 | Tool | Purpose |
 |---|---|
-| `browser_navigate` | Go to a URL, return a semantic snapshot. |
-| `browser_observe` | Read the page without acting. |
+| `browser_navigate` | Go to a URL and return a semantic snapshot once the page settles. |
+| `browser_observe` | Read the page without acting. `offset`/`limit` page the text; `text_offset`, `next_offset` and `text_truncated` say when more exists. |
 | `browser_action_prepare` | Stage an action. Returns `prepared` or `waiting_approval`. |
 | `browser_action_execute` | Dispatch a prepared action with its exact approval and verify it. |
+| `browser_act` | One-call action: read-only kinds (`scroll`, `hover`, `wait`, `back`, `forward`, `reload`, `read`) execute immediately; sensitive, consequential or verified actions return `waiting_approval` with the same ticket as prepare. |
+| `browser_find` | Search the current page for a phrase (`limit` 1-50): bounded text snippets plus matching element `ref`s. |
+| `browser_wait` | Poll the current page until `text_contains`, `url_contains` or `selector_present` matches (0-30 s); returns `ok`, `timeout` or `blocked`. |
+| `browser_extract` | Apply a declarative CSS extraction schema and return structured records. |
+
+After navigation the runtime runs a bounded settle probe: it waits for network
+idle and then DOM stability, capped by `WEBLENS_BROWSER_SETTLE_TIMEOUT_S`
+(default `2.5` s; `0` returns as soon as DOMContentLoaded fires). Endless
+beacons or animations cannot stall a run.
+
+`browser_extract` takes an optional `container` CSS selector, `multiple=true`
+for one record per container match, an optional `limit` (1-200), and `fields`
+such as `{name, selector, attr, all, type, absolute, regex, group, replace,
+limit}` (max 40 fields, 20,000 characters per value). Extraction is read-only:
+the schema is validated before the page is touched, a malformed schema returns
+`browser_action_rejected`, a challenge page returns `status: "blocked"` without
+evaluating it, secret fields come back as `[REDACTED]`, and the usual allowlist
+and egress checks apply. It does not infer a schema from the page. Full schema
+details are in [`docs/BROWSER.md`](docs/BROWSER.md#structured-extraction).
 
 ### Whole tasks in the background
 
@@ -248,7 +279,7 @@ stateful tools. A default install keeps its four read-only `core` tools.
 | `browser_goal_status` | Poll the job: per-step dispatch and verification. |
 | `browser_goal_list` | This tenant's jobs, newest first. |
 | `browser_goal_cancel` | Cancel a job and close its session. |
-| `browser_agent_run` | Run one bounded goal → plan → act loop with the model configured by `WEBLENS_LLM_*` and return the loop summary in one call. |
+| `browser_agent_run` | Run one bounded goal → plan → act loop with the model configured by `WEBLENS_LLM_*` and return the loop summary (including the model's `answer` when it replied done) in one call. |
 
 `browser_agent_run` creates a session when none is given (optional start `url`,
 narrow `allowed_domains`), delegates to the same bounded decision loop and keeps
@@ -259,7 +290,11 @@ and egress proxy still apply. When neither `WEBLENS_LLM_BASE_URL` nor
 **without creating a session**. `close_on_finish` defaults to `true`; paused
 statuses (`awaiting_approval`, `awaiting_human`, `uncertain`, `needs_review`)
 always leave the session open so a human or the client can finish it. The
-`weblens agent "<goal>"` CLI command runs the same code path one-shot.
+`weblens agent "<goal>"` CLI command runs the same code path one-shot. Both
+default to the `text` prompt format (compact readable observation lines for
+small local models; set `WEBLENS_LLM_PROMPT_FORMAT=json` for the strict JSON
+observation) and return the model's `answer` when a `{"done": true, "answer":
+"..."}` reply ends the loop (`""` when none was given).
 
 ### Manual takeover (handoff)
 
@@ -422,6 +457,7 @@ free-form page JavaScript.
 | `WEBLENS_BROWSER_MAX_TYPED_BYTES` | `4096` | Total typed bytes per session. |
 | `WEBLENS_BROWSER_MAX_TEXT_CHARS` | `8000` | Page text returned per observation. |
 | `WEBLENS_BROWSER_TIMEOUT_S` | `20` | Per-action browser timeout. |
+| `WEBLENS_BROWSER_SETTLE_TIMEOUT_S` | `2.5` | Cap for the post-navigation settle probe (network idle, then DOM stability; 0-15). `0` disables the probe. |
 | `WEBLENS_BROWSER_VERIFY_TIMEOUT_S` | `1.0` | Bounded wait for a post-condition after dispatch. |
 | `WEBLENS_BROWSER_VISIBLE` | `false` | Launch a visible window for manual takeover; default is headless. |
 | `WEBLENS_BROWSER_HANDOFF_ENABLED` | `true` | Allow explicit manual takeover by the lease holder. |
@@ -439,6 +475,7 @@ free-form page JavaScript.
 | `WEBLENS_LLM_MODEL` | unset | Model name for the goal runner. Either this or `WEBLENS_LLM_BASE_URL` must be set. |
 | `WEBLENS_LLM_API_KEY` | unset | Optional bearer key for hosted endpoints; never printed or sent to the browser. |
 | `WEBLENS_LLM_TIMEOUT_S` | `30` | Per-decision request timeout for the provider. |
+| `WEBLENS_LLM_PROMPT_FORMAT` | `text` | Observation layout sent to the model: `text` (compact readable lines) or `json` (strict JSON). |
 
 See [.env.example](.env.example).
 
@@ -471,8 +508,10 @@ download rejection, blocked subresources and expired approvals. The opt-in tray
 and loopback local-access dashboard are covered by `test_tray.py`,
 `test_tray_desktop.py`, `test_browser_dashboard.py` and `test_browser_activity.py`;
 the one-call goal runner (`weblens agent` and `browser_agent_run`) by
-`test_browser_agent.py`; the local-LLM skill catalog, CLI and MCP prompts by
-`test_skills.py`; and
+`test_browser_agent.py`; declarative extraction, `observe(offset, limit)`
+paging, `find`, `wait_for`, one-call `act` and the post-load settle probe by
+`test_browser_extract.py` and `test_browser_engine.py`; the local-LLM skill
+catalog, CLI and MCP prompts by `test_skills.py`; and
 `test_browser_dashboard_live.py` drives the real dashboard (activity feed, email
 chip, screenshot button) in Chromium. LIVE tests are skipped — not silently
 passed — when Chromium is unavailable.
@@ -520,7 +559,8 @@ without replaying it. No comparative leadership claim is made.
 | File | Role |
 |---|---|
 | `src/weblens/browser/engine.py` | `BrowserAdapter` protocol, hardened real Chromium engine, pinned egress proxy, deterministic fake. |
-| `src/weblens/browser/runtime.py` | Sessions, tenants, leases/epochs, budgets, approvals, staleness, verification, evidence. |
+| `src/weblens/browser/runtime.py` | Sessions, tenants, leases/epochs, budgets, approvals, staleness, verification, evidence, `observe` paging, `find`, `wait_for`, `extract` and one-call `act`. |
+| `src/weblens/browser/extract.py` | Declarative CSS extraction schema (`extract_from_html`, validation, transforms, `[REDACTED]` secret handling). |
 | `src/weblens/browser/jobs.py` | Background goal runner; stops on `awaiting_approval`/blocked/unverified. |
 | `src/weblens/browser/journal.py` | Secret-free JSONL task journal and uncertain-effect recovery report. |
 | `src/weblens/browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
@@ -555,14 +595,25 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
   redaction, MCP surface, secret-free
   crash recovery journal,
   provider-neutral bounded decision loop, one-call goal runner (`weblens agent`
-  and `browser_agent_run`), OpenAI-compatible decision provider
-  (`weblens.browser.providers`), readiness diagnostics
+  and `browser_agent_run`, returning the model's `answer` on `done`),
+  OpenAI-compatible decision provider (`weblens.browser.providers`, text prompt
+  format by default, `WEBLENS_LLM_PROMPT_FORMAT` to select `json`), readiness
+  diagnostics
   (`weblens.browser.readiness`, surfaced by `weblens doctor`), and the offline
   + live Chromium suites (including independent adversarial and hostile-fixture
-  suites) are implemented.
+  suites) are implemented. Declarative CSS extraction (`browser_extract`,
+  `browser/extract.py`), `observe` text paging, `browser_find`, `browser_wait`,
+  one-call `browser_act`, a bounded post-navigation settle probe
+  (`WEBLENS_BROWSER_SETTLE_TIMEOUT_S`, default 2.5 s) and `weblens setup` are
+  included.
 - `weblens doctor` reports a `browser_readiness` block (status, missing
   dependencies with install hints, journal/temp-dir writability, dashboard
   mountability) without launching a browser or creating directories.
+- **Structured extraction is declarative and bounded.** `browser_extract` reads
+  the rendered DOM with a supplied CSS schema (max 40 fields, 200 records,
+  20,000 characters per value); it does not infer a schema from the page.
+  Fields matching secret patterns come back as `[REDACTED]`, and challenge
+  pages return `blocked` without running the schema.
 - Background goals from `browser_goal_run` still take an explicit ordered step
   plan; the decision loop (`weblens agent`, `browser_agent_run`, or the Python
   API) is the free-form alternative. Any OpenAI-compatible endpoint (hosted or

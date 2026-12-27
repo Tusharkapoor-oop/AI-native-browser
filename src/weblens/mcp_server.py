@@ -47,8 +47,10 @@ INSTRUCTIONS = (
     "browser_handle_challenge, browser_checkout, browser_background_goal, "
     "browser_supervised_operator, browser_extract_structured_data, browser_compare_pages); "
     "without MCP prompts run `weblens skills` or `weblens skills <name>`. Browser workflow: "
-    "browser_session_create -> browser_navigate -> browser_observe (read/scroll) -> "
-    "browser_action_prepare -> approval -> browser_action_execute. "
+    "browser_session_create -> browser_navigate -> browser_observe (read/scroll, offset/limit paging) -> "
+    "browser_action_prepare -> approval -> browser_action_execute. browser_act runs a read-only action "
+    "in one call and still returns waiting_approval for gated ones; browser_find, browser_wait and "
+    "browser_extract are read-only helpers (browser_extract applies a declarative CSS schema). "
     "For an unattended goal where WebLens itself proposes each step from the model configured by "
     "the WEBLENS_LLM_* environment variables, call browser_agent_run; it keeps the same approval, "
     "verification, allowlist and challenge rules and stops honestly. "
@@ -619,8 +621,15 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
     async def browser_observe(
         session_id: Annotated[str, Field(description="Session id")],
         lease: Annotated[str, Field(description="Session lease")],
+        offset: Annotated[int, Field(ge=0, description="Start character offset for text pagination")] = 0,
+        limit: Annotated[
+            int | None,
+            Field(ge=1, le=30000, description="Max characters of page text to return (default: configured cap)"),
+        ] = None,
     ) -> str:
-        return await _browser_json(runtime.observe(current_tenant.get(), session_id, lease))
+        return await _browser_json(
+            runtime.observe(current_tenant.get(), session_id, lease, offset=offset, limit=limit)
+        )
 
     @server.tool(
         name="browser_action_prepare",
@@ -692,6 +701,142 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         return await _browser_json(
             runtime.execute_action(current_tenant.get(), session_id, lease, approval_id, action_hash)
         )
+
+    @server.tool(
+        name="browser_act",
+        description=(
+            "One-call action. Read-only actions (scroll, hover, wait, back, forward, reload, read, extract) "
+            "execute immediately and return their semantic_status. Sensitive, state-changing or verified "
+            "actions return waiting_approval with an action_hash and approval_id without dispatching; "
+            "approve and call browser_action_execute."
+        ),
+        annotations=MUTATING,
+        structured_output=False,
+    )
+    async def browser_act(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        kind: Annotated[
+            str,
+            Field(description="click, type, press, submit, select, scroll, hover, wait, back, forward, reload"),
+        ],
+        node: Annotated[
+            str, Field(description="Element ref from browser_observe, CSS selector or accessible name")
+        ] = "",
+        value: Annotated[str, Field(description="Text to type, key to press, or scroll amount")] = "",
+        sensitive: Annotated[bool, Field(description="Treat the value as a secret and require approval")] = False,
+        text_contains: Annotated[str | None, Field(description="Post-condition: page text must contain this")] = None,
+        url_contains: Annotated[str | None, Field(description="Post-condition: URL must contain this")] = None,
+        selector_present: Annotated[str | None, Field(description="Post-condition: this selector must exist")] = None,
+        allow_mutation: Annotated[bool, Field(description="Allow an action that changes remote state")] = False,
+    ) -> str:
+        from .browser.engine import VerificationPredicate
+
+        predicate = (
+            VerificationPredicate(
+                text_contains=text_contains,
+                url_contains=url_contains,
+                selector_present=selector_present,
+            )
+            if (text_contains or url_contains or selector_present)
+            else None
+        )
+        return await _browser_json(
+            runtime.act(
+                current_tenant.get(),
+                session_id,
+                lease,
+                kind,
+                node=node,
+                value=value,
+                sensitive=sensitive,
+                verification=predicate,
+                allow_mutation=allow_mutation,
+            )
+        )
+
+    @server.tool(
+        name="browser_find",
+        description=(
+            "Find text snippets and actionable element refs matching a query on the current page, "
+            "without returning the whole page again."
+        ),
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_find(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        query: Annotated[str, Field(min_length=1, max_length=200, description="Text or element label to find")],
+        limit: Annotated[int, Field(ge=1, le=50, description="Max text and element matches")] = 10,
+    ) -> str:
+        return await _browser_json(runtime.find(current_tenant.get(), session_id, lease, query, limit=limit))
+
+    @server.tool(
+        name="browser_wait",
+        description=(
+            "Wait until the current page satisfies at least one condition (text_contains, url_contains, "
+            "selector_present) or the timeout ends. Returns ok, timeout or blocked on a challenge."
+        ),
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_wait(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        text_contains: Annotated[str | None, Field(description="Wait for this text on the page")] = None,
+        url_contains: Annotated[str | None, Field(description="Wait for this URL fragment")] = None,
+        selector_present: Annotated[str | None, Field(description="Wait for an element with this CSS selector")] = None,
+        timeout_s: Annotated[float, Field(ge=0, le=30, description="Maximum wait in seconds")] = 5.0,
+    ) -> str:
+        return await _browser_json(
+            runtime.wait_for(
+                current_tenant.get(),
+                session_id,
+                lease,
+                text_contains=text_contains,
+                url_contains=url_contains,
+                selector_present=selector_present,
+                timeout_s=timeout_s,
+            )
+        )
+
+    @server.tool(
+        name="browser_extract",
+        description=(
+            "Extract structured records from the current page with a declarative CSS schema. Each field: "
+            "{name, selector, attr?, all?, type?, absolute?, regex?, group?, replace?, limit?}. Optional "
+            "container selector and multiple=true produce one record per container match."
+        ),
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_extract(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        fields: Annotated[
+            list[dict[str, Any]],
+            Field(
+                description=(
+                    "Fields to extract. Example: "
+                    '{"name":"price","selector":".price","type":"number"}'
+                )
+            ),
+        ],
+        container: Annotated[str | None, Field(description="Optional CSS selector for the record container")] = None,
+        multiple: Annotated[
+            bool | None, Field(description="One record per container match; default auto when container matches >1")
+        ] = None,
+        limit: Annotated[int | None, Field(ge=1, le=200, description="Max records")] = None,
+    ) -> str:
+        schema: dict[str, Any] = {"fields": fields}
+        if container:
+            schema["container"] = container
+        if multiple is not None:
+            schema["multiple"] = multiple
+        if limit is not None:
+            schema["limit"] = limit
+        return await _browser_json(runtime.extract(current_tenant.get(), session_id, lease, schema))
 
     @server.tool(
         name="browser_handoff_begin",
@@ -845,7 +990,8 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
             "The model only proposes: the runtime still requires approval for state-changing steps, "
             "verifies post-conditions, enforces the allowlist and stops at challenges. Returns "
             "status ok, partial, awaiting_approval, awaiting_human, blocked, failed, uncertain, "
-            "needs_review, budget_exhausted or not_configured."
+            "needs_review, budget_exhausted or not_configured, plus the model's final answer "
+            "(possibly empty) when it replied done."
         ),
         annotations=MUTATING,
         structured_output=False,

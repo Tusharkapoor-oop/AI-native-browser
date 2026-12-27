@@ -735,8 +735,9 @@ class WebLens:
         }
         if self.s.browser_agent_enabled and not (has_playwright and chromium_ready):
             browser_agent["hint"] = (
-                "install with: pip install 'ai-native-browser[browser]' then: playwright install chromium "
-                "(or point PLAYWRIGHT_BROWSERS_PATH at an existing browser cache)"
+                "run `weblens setup` to install Playwright + Chromium in one step (or: "
+                "pip install 'ai-native-browser[browser]' then: playwright install chromium; or point "
+                "PLAYWRIGHT_BROWSERS_PATH at an existing browser cache)"
             )
         from .browser.readiness import collect_browser_readiness
 

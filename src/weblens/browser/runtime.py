@@ -67,6 +67,7 @@ from .engine import (
     VerificationPredicate,
     is_mutating,
 )
+from .extract import ExtractionSchemaError, parse_schema, schema_summary
 from .journal import TaskJournal
 from .redaction import is_secret_element, redact_url
 
@@ -199,6 +200,10 @@ class _Session:
     typed_bytes: int = 0
     pending: dict[str, _Prepared] = field(default_factory=dict)
     pending_approval: dict[str, Any] | None = None
+    # Outcome of the last dispatched action on this session (bounded, no typed
+    # value). It lets a resumed decision loop see what the operator approved
+    # and executed before the model proposes the next step.
+    last_action: dict[str, Any] | None = None
     # Active manual takeover: {handoff_id, reason, started_at, expires_at,
     # visible}. Present only while the agent is paused for a human operator.
     handoff: dict[str, Any] | None = None
@@ -521,6 +526,17 @@ class BrowserRuntime:
         """Sequence number of the most recent activity entry (any tenant)."""
         with self._activity_lock:
             return self._activity_seq
+
+    async def last_action(self, tenant: str, session_id: str, lease: str) -> dict[str, Any] | None:
+        """Outcome of the last dispatched action on a session, if any.
+
+        Bounded and never includes typed values. A resumed decision loop uses
+        it as the first turn's ``last_result`` so the model can see the step
+        an operator approved and executed before proposing the next one.
+        """
+        session = await self._resolve(tenant, session_id, lease)
+        last = session.last_action
+        return dict(last) if isinstance(last, dict) else None
 
     # -- internals ---------------------------------------------------------
 
@@ -1236,7 +1252,20 @@ class BrowserRuntime:
             return
         self._check_domain(session, final_url, redirected=True)
 
-    async def observe(self, tenant: str, session_id: str, lease: str, *, record: bool = True) -> PageObservation:
+    async def observe(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        *,
+        record: bool = True,
+        offset: int = 0,
+        limit: int | None = None,
+    ) -> PageObservation:
+        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+            raise BrowserActionRejected("offset must be an integer >= 0", code=None)
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or not (1 <= limit <= 30000)):
+            raise BrowserActionRejected("limit must be an integer in 1..30000", code=None)
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
             if session.closed:
@@ -1245,9 +1274,30 @@ class BrowserRuntime:
                     code=None,
                 )
             session.last_used = self._clock()
-            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            if limit is not None:
+                # Fetch one extra character so the caller can tell "exactly
+                # this much text exists" from "there is more to page through".
+                fetch_chars = min(30000, offset + limit + 1)
+            elif offset:
+                fetch_chars = min(30000, offset + self._max_text() + 1)
+            else:
+                fetch_chars = self._max_text()
+            observation = await self.adapter.observe(session.page, max_chars=fetch_chars)
             self._verify_landing(session, observation)
             annotated = self._annotate(observation)
+            if offset or limit is not None:
+                full_text = annotated.text or ""
+                end = offset + limit if limit is not None else None
+                sliced = full_text[offset:end]
+                annotated.text = sliced
+                annotated.text_offset = offset
+                # Text fetched from the adapter is itself capped at 30000
+                # characters; if we are still sitting on that cap there may be
+                # more on the page even when the requested window is filled.
+                more_in_fetched = offset + len(sliced) < len(full_text)
+                at_fetch_cap = len(full_text) >= 30000 and (end is None or end >= len(full_text))
+                annotated.text_truncated = bool(limit is not None and (more_in_fetched or at_fetch_cap))
+                annotated.next_offset = offset + len(sliced) if annotated.text_truncated else None
             if record:
                 self._record_activity(
                     tenant,
@@ -1266,6 +1316,275 @@ class BrowserRuntime:
                     excerpt=str(annotated.text or ""),
                 )
             return annotated
+
+    async def find(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        query: str,
+        *,
+        limit: int = 10,
+        record: bool = True,
+    ) -> dict[str, Any]:
+        """Search the current observation for text and matching elements.
+
+        A discovery helper for small models: instead of re-reading the whole
+        page they can ask "where does X appear?" and get bounded snippets plus
+        the actionable refs whose name/value/href matched.
+        """
+        needle = str(query or "").strip()
+        if not needle:
+            raise BrowserActionRejected("query must be a non-empty string", code=None)
+        if not isinstance(limit, int) or isinstance(limit, bool) or not (1 <= limit <= 50):
+            raise BrowserActionRejected("limit must be an integer in 1..50", code=None)
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(f"browser session {session_id!r} is no longer open", code=None)
+            session.last_used = self._clock()
+            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            self._verify_landing(session, observation)
+            annotated = self._annotate(observation)
+            text = annotated.text or ""
+            lowered = text.lower()
+            needle_lower = needle.lower()
+            matches: list[dict[str, Any]] = []
+            start = 0
+            while len(matches) < limit:
+                found = lowered.find(needle_lower, start)
+                if found < 0:
+                    break
+                begin = max(0, found - 80)
+                end = min(len(text), found + len(needle) + 80)
+                matches.append(
+                    {
+                        "offset": found,
+                        "snippet": ("..." if begin > 0 else "") + text[begin:end] + ("..." if end < len(text) else ""),
+                    }
+                )
+                start = found + max(1, len(needle))
+            elements: list[dict[str, Any]] = []
+            for item in annotated.elements:
+                haystack = " ".join(
+                    str(item.get(key) or "") for key in ("name", "value", "href", "placeholder", "role")
+                ).lower()
+                if needle_lower in haystack:
+                    elements.append(
+                        {
+                            "ref": item.get("ref"),
+                            "role": item.get("role"),
+                            "name": item.get("name"),
+                            "href": item.get("href"),
+                        }
+                    )
+                if len(elements) >= limit:
+                    break
+            if record:
+                self._record_activity(
+                    tenant,
+                    "find",
+                    session_id=session.session_id,
+                    url=str(annotated.url or ""),
+                    summary=f"find {needle!r}: {len(matches)} text, {len(elements)} elements",
+                    challenge=bool(annotated.challenge),
+                )
+            return {
+                "status": "blocked" if annotated.challenge else "ok",
+                "query": needle,
+                "url": annotated.url,
+                "challenge_vendor": annotated.challenge_vendor,
+                "text_matches": matches,
+                "elements": elements,
+                "count": len(matches) + len(elements),
+            }
+
+    async def wait_for(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        *,
+        text_contains: str | None = None,
+        url_contains: str | None = None,
+        selector_present: str | None = None,
+        timeout_s: float | None = None,
+        poll_s: float = 0.15,
+    ) -> dict[str, Any]:
+        """Poll the current page until a predicate matches or the timeout ends.
+
+        Bounded by ``timeout_s`` (capped at 30 s); an absent predicate is a bad
+        request, not an immediate success. The page is not charged a step.
+        """
+        predicate = VerificationPredicate(
+            text_contains=text_contains,
+            url_contains=url_contains,
+            selector_present=selector_present,
+        )
+        if predicate.is_empty():
+            raise BrowserActionRejected(
+                "wait_for needs at least one of text_contains, url_contains or selector_present",
+                code=None,
+            )
+        wait_s = 5.0 if timeout_s is None else float(timeout_s)
+        if not (0.0 <= wait_s <= 30.0):
+            raise BrowserActionRejected("timeout_s must be between 0 and 30", code=None)
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(f"browser session {session_id!r} is no longer open", code=None)
+            session.last_used = self._clock()
+            started = time.monotonic()
+            deadline = started + wait_s
+            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            while True:
+                self._verify_landing(session, observation)
+                annotated = self._annotate(observation)
+                if annotated.challenge:
+                    self._record_activity(
+                        tenant,
+                        "challenge",
+                        session_id=session.session_id,
+                        url=str(annotated.url or ""),
+                        summary="challenge detected while waiting",
+                        challenge=True,
+                        challenge_vendor=str(getattr(annotated, "challenge_vendor", "") or ""),
+                    )
+                    return {
+                        "status": "blocked",
+                        "matched": False,
+                        "challenge_vendor": annotated.challenge_vendor,
+                        "elapsed_s": round(time.monotonic() - started, 3),
+                        "observation": annotated.to_dict(),
+                    }
+                matched, summary = self._verify(predicate, annotated)
+                if matched or time.monotonic() >= deadline:
+                    elapsed = round(time.monotonic() - started, 3)
+                    if matched:
+                        self._record_activity(
+                            tenant,
+                            "wait",
+                            session_id=session.session_id,
+                            url=str(annotated.url or ""),
+                            summary=f"wait matched: {summary}",
+                        )
+                    return {
+                        "status": "ok" if matched else "timeout",
+                        "matched": bool(matched),
+                        "detail": summary,
+                        "elapsed_s": elapsed,
+                        "observation": annotated.to_dict(),
+                    }
+                await asyncio.sleep(max(0.01, min(poll_s, max(0.0, deadline - time.monotonic()))))
+                observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+
+    async def extract(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Apply a declarative extraction schema to the live document.
+
+        Read-only and allowlist-checked: the same landing and challenge checks
+        as ``observe`` run first. A bot wall returns ``blocked`` and does not run
+        the schema; a malformed schema is rejected before touching the page.
+        """
+        try:
+            parse_schema(schema)
+            summary = schema_summary(schema)
+        except ExtractionSchemaError as exc:
+            raise BrowserActionRejected(f"invalid extraction schema: {exc}", code=None) from exc
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(f"browser session {session_id!r} is no longer open", code=None)
+            session.last_used = self._clock()
+            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            self._verify_landing(session, observation)
+            annotated = self._annotate(observation)
+            if annotated.challenge:
+                self._record_activity(
+                    tenant,
+                    "challenge",
+                    session_id=session.session_id,
+                    url=str(annotated.url or ""),
+                    summary="challenge detected before extraction",
+                    challenge=True,
+                    challenge_vendor=str(getattr(annotated, "challenge_vendor", "") or ""),
+                )
+                return {
+                    "status": "blocked",
+                    "challenge_vendor": annotated.challenge_vendor,
+                    "url": annotated.url,
+                    "records": [],
+                }
+            result = await self.adapter.extract(
+                session.page,
+                schema,
+                base_url=str(getattr(session.page, "url", "") or ""),
+            )
+            self._record_activity(
+                tenant,
+                "extract",
+                session_id=session.session_id,
+                url=str(annotated.url or ""),
+                summary=f"extract {summary} -> {result.get('count', 0)} record(s)",
+            )
+            return {
+                **result,
+                "url": annotated.url,
+                "title": annotated.title,
+                "challenge": False,
+            }
+
+    async def act(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        kind: ActionKind | str,
+        *,
+        node: str = "",
+        value: str = "",
+        sensitive: bool = False,
+        verification: VerificationPredicate | None = None,
+        allow_mutation: bool = False,
+    ) -> dict[str, Any]:
+        """One-call convenience over prepare + execute.
+
+        Read-only actions execute immediately and return their verified result.
+        Anything sensitive, consequential or carrying a predicate that needs
+        approval returns the same approval ticket as ``prepare_action`` and is
+        *not* dispatched. This collapses the common model loop from five calls
+        to one (or two for a gated action into approval + execute).
+        """
+        prepared = await self.prepare_action(
+            tenant,
+            session_id,
+            lease,
+            kind,
+            node=node,
+            value=value,
+            sensitive=sensitive,
+            verification=verification,
+            allow_mutation=allow_mutation,
+        )
+        if prepared.status != "prepared":
+            return {
+                "status": "waiting_approval",
+                "mode": "approval_required",
+                "prepared": prepared.to_dict(),
+                "hint": "ask the operator to approve, then call browser_action_execute with this action_hash",
+            }
+        result = await self.execute_action(tenant, session_id, lease, None, prepared.action_hash)
+        return {
+            "status": result.semantic_status,
+            "mode": "executed",
+            "prepared": prepared.to_dict(),
+            "result": result.to_dict(),
+        }
 
     async def screenshot(self, tenant: str, session_id: str, lease: str) -> bytes | None:
         session = await self._resolve(tenant, session_id, lease)
@@ -1849,6 +2168,16 @@ class BrowserRuntime:
                 result.verified,
                 result.dispatched,
             )
+            session.last_action = {
+                "kind": prepared.kind.value,
+                "node": prepared.node,
+                "status": result.semantic_status,
+                "verified": bool(result.verified),
+                "dispatched": bool(result.dispatched),
+                "approved": bool(approval_id),
+                "url": str(result.url or getattr(session.page, "url", "") or ""),
+                "title": str(result.title or ""),
+            }
             self._record_activity(
                 tenant,
                 "challenge" if result.semantic_status == "blocked" else "action_executed",

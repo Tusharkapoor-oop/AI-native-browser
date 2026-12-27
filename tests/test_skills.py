@@ -65,6 +65,28 @@ def test_scroll_skill_teaches_pixels_and_observe_loop() -> None:
     assert "CAPTCHA" in text
 
 
+def test_extract_skill_teaches_declarative_schema_and_one_call_helpers() -> None:
+    skill = skills.skill_by_name("browser_extract_structured_data")
+    assert skill is not None
+    text = skills.render_skill(skill)
+    assert "browser_extract" in skill.tools
+    assert "browser_find" in skill.tools and "browser_wait" in skill.tools
+    assert "browser_act" in skill.tools
+    assert "container" in text and "multiple" in text
+    assert '"selector"' in text and '"type": "number"' in text
+    assert "[REDACTED]" in text and "blocked" in text
+    assert "CAPTCHA" in text
+
+
+def test_browse_skill_teaches_pagination_and_find() -> None:
+    skill = skills.skill_by_name("browser_browse_and_read")
+    assert skill is not None
+    text = skills.render_skill(skill)
+    assert "browser_find" in skill.tools
+    assert "next_offset" in text and "text_truncated" in text
+    assert "browser_observe(offset=0, limit=4000)" in text
+
+
 def test_render_skill_includes_workflow_tools_and_example() -> None:
     skill = skills.skill_by_name("browser_apply_to_job")
     assert skill is not None

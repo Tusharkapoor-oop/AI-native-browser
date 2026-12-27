@@ -1157,6 +1157,76 @@ def _run_skills_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_setup(args: argparse.Namespace) -> int:
+    """Install Playwright + Chromium so ``weblens agent`` works out of the box."""
+    import importlib
+    import importlib.util
+    import subprocess
+
+    steps: list[dict[str, Any]] = []
+    if importlib.util.find_spec("playwright") is None:
+        installed = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "playwright>=1.49,<2"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        steps.append(
+            {
+                "step": "pip install playwright",
+                "ok": installed.returncode == 0,
+                "detail": (installed.stderr or installed.stdout or "").strip()[-500:],
+            }
+        )
+        importlib.invalidate_caches()
+        if installed.returncode != 0:
+            payload = {
+                "status": "error",
+                "ok": False,
+                "err": "install_failed",
+                "steps": steps,
+                "hint": "install the browser extra manually: pip install 'ai-native-browser[browser]'",
+            }
+            _emit(payload, bool(getattr(args, "pretty", False)))
+            return 1
+    browsers = subprocess.run(
+        [sys.executable, "-m", "playwright", "install", "chromium"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    steps.append(
+        {
+            "step": "playwright install chromium",
+            "ok": browsers.returncode == 0,
+            "detail": (browsers.stderr or browsers.stdout or "").strip()[-500:],
+        }
+    )
+
+    async def _check() -> dict[str, Any]:
+        from .browser.readiness import chromium_available, playwright_installed
+
+        return {
+            "playwright_installed": playwright_installed(),
+            "chromium_available": chromium_available(),
+        }
+
+    check = asyncio.run(_check())
+    ok = bool(check["playwright_installed"] and check["chromium_available"] and all(s["ok"] for s in steps))
+    payload = {
+        "status": "ok" if ok else "error",
+        "ok": ok,
+        **check,
+        "steps": steps,
+        "next": (
+            "run: weblens tray   (dashboard + full browser MCP tools)  |  "
+            "set WEBLENS_LLM_BASE_URL / WEBLENS_LLM_MODEL and run: weblens agent \"goal\" --url https://example.com"
+        ),
+    }
+    _emit(payload, bool(getattr(args, "pretty", False)))
+    return 0 if ok else 1
+
+
 async def _run_agent(args: argparse.Namespace) -> int:
     """Run one goal with a local/OpenAI-compatible model driving the browser.
 
@@ -1354,6 +1424,16 @@ def _build_parser() -> argparse.ArgumentParser:
     d.add_argument("--live", action="store_true", help="run one live search")
     d.add_argument("--pretty", action="store_true")
 
+    su = sub.add_parser(
+        "setup",
+        help="install the Playwright package and Chromium, then verify browser readiness",
+        description=(
+            "One-command browser setup: installs the optional Playwright dependency if absent, "
+            "downloads Playwright's Chromium build, and reports whether the governed browser can launch."
+        ),
+    )
+    su.add_argument("--pretty", action="store_true")
+
     ca = sub.add_parser("cache", help="inspect or purge the local WebLens cache")
     cs = ca.add_subparsers(dest="cache_command", required=True)
     cst = cs.add_parser("stats", help="show cache size and hit counters")
@@ -1529,6 +1609,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_skills_command(args)
         if args.command == "agent":
             return asyncio.run(_run_agent(args))
+        if args.command == "setup":
+            return _run_setup(args)
         if args.command == "cache":
             return asyncio.run(_run_cache(args))
         if args.command == "tokens":

@@ -69,6 +69,7 @@ class Decision:
     selector_present: str | None = None
     description: str = ""
     done: bool = False
+    answer: str = ""
 
     @classmethod
     def from_obj(cls, raw: Decision | dict[str, Any] | None) -> Decision | None:
@@ -99,6 +100,7 @@ class Decision:
             selector_present=predicate_value("selector_present"),
             description=str(raw.get("description") or ""),
             done=bool(raw.get("done", False)),
+            answer=str(raw.get("answer") or ""),
         )
 
     def verification(self) -> VerificationPredicate | None:
@@ -210,6 +212,7 @@ def _summary(
     ticket: dict[str, Any] | None = None,
     recovery: dict[str, Any] | None = None,
     final_observation: Any = None,
+    answer: str = "",
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "status": status,
@@ -220,6 +223,7 @@ def _summary(
         "verified": any(bool(step.get("verified")) for step in history),
         "elapsed_s": round(max(0.0, time.monotonic() - started), 3),
         "error": error or None,
+        "answer": answer,
         "final_url": getattr(final_observation, "url", "") if final_observation is not None else "",
         "final_title": (getattr(final_observation, "title", "") if final_observation is not None else ""),
     }
@@ -282,6 +286,17 @@ async def run_decision_loop(
             error=f"{type(exc).__name__}: {exc}",
         )
 
+    # A session resumed after an operator approved and executed a step (or
+    # after an earlier bounded run paused) carries the last dispatched action.
+    # Seed the first turn with it as ``last_result`` so a weak local model sees
+    # what already happened instead of repeating the step; it is context only
+    # and does not count as a decision.
+    prior_result: dict[str, Any] | None = None
+    try:
+        prior_result = await runtime.last_action(tenant, session_id, lease)
+    except Exception:
+        prior_result = None
+
     try:
         for index in range(limit):
             try:
@@ -311,7 +326,7 @@ async def run_decision_loop(
                 step=index,
                 observation=observation,
                 history=list(history),
-                last_result=history[-1] if history else None,
+                last_result=history[-1] if history else prior_result,
             )
             try:
                 raw = await provider.decide(context)
@@ -328,12 +343,19 @@ async def run_decision_loop(
 
             if decision is None or decision.done:
                 status = _STATUS_PARTIAL if any(_has_predicate_miss(step) for step in history) else _STATUS_OK
+                # The answer may be carried by the Decision itself (scripted or
+                # callable providers) or captured by the HTTP provider's
+                # ``last_answer`` (parse_decision_json returns None for done).
+                answer = (decision.answer if decision is not None else "") or str(
+                    getattr(provider, "last_answer", "") or ""
+                )
                 return _summary(
                     goal,
                     status,
                     history,
                     started=started,
                     final_observation=observation,
+                    answer=answer,
                 )
 
             try:

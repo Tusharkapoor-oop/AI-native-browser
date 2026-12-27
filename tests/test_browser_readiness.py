@@ -315,3 +315,89 @@ async def test_doctor_includes_browser_readiness_and_keeps_legacy_fields(
     assert report["paths"]["temp_writable"] is True
     assert report["status"] == ("ready" if readiness.playwright_installed() else "degraded")
     assert "lease" not in str(report).lower()
+
+
+def _setup_patches(monkeypatch: pytest.MonkeyPatch, *, present: bool, versions_ok: bool, install_ok: bool):
+    import importlib.util
+    import subprocess
+
+    from weblens import cli
+
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: SimpleNamespace(name=name) if (present and name == "playwright") else None,
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0 if install_ok else 1, "", "details")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(readiness, "playwright_installed", lambda: versions_ok)
+    monkeypatch.setattr(readiness, "chromium_available", lambda: versions_ok)
+    return cli, calls
+
+
+def test_setup_is_a_noop_when_browser_stack_is_ready(monkeypatch, capsys) -> None:
+    import argparse
+    import json
+
+    cli, calls = _setup_patches(monkeypatch, present=True, versions_ok=True, install_ok=True)
+    code = cli._run_setup(argparse.Namespace(pretty=False))
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["ok"] is True
+    assert payload["playwright_installed"] is True
+    assert payload["chromium_available"] is True
+    assert calls == [["python", "-m", "playwright", "install", "chromium"]] or calls[0][1:] == [
+        "-m",
+        "playwright",
+        "install",
+        "chromium",
+    ]
+    assert all(step["ok"] for step in payload["steps"])
+    assert "weblens agent" in payload["next"]
+
+
+def test_setup_installs_playwright_when_absent(monkeypatch, capsys) -> None:
+    import argparse
+    import json
+
+    cli, calls = _setup_patches(monkeypatch, present=False, versions_ok=True, install_ok=True)
+    code = cli._run_setup(argparse.Namespace(pretty=False))
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert len(calls) == 2
+    assert calls[0][1:] == ["-m", "pip", "install", "playwright>=1.49,<2"]
+    assert calls[1][1:] == ["-m", "playwright", "install", "chromium"]
+    assert [step["step"] for step in payload["steps"]] == [
+        "pip install playwright",
+        "playwright install chromium",
+    ]
+
+
+def test_setup_reports_pip_failure_without_installing_chromium(monkeypatch, capsys) -> None:
+    import argparse
+    import json
+
+    cli, calls = _setup_patches(monkeypatch, present=False, versions_ok=False, install_ok=False)
+    code = cli._run_setup(argparse.Namespace(pretty=False))
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert payload["ok"] is False
+    assert payload["err"] == "install_failed"
+    assert len(calls) == 1
+
+
+def test_setup_reports_not_ready_when_chromium_install_fails(monkeypatch, capsys) -> None:
+    import argparse
+    import json
+
+    cli, _calls = _setup_patches(monkeypatch, present=True, versions_ok=True, install_ok=False)
+    code = cli._run_setup(argparse.Namespace(pretty=False))
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert payload["ok"] is False
+    assert payload["steps"][0]["ok"] is False

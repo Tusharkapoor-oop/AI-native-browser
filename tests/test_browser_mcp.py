@@ -26,12 +26,17 @@ BROWSER_TOOLS = {
     "browser_observe",
     "browser_action_prepare",
     "browser_action_execute",
+    "browser_act",
+    "browser_find",
+    "browser_wait",
+    "browser_extract",
     "browser_handoff_begin",
     "browser_handoff_end",
     "browser_goal_run",
     "browser_goal_status",
     "browser_goal_list",
     "browser_goal_cancel",
+    "browser_agent_run",
     "browser_session_close",
 }
 
@@ -281,3 +286,86 @@ async def test_service_close_shuts_browser_down(enabled_server) -> None:
     await service.close()
     assert service._browser_runtime._closed is True
     _ = created
+
+
+async def test_observe_pagination_over_mcp(enabled_server) -> None:
+    server, _service, runtime = enabled_server
+    created = await _call(server, "browser_session_create")
+    sid, lease = created["session_id"], created["lease"]
+    session = runtime._sessions[("default", sid)]
+    session.page.url = "https://example.com/"
+    session.page.text = "abcdefghij" * 10
+
+    first = await _call(server, "browser_observe", session_id=sid, lease=lease, offset=0, limit=25)
+    assert first["text"] == session.page.text[:25]
+    assert first["next_offset"] == 25
+    assert first["text_truncated"] is True
+
+    rest = await _call(server, "browser_observe", session_id=sid, lease=lease, offset=25, limit=100)
+    assert rest["text"] == session.page.text[25:]
+    assert rest["next_offset"] is None
+
+
+async def test_find_wait_and_extract_tools(enabled_server) -> None:
+    server, _service, runtime = enabled_server
+    created = await _call(server, "browser_session_create")
+    sid, lease = created["session_id"], created["lease"]
+    session = runtime._sessions[("default", sid)]
+    session.page.url = "https://shop.example/"
+    session.page.text = "Welcome to the shop. Blue widget in stock."
+    session.page.elements = [{"ref": "e1", "role": "link", "name": "Blue widget detail"}]
+    session.page.html = (
+        "<html><body><div class='product'><h1>Blue Widget</h1>"
+        "<span class='price'>$12.50</span></div></body></html>"
+    )
+
+    found = await _call(server, "browser_find", session_id=sid, lease=lease, query="widget")
+    assert found["status"] == "ok"
+    assert found["elements"][0]["ref"] == "e1"
+
+    waited = await _call(
+        server, "browser_wait", session_id=sid, lease=lease, text_contains="in stock", timeout_s=0.5
+    )
+    assert waited["status"] == "ok"
+
+    extracted = await _call(
+        server,
+        "browser_extract",
+        session_id=sid,
+        lease=lease,
+        container="div.product",
+        fields=[
+            {"name": "title", "selector": "h1"},
+            {"name": "price", "selector": ".price", "type": "number"},
+        ],
+    )
+    assert extracted["status"] == "ok"
+    assert extracted["records"] == [{"title": "Blue Widget", "price": 12.5}]
+
+    bad = await _call(
+        server,
+        "browser_extract",
+        session_id=sid,
+        lease=lease,
+        fields=[{"name": "x", "selector": "div["}],
+    )
+    assert bad["status"] == "error"
+    assert bad["err"] == "browser_action_rejected"
+
+
+async def test_act_tool_executes_read_only_and_gates_click(enabled_server) -> None:
+    server, _service, runtime = enabled_server
+    created = await _call(server, "browser_session_create")
+    sid, lease = created["session_id"], created["lease"]
+    session = runtime._sessions[("default", sid)]
+    session.page.url = "https://example.com/"
+    session.page.elements = [{"ref": "e1", "role": "button", "name": "Buy now"}]
+
+    scrolled = await _call(server, "browser_act", session_id=sid, lease=lease, kind="scroll", value="300")
+    assert scrolled["mode"] == "executed"
+    assert runtime.adapter.dispatched[-1] == ("scroll", "", "300")
+
+    gated = await _call(server, "browser_act", session_id=sid, lease=lease, kind="click", node="e1")
+    assert gated["status"] == "waiting_approval"
+    assert gated["prepared"]["approval_id"]
+    assert len(runtime.adapter.dispatched) == 1

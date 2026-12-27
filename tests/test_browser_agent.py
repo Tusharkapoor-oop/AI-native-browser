@@ -136,6 +136,32 @@ async def test_scripted_goal_runs_from_start_url_and_closes_created_session(tmp_
         await runtime.shutdown()
 
 
+async def test_goal_runner_surfaces_the_model_answer(tmp_path: Path) -> None:
+    runtime, _engine = await _runtime(tmp_path)
+    tenant = f"{TENANT}-answer"
+
+    class AnswerProvider:
+        model = "answer-model"
+        last_answer = "$45"
+
+        async def decide(self, context: DecisionContext) -> Decision | None:
+            return None
+
+    try:
+        result = await run_agent_goal(
+            runtime,
+            tenant,
+            "what is the price of Quiet Machines?",
+            provider=AnswerProvider(),
+            close_on_finish=True,
+        )
+        assert result["status"] == "ok"
+        assert result["answer"] == "$45"
+        assert result["result"]["answer"] == "$45"
+    finally:
+        await runtime.shutdown()
+
+
 async def test_approval_pauses_and_keeps_session_open(tmp_path: Path) -> None:
     runtime, _engine = await _runtime(tmp_path)
     tenant = f"{TENANT}-approval"

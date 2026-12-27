@@ -12,7 +12,12 @@ from .decision import (
 )
 from .engine import ActionKind, BrowserEngine, FakeBrowserEngine, VerificationPredicate
 from .journal import TaskJournal
-from .providers import OpenAICompatibleProvider, build_decision_messages, parse_decision_json
+from .providers import (
+    OpenAICompatibleProvider,
+    build_decision_messages,
+    parse_decision_json,
+    parse_final_answer,
+)
 from .readiness import collect_browser_readiness
 from .redaction import REDACTED, is_secret_element, redact_url
 from .runtime import ActionResult, BrowserRuntime, PreparedAction
@@ -42,6 +47,7 @@ __all__ = [
     "dashboard_routes",
     "is_secret_element",
     "parse_decision_json",
+    "parse_final_answer",
     "redact_url",
     "run_decision_loop",
 ]

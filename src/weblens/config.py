@@ -159,6 +159,10 @@ class Settings(BaseSettings):
     allowed_origins: str = ""
     allow_browser: bool = False
     browser_timeout_s: float = 20.0
+    # Upper bound for the post-navigation settle probe (network idle then DOM
+    # stability). 0 disables the probe and returns as soon as domcontentloaded
+    # fires. Kept short so endless beacons/spinners cannot stall a run.
+    browser_settle_timeout_s: float = Field(default=2.5, ge=0.0, le=15.0)
     # Interactive browsing is separate from request-scoped JS rendering. Both
     # surfaces are opt-in; enabling rendering does not enable actions.
     browser_agent_enabled: bool = False

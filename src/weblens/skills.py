@@ -167,7 +167,8 @@ SKILLS: tuple[Skill, ...] = (
             "Discover the catalogue with 'weblens skills --json' (or MCP prompts/resources) and hand "
             "one skill's text to a model that does not support MCP prompts.",
             "Use web_search -> extract_url -> deep_research for reading tasks and the browser_* skills "
-            "when a page needs JavaScript, scrolling, typing or approvals.",
+            "when a page needs JavaScript, scrolling, typing or approvals. If 'weblens doctor' reports "
+            "Playwright or Chromium missing, run 'weblens setup' once to install both and verify readiness.",
             "To let a local model plan and drive the browser itself, set WEBLENS_LLM_BASE_URL and "
             "WEBLENS_LLM_MODEL and run 'weblens agent \"<goal>\" --url <start>' (or call "
             "browser_agent_run over MCP); approvals and challenge stops still apply.",
@@ -184,7 +185,7 @@ SKILLS: tuple[Skill, ...] = (
         "activity feed shows every step.",
         "You need the JavaScript-rendered page, not a static fetch, and want it visible in the "
         "live activity dashboard.",
-        ("browser_session_create", "browser_navigate", "browser_observe", "browser_session_close"),
+        ("browser_session_create", "browser_navigate", "browser_observe", "browser_find", "browser_session_close"),
         (
             "Call browser_session_create with the narrowest allowed_domains list that still covers "
             "the task. Keep session_id and lease private.",
@@ -192,6 +193,10 @@ SKILLS: tuple[Skill, ...] = (
             "elements, challenge and injection.",
             "Call browser_observe again after the page changes to record a fresh read (chars, "
             "paragraph count and excerpt appear in the activity feed).",
+            "If the page is long, page the text with browser_observe(offset=0, limit=4000) and follow "
+            "next_offset while text_truncated is true instead of guessing what sits below the fold.",
+            "Use browser_find to jump to a phrase or element label without re-reading the whole page; "
+            "it returns bounded text snippets plus the matching element refs.",
             "Use the element refs from the snapshot for any later actions, and close the session "
             "with browser_session_close when finished.",
         ),
@@ -446,15 +451,18 @@ SKILLS: tuple[Skill, ...] = (
         (
             "Configure WEBLENS_LLM_BASE_URL (for example http://127.0.0.1:11434/v1) and "
             "WEBLENS_LLM_MODEL; add WEBLENS_LLM_API_KEY only for hosted endpoints. The key is never "
-            "printed or passed to the browser.",
+            "printed or passed to the browser. WEBLENS_LLM_PROMPT_FORMAT defaults to 'text' for "
+            "small local models; set 'json' for a strict JSON observation.",
             "Call browser_agent_run with the goal, an optional start url and the narrowest "
             "allowed_domains. The model proposes each decision and never receives the lease.",
+            "When status is ok, report the returned answer as model output (it may be empty) and "
+            "check it against the page evidence before treating it as fact.",
             "If status is awaiting_approval, review the returned approval_id/action_hash and let "
             "the operator decide; the loop never approves its own proposal.",
             "If status is awaiting_human, use browser_handoff_begin/end for login; if blocked, "
             "report the challenge vendor and stop - never try to solve it.",
             "For a one-shot terminal run use 'weblens agent \"<goal>\" --url https://example.com'; "
-            "it prints the same JSON status and per-step record.",
+            "it prints the same JSON status, answer and per-step record.",
         ),
         example="weblens agent 'Summarize the first heading' --url https://example.com",
     ),
@@ -488,25 +496,37 @@ SKILLS: tuple[Skill, ...] = (
     _browser(
         "browser_extract_structured_data",
         "Extract tables, lists and records from a page",
-        "Read a rendered page into structured records without guessing hidden or truncated values.",
+        "Read a rendered page into structured records with a declarative CSS schema, without guessing "
+        "hidden or truncated values.",
         "The page shows a table, dashboard, listing or repeated cards that must be read as data.",
         (
             "browser_session_create",
             "browser_navigate",
             "browser_observe",
-            "browser_action_prepare",
-            "browser_action_execute",
+            "browser_find",
+            "browser_wait",
+            "browser_extract",
+            "browser_act",
             "browser_session_close",
         ),
         (
             "Create a session for the allowlisted domain, navigate, and observe the page to get the "
-            "title, URL, text and element refs.",
-            "If the table or list is longer than the viewport, scroll in 800px steps with "
-            "kind='scroll' and observe after each step until two reads add no new rows.",
-            "Map each visible row or card to fields using the exact text and element refs from the "
-            "snapshot; never invent a missing cell.",
-            "Mark truncated, lazy-loaded or unloaded rows as missing and say why; optionally "
-            "capture a screenshot only when the page has no secret fields.",
+            "title, URL, text and element refs. For a long page, page the text with "
+            "browser_observe(offset=0, limit=4000) and follow next_offset.",
+            "If the table or list is below the fold or lazy-loads, scroll with "
+            "browser_act(kind='scroll', value='800') and observe again, or wait with browser_wait "
+            "(text_contains / selector_present) until the rows appear. browser_find locates a "
+            "column or label and returns the matching element refs.",
+            "Describe the records declaratively and call browser_extract: an optional container CSS "
+            "selector, multiple=true for one record per container match, an optional limit, and "
+            "fields such as {name, selector, attr, all, type, absolute, regex, group, replace, "
+            "limit}. Example field: {\"name\": \"price\", \"selector\": \".price\", \"type\": \"number\"}.",
+            "The extraction is read-only: secret fields come back as [REDACTED], a challenge page "
+            "returns status='blocked' without running the schema, a malformed schema is rejected "
+            "(browser_action_rejected), and pages outside the allowlist are refused.",
+            "Spot-check the returned count and records against the observation; never invent a "
+            "missing cell. Mark truncated, lazy-loaded or unloaded rows as missing and say why; "
+            "optionally capture a screenshot only when the page has no secret fields.",
             "Close the session and report the record count, source URL and any gaps.",
         ),
         example="Open a pricing table, scroll it fully, and return one record per plan with price and limits.",

@@ -23,7 +23,7 @@ never offered a workflow whose tools are absent.
 
 | Skill | Use it when | Tools it drives |
 |---|---|---|
-| `browser_browse_and_read` | You need the JavaScript-rendered page and want every step visible in the live activity dashboard. | `browser_session_create`, `browser_navigate`, `browser_observe`, `browser_session_close` |
+| `browser_browse_and_read` | You need the JavaScript-rendered page and want every step visible in the live activity dashboard. | `browser_session_create`, `browser_navigate`, `browser_observe` (`offset`/`limit` paging), `browser_find`, `browser_session_close` |
 | `browser_scroll_long_page` | The page is longer than one viewport, lazy-loads, or the answer is below the fold. | `browser_observe`, `browser_action_prepare` (`kind='scroll'`, `value='800'` / `'-800'`), `browser_action_execute` |
 | `browser_follow_link` | Moving between pages inside an allowlisted site. | `browser_observe`, `browser_action_prepare`, `browser_action_execute`, `browser_navigate` |
 | `browser_fill_form` | Entering data into inputs or choosing options before submitting. | `browser_observe`, `browser_action_prepare` (`type`/`select`/`press`/`hover`), `browser_action_execute`, `browser_goal_run` |
@@ -34,9 +34,9 @@ never offered a workflow whose tools are absent.
 | `browser_handle_challenge` | A page reports `challenge=true`, `semantic_status=blocked` or a vendor (recaptcha/cloudflare/...). | `browser_observe`, `browser_handoff_begin`, `browser_handoff_end`, `browser_session_close` |
 | `browser_checkout` | Adding to a cart, reviewing an order, or an explicitly approved purchase. | `browser_observe`, `browser_action_prepare`, `browser_action_execute` |
 | `browser_background_goal` | A known sequence of steps should keep running while the client polls. | `browser_goal_run`, `browser_goal_status`, `browser_goal_list`, `browser_goal_cancel` |
-| `browser_agent_goal` | The steps are not known ahead of time and a model configured with `WEBLENS_LLM_*` should propose each step (via `browser_agent_run` or `weblens agent`). | `browser_agent_run`, `browser_action_execute`, `browser_session_close` |
+| `browser_agent_goal` | The steps are not known ahead of time and a model configured with `WEBLENS_LLM_*` should propose each step (via `browser_agent_run` or `weblens agent`) and report its final `answer` on `done`. | `browser_agent_run`, `browser_action_execute`, `browser_session_close` |
 | `browser_supervised_operator` | A person wants to watch the run or approve a pending action. | `browser_session_list`, `browser_handoff_begin`, `browser_handoff_end` |
-| `browser_extract_structured_data` | The page shows a table, dashboard, listing or repeated cards that must be read as records. | `browser_session_create`, `browser_navigate`, `browser_observe`, `browser_action_prepare`, `browser_action_execute`, `browser_session_close` |
+| `browser_extract_structured_data` | The page shows a table, dashboard, listing or repeated cards that must be read as records. | `browser_session_create`, `browser_navigate`, `browser_observe`, `browser_find`, `browser_wait`, `browser_extract` (declarative CSS schema), `browser_act` (read-only scroll), `browser_session_close` |
 | `browser_compare_pages` | Comparing options across sites that need a real browser. | `browser_session_create`, `browser_navigate`, `browser_observe`, `browser_action_prepare`, `browser_action_execute`, `browser_session_close` |
 
 Every browser skill repeats the same guardrails:
@@ -107,11 +107,14 @@ Skill playbooks are exposed as MCP prompts (local_llm_quickstart, web_research,
 source_comparison, site_crawl_and_answer, and - with browser tools in profile
 full - browser_browse_and_read, browser_scroll_long_page, ...); without MCP
 prompts run `weblens skills` or `weblens skills <name>`. Browser workflow:
-browser_session_create -> browser_navigate -> browser_observe (read/scroll) ->
-browser_action_prepare -> approval -> browser_action_execute. Clicks and submits
-are approval-gated; never solve a CAPTCHA - use browser_handoff_begin. Report
-semantic_status as ok, unverified or blocked; never claim success without
-evidence.
+browser_session_create -> browser_navigate -> browser_observe (read/scroll,
+offset/limit paging) -> browser_action_prepare -> approval ->
+browser_action_execute. browser_act runs a read-only action in one call and
+still returns waiting_approval for gated ones; browser_find, browser_wait and
+browser_extract are read-only helpers (browser_extract applies a declarative
+CSS schema). Clicks and submits are approval-gated; never solve a CAPTCHA - use
+browser_handoff_begin. Report semantic_status as ok, unverified or blocked;
+never claim success without evidence.
 ```
 
 ## Example prompts that work with a local model
@@ -124,7 +127,7 @@ evidence.
 | Apply to a job | "Apply to the Senior Python role at https://example.com/jobs using the details I give you. Ask me before any submit and hand off if a login appears." | `browser_apply_to_job` |
 | Triage webmail | "Open my webmail, read the unread messages from this week and list sender, subject, deadline and what each one asks me to do. Do not send anything." | `browser_email_triage` |
 | Reply to an email | "Draft a reply to the latest message from my manager saying I will attend the 3pm review; show me the draft and wait for approval before Send." | `browser_email_reply` |
-| Extract a table | "Open the pricing table, scroll it fully, and return one record per plan with price and limits; say which cells are missing." | `browser_extract_structured_data` |
+| Extract a table | "Open the pricing table, scroll it fully, and return one record per plan with price and limits using `browser_extract`; say which cells are missing." | `browser_extract_structured_data` |
 | CAPTCHA / bot wall | "The page shows a challenge. Stop, report it, and hand the window to me." | `browser_handle_challenge` |
 | Compare prices | "Open these two pricing pages, scroll each table, and compare the plans line by line with quotes and URLs." | `browser_compare_pages` |
 
@@ -180,7 +183,8 @@ disk, and no page HTML or lease is shown in the feed.
 - Every click and submit is approval-gated, whatever its label says.
 - The browser tools exist only in `--profile full` with
   `WEBLENS_BROWSER_AGENT_ENABLED=true`; the default `core` profile keeps the
-  four read-only tools.
+  four read-only tools. If Playwright or Chromium is missing, `weblens setup`
+  installs both and verifies readiness (`weblens doctor` reports the detail).
 - The ad/tracker filter is a content filter, not a guarantee: it blocks known
   hosts and local filter lists, and reports what it blocks, but no filter can
   promise every ad on every site is gone.

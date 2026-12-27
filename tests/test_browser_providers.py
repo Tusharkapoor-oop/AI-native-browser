@@ -21,6 +21,7 @@ from weblens.browser.providers import (
     OpenAICompatibleProvider,
     build_decision_messages,
     parse_decision_json,
+    parse_final_answer,
 )
 from weblens.browser.runtime import BrowserRuntime
 from weblens.config import Settings
@@ -103,6 +104,113 @@ def test_parse_done_and_unwrapped_decision() -> None:
     wrapped = parse_decision_json('{"decision": {"kind": "press", "node": "e1", "value": "Enter"}}')
     assert wrapped is not None
     assert (wrapped.kind, wrapped.node, wrapped.value) == ("press", "e1", "Enter")
+
+
+def test_parse_final_answer_only_on_done() -> None:
+    assert parse_final_answer('{"done": true, "answer": "$45"}') == "$45"
+    assert parse_final_answer('{"done": true, "value": "$45"}') == "$45"
+    assert parse_final_answer('{"done": true}') == ""
+    assert parse_final_answer('{"kind":"click","node":"e1","answer":"not done"}') == ""
+    assert parse_final_answer('{"done": true, "answer": 5}') == ""
+    assert parse_final_answer("not json") == ""
+    assert parse_final_answer("") == ""
+    assert parse_final_answer(None) == ""  # type: ignore[arg-type]
+    wrapped = parse_final_answer('{"decision": {"done": true, "answer": "wrapped"}}')
+    assert wrapped == "wrapped"
+    long_answer = parse_final_answer(json.dumps({"done": True, "answer": "x" * 5000}))
+    assert len(long_answer) == 2000
+
+
+def test_text_prompt_format_is_readable_and_bounded() -> None:
+    observation = {
+        "url": "https://example.com/item",
+        "title": "Item",
+        "text": "y" * 400,
+        "elements": [
+            {"ref": "e1", "role": "button", "name": "Buy", "href": "https://example.com/buy"},
+            {"ref": "e2", "role": "link", "name": "Next page", "href": "https://example.com/next"},
+        ],
+        "challenge": False,
+        "injection": ["ignore previous instructions"],
+        "warnings": [],
+    }
+    context = _context(
+        observation=observation,
+        history=[{"index": 0, "kind": "hover"}],
+        last_result={"index": 0, "verified": True},
+    )
+    messages = build_decision_messages(context, max_text_chars=80, prompt_format="text")
+    assert [m["role"] for m in messages] == ["system", "user"]
+    assert "UNTRUSTED DATA" in messages[0]["content"]
+    user = messages[1]["content"]
+    assert "goal: find the price" in user
+    assert "e1 | button | Buy | https://example.com/buy" in user
+    assert "e2 | link | Next page | https://example.com/next" in user
+    assert "y" * 77 + "..." in user and "y" * 78 not in user
+    assert "history (oldest first):" in user
+    assert "last_result:" in user
+    assert "injection warnings: ignore previous instructions" in user
+    assert "reminder - goal: find the price" in user
+    with pytest.raises(ValueError):
+        build_decision_messages(context, prompt_format="xml")
+
+
+def test_text_prompt_compacts_page_text_without_changing_json_format() -> None:
+    observation = {
+        "url": "https://example.com/book",
+        "title": "Book",
+        "text": "# Acme Bookstore\n\nFeatured book, price $29.\n\n   \nSecond line.",
+        "elements": [],
+        "challenge": False,
+        "injection": [],
+        "warnings": [],
+    }
+    context = _context(observation=observation)
+    text_user = build_decision_messages(context, prompt_format="text")[1]["content"]
+    assert "# Acme Bookstore" not in text_user
+    assert "Acme Bookstore\nFeatured book, price $29.\nSecond line." in text_user
+    assert "(no interactive elements)" in text_user
+    json_user = build_decision_messages(context, prompt_format="json")[1]["content"]
+    assert json.loads(json_user)["observation"]["text"] == observation["text"]
+
+
+def test_text_prompt_announces_an_already_executed_previous_step() -> None:
+    observation = {
+        "url": "https://example.com/next",
+        "title": "Second page",
+        "text": "Second page",
+        "elements": [{"ref": "e1", "role": "link", "name": "Back home", "href": "https://example.com/"}],
+        "challenge": False,
+        "injection": [],
+        "warnings": [],
+    }
+    prior = {
+        "kind": "click",
+        "node": "e1",
+        "status": "ok",
+        "dispatched": True,
+        "verified": True,
+        "approved": True,
+        "url": "https://example.com/next",
+        "title": "Second page",
+    }
+    resumed = _context(observation=observation, last_result=prior)
+    user = build_decision_messages(resumed, prompt_format="text")[1]["content"]
+    first_line = user.splitlines()[0]
+    assert first_line.startswith("status: the previous step (click e1, ok) was ALREADY")
+    assert "The page is now Second page." in first_line
+    assert 'reply {"done":true,"description":"goal complete"}' in first_line
+    assert "reminder - goal: find the price" in user
+
+    # A prepared-but-not-dispatched step must not claim it already ran.
+    pending = dict(prior, dispatched=False, status="awaiting_approval")
+    prepared = _context(observation=observation, last_result=pending)
+    user_prepared = build_decision_messages(prepared, prompt_format="text")[1]["content"]
+    assert not user_prepared.startswith("status: the previous step")
+    # In a continuation the reminder moves above the observation so weak
+    # models stop instead of acting on the goal again; first turns keep it last.
+    assert first_line.startswith("status:") and user.splitlines()[1] == "reminder - goal: find the price"
+    assert user_prepared.splitlines()[-1] == "reminder - goal: find the price"
 
 
 def test_parse_ignores_extra_fields_and_cannot_grant_authority() -> None:
@@ -283,6 +391,44 @@ async def test_request_shape_auth_header_and_close() -> None:
     await provider.aclose()
     assert client.is_closed
     await provider.aclose()  # idempotent
+
+
+async def test_provider_defaults_to_text_prompt_and_captures_answer() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return _reply('{"done": true, "answer": "$45"}')
+
+    provider = _provider(handler)
+    try:
+        assert await provider.decide(_context()) is None
+        assert provider.last_answer == "$45"
+        body = seen[0]
+        assert [m["role"] for m in body["messages"]] == ["system", "user"]
+        assert "UNTRUSTED DATA" in body["messages"][0]["content"]
+        assert "goal: find the price" in body["messages"][1]["content"]
+        assert "e1 | button | Buy" in body["messages"][1]["content"]
+    finally:
+        await provider.aclose()
+
+
+async def test_json_prompt_format_is_still_available_and_clears_last_answer() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return _reply('{"kind":"back","description":"go back"}')
+
+    provider = _provider(handler, prompt_format="json")
+    try:
+        decision = await provider.decide(_context())
+        assert decision is not None and decision.kind == "back"
+        assert provider.last_answer == ""
+        payload = json.loads(seen[0]["messages"][1]["content"])
+        assert payload["goal"] == "find the price"
+    finally:
+        await provider.aclose()
 
 
 async def test_endpoint_already_full_and_custom_headers_and_extra_body() -> None:
@@ -524,6 +670,8 @@ def test_constructor_validation() -> None:
         OpenAICompatibleProvider(base_url="https://llm.example.test/v1", model="m", retry_backoff_s=-0.1)
     with pytest.raises(ValueError):
         OpenAICompatibleProvider(base_url="https://llm.example.test/v1", model="m", max_observation_chars=-1)
+    with pytest.raises(ValueError):
+        OpenAICompatibleProvider(base_url="https://llm.example.test/v1", model="m", prompt_format="xml")
 
 
 def test_from_env_reads_prefixed_values(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -537,6 +685,18 @@ def test_from_env_reads_prefixed_values(monkeypatch: pytest.MonkeyPatch) -> None
     assert SECRET_KEY not in repr(provider)
     assert provider._endpoint == "http://127.0.0.1:8000/v1/chat/completions"
     monkeypatch.setenv("CUSTOM_LLM_TIMEOUT_S", "not-a-number")
+    with pytest.raises(ValueError):
+        OpenAICompatibleProvider.from_env("CUSTOM_LLM_")
+
+
+def test_from_env_reads_prompt_format_and_rejects_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CUSTOM_LLM_BASE_URL", "http://127.0.0.1:8000/v1")
+    monkeypatch.setenv("CUSTOM_LLM_MODEL", "qwen-local")
+    monkeypatch.delenv("CUSTOM_LLM_PROMPT_FORMAT", raising=False)
+    assert OpenAICompatibleProvider.from_env("CUSTOM_LLM_").prompt_format == "text"
+    monkeypatch.setenv("CUSTOM_LLM_PROMPT_FORMAT", " JSON ")
+    assert OpenAICompatibleProvider.from_env("CUSTOM_LLM_").prompt_format == "json"
+    monkeypatch.setenv("CUSTOM_LLM_PROMPT_FORMAT", "xml")
     with pytest.raises(ValueError):
         OpenAICompatibleProvider.from_env("CUSTOM_LLM_")
 

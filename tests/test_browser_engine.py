@@ -719,6 +719,59 @@ async def test_navigate_advances_generation(settings, stub_playwright) -> None:
     assert page._weblens_state["document_id"] == "doc-2"
 
 
+async def test_navigate_settle_probe_can_be_disabled(settings, stub_playwright) -> None:
+    settings.browser_settle_timeout_s = 0.0
+    recorder, holder = stub_playwright()
+    engine = BrowserEngine(settings)
+    page = await engine.new_page()
+    await engine.navigate(page, "https://example.com/a")
+    assert not [call for call in page.calls if call[0] in {"evaluate", "wait_for_timeout"}]
+
+
+async def test_settle_waits_for_network_idle_then_dom_stability(settings) -> None:
+    engine = BrowserEngine(settings)
+    engine.s.browser_settle_timeout_s = 1.0
+
+    class SettlePage:
+        def __init__(self) -> None:
+            self.probes = 0
+            self.load_state: tuple | None = None
+
+        async def wait_for_load_state(self, state, timeout=None) -> None:
+            self.load_state = (state, timeout)
+
+        async def evaluate(self, script):
+            self.probes += 1
+            # First probe sees 5 nodes, later probes see 6 and then stay
+            # stable; two identical consecutive probes mark the DOM settled.
+            return ["complete", 5 if self.probes == 1 else 6, 0]
+
+        async def wait_for_timeout(self, ms) -> None:
+            pass
+
+    page = SettlePage()
+    await engine._settle(page)
+    assert page.load_state is not None
+    assert page.load_state[0] == "networkidle"
+    assert page.load_state[1] <= 1000
+    assert page.probes >= 4
+
+
+async def test_settle_ignores_busy_dom(settings) -> None:
+    engine = BrowserEngine(settings)
+    engine.s.browser_settle_timeout_s = 0.05
+
+    class BusyPage:
+        async def evaluate(self, script):
+            return ["interactive", 10, 1]  # aria-busy stays true
+
+        async def wait_for_timeout(self, ms) -> None:
+            pass
+
+    # Busy forever is bounded by the timeout and returns instead of hanging.
+    await engine._settle(BusyPage())
+
+
 async def test_observe_returns_snapshot_shape(settings, stub_playwright) -> None:
     recorder, holder = stub_playwright()
     engine = BrowserEngine(settings)
@@ -874,11 +927,16 @@ async def test_act_scroll_wait_back_forward_reload(settings, stub_playwright) ->
     engine = BrowserEngine(settings)
     page = await engine.new_page()
     await engine.act(page, ActionKind.SCROLL, value="400")
+    await engine.act(page, ActionKind.SCROLL, value="down")
+    await engine.act(page, ActionKind.SCROLL, value="up")
+    await engine.act(page, ActionKind.SCROLL, value="sideways")
     await engine.act(page, ActionKind.WAIT, value="50")
     await engine.act(page, ActionKind.BACK)
     await engine.act(page, ActionKind.FORWARD)
     await engine.act(page, ActionKind.RELOAD)
     assert ("wheel", 0, 400) in page.calls
+    assert ("wheel", 0, 800) in page.calls
+    assert ("wheel", 0, -800) in page.calls
     assert ("wait", 50) in page.calls
     assert ("back",) in page.calls
     assert ("forward",) in page.calls

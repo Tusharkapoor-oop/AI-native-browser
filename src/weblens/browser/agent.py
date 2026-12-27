@@ -229,6 +229,7 @@ async def run_agent_goal(
     payload: dict[str, Any] = {
         "status": status,
         "goal": clean_goal,
+        "answer": str(summary.get("answer") or ""),
         "session_id": sid,
         "lease": les,
         "created_session": created_session,

@@ -30,6 +30,7 @@ from ..net.browser_proxy import BrowserEgressProxy
 from ..net.headers import HeaderRotator
 from ..net.ssrf import DestinationPolicy
 from .adblock import AdBlocker, cosmetic_init_script, site_cosmetic_script
+from .extract import extract_from_html
 from .redaction import redact_url
 
 # --- action vocabulary ---------------------------------------------------------
@@ -630,6 +631,13 @@ class PageObservation:
     # names say how it tried to stop being data. Empty means nothing matched -
     # it is not a safety guarantee, only the absence of a known signal.
     injection: list[str] = field(default_factory=list)
+    # Text pagination metadata. ``next_offset`` is non-null when the caller
+    # should request the next slice to continue reading; ``text_offset`` echoes
+    # where this slice began. Pages shorter than the requested window return
+    # next_offset=None.
+    text_offset: int = 0
+    next_offset: int | None = None
+    text_truncated: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -645,6 +653,9 @@ class PageObservation:
             "warnings": list(self.warnings),
             "rendered": self.rendered,
             "injection": list(self.injection),
+            "text_offset": self.text_offset,
+            "next_offset": self.next_offset,
+            "text_truncated": self.text_truncated,
         }
 
     def element(self, ref: str) -> dict[str, Any] | None:
@@ -707,6 +718,27 @@ def classify_challenge_vendor(text: str, url: str = "", title: str = "") -> str:
     if not detect_challenge(text, url, title):
         return ""
     return _vendor_from_haystack(f"{url}\n{title}\n{text}".lower())
+
+
+def scroll_pixels(value: object = "") -> int:
+    """Normalize a scroll value to wheel pixels.
+
+    Models and people say ``"down"`` or ``"up"``; the wheel wants an integer.
+    Direction words map to one default page step (+/-800 px), an empty value
+    is a downward page, and unrecognised text fails soft to the same default
+    instead of turning an otherwise valid scroll step into a crashed job.
+    """
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return 800
+    if raw in {"down", "page", "pagedown", "page_down", "down_page"}:
+        return 800
+    if raw in {"up", "pageup", "page_up", "up_page"}:
+        return -800
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return 800
 
 
 def _digest(*parts: str) -> str:
@@ -838,6 +870,8 @@ class BrowserAdapter(Protocol):
 
     async def observe(self, page: Any, *, max_chars: int) -> PageObservation: ...
 
+    async def extract(self, page: Any, schema: dict[str, Any], *, base_url: str = "") -> dict[str, Any]: ...
+
     async def act(self, page: Any, kind: ActionKind, *, node: str = "", value: str = "") -> None: ...
 
     async def close(self) -> None: ...
@@ -867,6 +901,7 @@ class FakePage:
     elements: list[dict[str, Any]] = field(default_factory=list)
     dom_hash: str = ""
     allowed_domains: list[str] = field(default_factory=list)
+    html: str = ""
 
 
 class FakeBrowserEngine:
@@ -920,6 +955,10 @@ class FakeBrowserEngine:
             challenge=page.challenge,
             challenge_vendor=vendor,
         )
+
+    async def extract(self, page: FakePage, schema: dict[str, Any], *, base_url: str = "") -> dict[str, Any]:
+        html_text = page.html or f"<html><body><p>{page.text}</p></body></html>"
+        return extract_from_html(html_text, schema, base_url=base_url or page.url)
 
     async def act(self, page: FakePage, kind: ActionKind, *, node: str = "", value: str = "") -> None:
         self.dispatched.append((kind.value, node, value))
@@ -1230,13 +1269,59 @@ class BrowserEngine:
         with contextlib.suppress(Exception):
             await page.evaluate(site_cosmetic_script(css))
 
+    async def _settle(self, page: Any) -> None:
+        """Wait briefly for a dynamic page to stop moving, without hanging.
+
+        Three bounded signals, first one to finish wins: ``networkidle`` (the
+        browser's own request quiescence), then a DOM stability probe. Endless
+        polling beacons, animations and spinners never resolve network idle, so
+        the probe ignores an unchanged node count after a short quiet window and
+        always returns within ``browser_settle_timeout_s``. This is deliberately
+        simpler than a virtual-time engine heuristic; it removes the most common
+        local-LLM failure (acting on a half-rendered page) without unbounded
+        waits.
+        """
+        timeout_s = float(getattr(self.s, "browser_settle_timeout_s", 2.5) or 0.0)
+        if timeout_s <= 0:
+            return
+        deadline = time.monotonic() + timeout_s
+        remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
+        with contextlib.suppress(Exception):
+            await page.wait_for_load_state("networkidle", timeout=min(remaining_ms, int(timeout_s * 1000)))
+        last: tuple[Any, ...] | None = None
+        stable = 0
+        while time.monotonic() < deadline:
+            probe: Any = None
+            with contextlib.suppress(Exception):
+                probe = await page.evaluate(
+                    "() => [document.readyState, document.querySelectorAll('*').length,"
+                    " document.querySelectorAll('[aria-busy=\"true\"]').length]"
+                )
+            if not isinstance(probe, (list, tuple)):
+                # A stub page without a DOM cannot report stability: skip the
+                # probe rather than treating the missing value as settled.
+                if last is None:
+                    with contextlib.suppress(Exception):
+                        await page.wait_for_timeout(100)
+                return
+            current = tuple(probe)
+            busy = bool(current[2]) if len(current) > 2 else False
+            if current == last and not busy:
+                stable += 1
+                if stable >= 2:
+                    return
+            else:
+                stable = 0
+                last = current
+            with contextlib.suppress(Exception):
+                await page.wait_for_timeout(120)
+
     async def navigate(self, page: Any, url: str) -> None:
         self.policy.check_url(url)
         await page.goto(url, wait_until="domcontentloaded", timeout=self.s.browser_timeout_s * 1000)
         landed_url = str(getattr(page, "url", "") or url)
         await self._apply_site_cosmetic(page, landed_url)
-        with contextlib.suppress(Exception):
-            await page.wait_for_timeout(350)
+        await self._settle(page)
         state = getattr(page, "_weblens_state", None)
         if isinstance(state, dict):
             state["generation"] = int(state.get("generation", 0)) + 1
@@ -1290,6 +1375,11 @@ class BrowserEngine:
             warnings=list(snap.warnings),
         )
 
+    async def extract(self, page: Any, schema: dict[str, Any], *, base_url: str = "") -> dict[str, Any]:
+        html_text = await page.content()
+        page_url = base_url or str(getattr(page, "url", "") or "")
+        return extract_from_html(html_text, schema, base_url=page_url)
+
     async def act(self, page: Any, kind: ActionKind, *, node: str = "", value: str = "") -> None:
         if kind is ActionKind.NAVIGATE:
             await self.navigate(page, value or node)
@@ -1300,7 +1390,7 @@ class BrowserEngine:
             await page.wait_for_timeout(min(int(value or 1000), 10000))
             return
         if kind is ActionKind.SCROLL:
-            await page.mouse.wheel(0, int(value or 800))
+            await page.mouse.wheel(0, scroll_pixels(value))
             return
         if kind is ActionKind.BACK:
             await page.go_back()

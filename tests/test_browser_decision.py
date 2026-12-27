@@ -20,7 +20,7 @@ from weblens.browser.decision import (
     ScriptedProvider,
     run_decision_loop,
 )
-from weblens.browser.engine import FakeBrowserEngine
+from weblens.browser.engine import ActionKind, FakeBrowserEngine
 from weblens.browser.runtime import BrowserRuntime
 from weblens.config import Settings
 from weblens.errors import BrowserSessionClosed
@@ -85,6 +85,63 @@ async def _run(
         provider,
         **kwargs,
     )
+
+
+async def test_done_answer_is_reported_from_decision_and_provider(tmp_path: Path) -> None:
+    runtime, _engine, created = await _setup(tmp_path)
+    try:
+        scripted = ScriptedProvider([{"done": True, "answer": "42 dollars"}])
+        scripted_result = await _run(runtime, created, scripted)
+        assert scripted_result["status"] == "ok"
+        assert scripted_result["answer"] == "42 dollars"
+
+        class AnswerProvider:
+            last_answer = "from provider"
+
+            async def decide(self, context: DecisionContext) -> Decision | None:
+                return None
+
+        provider_result = await _run(runtime, created, AnswerProvider())
+        assert provider_result["answer"] == "from provider"
+
+        plain_result = await _run(runtime, created, ScriptedProvider([]))
+        assert plain_result["answer"] == ""
+    finally:
+        await runtime.shutdown()
+
+
+async def test_resumed_loop_sees_the_last_executed_action_as_context(tmp_path: Path) -> None:
+    runtime, _engine, created = await _setup(tmp_path)
+    try:
+        sid, lease = created["session_id"], created["lease"]
+        prepared = await runtime.prepare_action(TENANT, sid, lease, ActionKind.HOVER, node="#user")
+        executed = await runtime.execute_action(
+            TENANT, sid, lease, approval_id=prepared.approval_id, action_hash=prepared.action_hash
+        )
+        assert executed.dispatched is True
+        last = await runtime.last_action(TENANT, sid, lease)
+        assert last is not None
+        assert last["kind"] == "hover" and last["dispatched"] is True
+        # The record must never carry typed values or credentials.
+        assert "value" not in last and "lease" not in last
+
+        seen: list[DecisionContext] = []
+
+        class CaptureProvider:
+            async def decide(self, context: DecisionContext) -> Decision | None:
+                seen.append(context)
+                return Decision(done=True)
+
+        result = await _run(runtime, created, CaptureProvider())
+        assert result["status"] == "ok"
+        # Prior context is context only: it is not counted as a decision.
+        assert result["decisions"] == 0
+        assert seen[0].step == 0
+        assert seen[0].last_result is not None
+        assert seen[0].last_result["kind"] == "hover"
+        assert seen[0].last_result["dispatched"] is True
+    finally:
+        await runtime.shutdown()
 
 
 async def test_scripted_provider_completes_navigation_type_and_hover(tmp_path: Path) -> None:

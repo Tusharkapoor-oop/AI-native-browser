@@ -327,3 +327,118 @@ def test_serve_http_wires_app_and_runs(monkeypatch):
     assert code == 0
     assert called.get("served") is True
     assert called["config"].host == "127.0.0.1"
+
+
+def test_setup_parser_and_dispatch(monkeypatch):
+    args = cli._build_parser().parse_args(["setup", "--pretty"])
+    assert args.command == "setup"
+    assert args.pretty is True
+    monkeypatch.setattr(cli, "_run_setup", lambda _args: 7)
+    assert cli.main(["setup"]) == 7
+
+
+def test_run_setup_installs_chromium_when_playwright_present(monkeypatch, capsys):
+    import importlib.util
+    import subprocess
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    from weblens.browser import readiness
+
+    monkeypatch.setattr(readiness, "playwright_installed", lambda: True)
+    monkeypatch.setattr(readiness, "chromium_available", lambda: True)
+
+    code = cli._run_setup(cli._build_parser().parse_args(["setup"]))
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["status"] == "ok" and payload["ok"] is True
+    assert payload["playwright_installed"] is True
+    assert payload["chromium_available"] is True
+    assert [step["step"] for step in payload["steps"]] == ["playwright install chromium"]
+    assert calls == [[cli.sys.executable, "-m", "playwright", "install", "chromium"]]
+
+
+def test_run_setup_installs_missing_playwright_then_chromium(monkeypatch, capsys):
+    import importlib.util
+    import subprocess
+
+    calls: list[list[str]] = []
+    specs: list[object] = [None, object()]
+
+    def fake_find_spec(name):
+        return specs.pop(0) if specs else object()
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="installed", stderr="")
+
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    from weblens.browser import readiness
+
+    monkeypatch.setattr(readiness, "playwright_installed", lambda: True)
+    monkeypatch.setattr(readiness, "chromium_available", lambda: True)
+
+    code = cli._run_setup(cli._build_parser().parse_args(["setup"]))
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["ok"] is True
+    assert [step["step"] for step in payload["steps"]] == [
+        "pip install playwright",
+        "playwright install chromium",
+    ]
+    assert calls[0][:4] == [cli.sys.executable, "-m", "pip", "install"]
+    assert calls[0][4].startswith("playwright")
+    assert calls[1] == [cli.sys.executable, "-m", "playwright", "install", "chromium"]
+
+
+def test_run_setup_install_failure_exits_1_with_browser_extra_hint(monkeypatch, capsys):
+    import importlib.util
+    import subprocess
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="network down")
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    code = cli._run_setup(cli._build_parser().parse_args(["setup"]))
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert payload["status"] == "error" and payload["ok"] is False
+    assert payload["err"] == "install_failed"
+    assert "[browser]" in payload["hint"]
+    assert payload["steps"][0]["ok"] is False
+    assert "network down" in payload["steps"][0]["detail"]
+
+
+def test_run_setup_reports_not_ready_when_chromium_missing(monkeypatch, capsys):
+    import importlib.util
+    import subprocess
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    )
+    from weblens.browser import readiness
+
+    monkeypatch.setattr(readiness, "playwright_installed", lambda: True)
+    monkeypatch.setattr(readiness, "chromium_available", lambda: False)
+
+    code = cli._run_setup(cli._build_parser().parse_args(["setup"]))
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert payload["status"] == "error" and payload["ok"] is False
+    assert payload["playwright_installed"] is True
+    assert payload["chromium_available"] is False
+    assert "weblens tray" in payload["next"]
