@@ -50,13 +50,19 @@ async def _runtime(tmp_path: Path) -> tuple[BrowserRuntime, FakeBrowserEngine]:
 
 
 def test_provider_environment_reports_config_without_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("WEBLENS_LLM_BASE_URL", "WEBLENS_LLM_MODEL", "WEBLENS_LLM_API_KEY"):
+    for name in (
+        "WEBLENS_LLM_BASE_URL",
+        "WEBLENS_LLM_MODEL",
+        "WEBLENS_LLM_API_KEY",
+        "WEBLENS_LLM_PROMPT_FORMAT",
+    ):
         monkeypatch.delenv(name, raising=False)
     assert provider_environment() == {
         "configured": False,
         "base_url": "",
         "model": "",
         "api_key_set": False,
+        "prompt_format": "text",
     }
     with pytest.raises(AgentNotConfigured):
         provider_from_env()
@@ -70,8 +76,20 @@ def test_provider_environment_reports_config_without_the_key(monkeypatch: pytest
         "base_url": "http://127.0.0.1:11434/v1",
         "model": "qwen2.5:7b",
         "api_key_set": True,
+        "prompt_format": "text",
     }
     assert "sk-secret-value" not in json.dumps(info)
+
+    # Credentials or tokens pasted into the URL must not leak through diagnostics.
+    monkeypatch.setenv("WEBLENS_LLM_BASE_URL", "https://user:pass@llm.example.test/v1?api_key=sk-in-url#frag")
+    monkeypatch.setenv("WEBLENS_LLM_PROMPT_FORMAT", "JSON")
+    sanitized = provider_environment()
+    assert sanitized["base_url"] == "https://llm.example.test/v1"
+    assert sanitized["prompt_format"] == "json"
+    dumped = json.dumps(sanitized)
+    assert "sk-secret-value" not in dumped
+    assert "sk-in-url" not in dumped
+    assert "user:pass" not in dumped
 
 
 # ------------------------------- run_agent_goal ------------------------------

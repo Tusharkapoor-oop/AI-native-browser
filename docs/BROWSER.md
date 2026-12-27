@@ -11,7 +11,8 @@ It is **off by default**. Nothing in this document is active until you set
 
 A fetcher reads one document. This drives a real browser: click, type, submit,
 wait for JavaScript, walk a multi-page flow, and then **prove** what happened.
-Every action returns one of three verdicts, and it never invents a fourth:
+Every dispatched action reports one of three `semantic_status` verdicts, and
+only these three:
 
 | `semantic_status` | Meaning |
 |---|---|
@@ -19,7 +20,9 @@ Every action returns one of three verdicts, and it never invents a fourth:
 | `unverified` | The action dispatched; nothing proved it worked. |
 | `blocked` | A bot wall or challenge was detected. Not success. |
 
-There is no "success" without evidence. That is the whole design.
+`waiting_approval`, `awaiting_human`, `needs_review` and `stalled` are separate
+control/loop statuses, not a fourth action verdict. There is no "success"
+without evidence. That is the whole design.
 
 ## Enable it
 
@@ -76,7 +79,7 @@ weblens serve --http --profile full
 Playwright is an optional extra:
 
 ```bash
-pip install 'weblens[browser]'
+pip install 'ai-native-browser[browser]'   # canonical dev tree: 'weblens[browser]'
 playwright install chromium
 # or one command: installs the package when absent, downloads Chromium and
 # reports readiness as JSON
@@ -700,7 +703,9 @@ observations, evidence or logs. The loop:
   uncertain effect or interrupted job for the tenant, until the caller reviews
   it and passes `review_acknowledged=True`;
 - is capped by `max_decisions` (`budget_exhausted`) and respects
-  `browser_max_steps`;
+  `browser_max_steps`; if a weak model proposes the same step four times in a
+  row it stops with `stalled` instead of spending the remaining budget on a
+  loop;
 - records a `done` reply's optional `answer` on the summary (`answer` is `""`
   when the provider gave none), so a goal such as "what is the price?" returns
   the model's answer alongside the step evidence instead of only a status;
@@ -815,8 +820,11 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
   flags. The readiness probe creates no directories and launches no browser; it
   only writes and removes a zero-byte probe file in configured directories when
   the browser is enabled. It never touches the network without `--live`.
-- `weblens doctor` also prints the router's provider-cooldown snapshot and the
-  HTTP auth/rate-limit summary.
+- `weblens doctor` also prints an `llm` block (`configured`, credential-free
+  `base_url`, `model`, `api_key_set`, `prompt_format`, plus a setup hint when
+  unconfigured), the router's provider-cooldown snapshot and the HTTP
+  auth/rate-limit summary. URL userinfo, queries and fragments are stripped so
+  a token pasted into a URL never appears in diagnostics.
 - `GET /healthz` is liveness; `GET /readyz` returns 503 when the cache backend
   cannot be read or no provider is composed.
 - The live Chromium suites are opt-in: set `WEBLENS_LIVE_BROWSER=1` and, when
@@ -828,7 +836,9 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
 
 It does not solve CAPTCHAs, does not reuse an existing Chrome profile, does not
 execute downloads, and does not give unrestricted desktop control. A challenge
-is reported as `blocked`; it is never worked around.
+is reported as `blocked`; it is never worked around. The legacy fetch/search
+path keeps an optional `captcha_solver_hook` on `SafeFetcher`; the governed
+browser never calls that hook, and it is not reachable from browser tools.
 
 ## Seeded local benchmark
 

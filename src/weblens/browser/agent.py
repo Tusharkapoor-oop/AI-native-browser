@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from .decision import run_decision_loop
 from .providers import OpenAICompatibleProvider
@@ -43,20 +44,47 @@ class AgentNotConfigured(RuntimeError):
     """Raised when no LLM endpoint is configured for the goal runner."""
 
 
+def _safe_base_url(value: str) -> str:
+    """Return a credential-free and query-free URL for diagnostics.
+
+    A misconfigured base URL must not leak userinfo or a token embedded in a
+    query string through ``weblens doctor`` or a JSON result.
+    """
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return ""
+    try:
+        parsed = urlsplit(cleaned)
+        port = parsed.port
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return ""
+    host = parsed.hostname
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port else host
+    return urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+
+
 def provider_environment() -> dict[str, Any]:
     """Report the LLM provider environment without ever returning the key.
 
     ``configured`` is true when ``WEBLENS_LLM_BASE_URL`` or
-    ``WEBLENS_LLM_MODEL`` is set. A key alone is not an endpoint.
+    ``WEBLENS_LLM_MODEL`` is set. A key alone is not an endpoint. ``base_url``
+    is reported without userinfo, query or fragment so a token pasted into the
+    URL cannot leak through diagnostics.
     """
     base_url = (os.environ.get(_ENV_PREFIX + "BASE_URL") or "").strip()
     model = (os.environ.get(_ENV_PREFIX + "MODEL") or "").strip()
     api_key_set = bool((os.environ.get(_ENV_PREFIX + "API_KEY") or "").strip())
+    prompt_format = ((os.environ.get(_ENV_PREFIX + "PROMPT_FORMAT") or "").strip().lower()) or "text"
     return {
         "configured": bool(base_url or model),
-        "base_url": base_url,
+        "base_url": _safe_base_url(base_url),
         "model": model,
         "api_key_set": api_key_set,
+        "prompt_format": prompt_format,
     }
 
 

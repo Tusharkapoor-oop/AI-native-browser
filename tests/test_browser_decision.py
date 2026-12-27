@@ -331,6 +331,22 @@ async def test_budget_cap_and_close_on_finish(tmp_path: Path) -> None:
         await runtime.shutdown()
 
 
+async def test_repeated_identical_step_stalls_instead_of_burning_budget(tmp_path: Path) -> None:
+    runtime, engine, created = await _setup(tmp_path)
+    try:
+        provider = ScriptedProvider([{"kind": "hover", "node": "#same"} for _ in range(8)])
+        stalled = await _run(runtime, created, provider, max_decisions=8)
+        assert stalled["status"] == "stalled"
+        assert stalled["decisions"] == 4
+        assert provider.calls == 4
+        assert len(engine.dispatched) == 3
+        assert stalled["steps"][-1]["semantic_status"] == "stalled"
+        assert stalled["steps"][-1]["dispatched"] is False
+        assert "repeated the same step" in stalled["error"]
+    finally:
+        await runtime.shutdown()
+
+
 async def test_recovery_gate_pauses_until_acknowledged(tmp_path: Path) -> None:
     runtime, engine, created = await _setup(tmp_path, journal=True)
     try:

@@ -17,7 +17,8 @@ A fetcher reads one document. This drives a real headless Chromium: click, type,
 submit, wait for JavaScript, walk a multi-page flow, and then **prove** what
 happened. The whole design is built around not fooling the model that calls it.
 
-Every action returns one of three verdicts, and it never invents a fourth:
+Every dispatched action reports one of three `semantic_status` verdicts, and
+only these three:
 
 | `semantic_status` | Meaning |
 |---|---|
@@ -25,16 +26,22 @@ Every action returns one of three verdicts, and it never invents a fourth:
 | `unverified` | The action dispatched; nothing proved it worked. |
 | `blocked` | A bot wall or challenge was detected. Not success. |
 
-A click or submit waiting for approval comes back as `waiting_approval` with a
-one-use `approval_id`, an `action_hash`, and an `expiry` — nothing is dispatched.
+A click or submit waiting for approval comes back with the separate loop status
+`waiting_approval` — a one-use `approval_id`, an `action_hash`, and an `expiry` —
+and nothing is dispatched. `awaiting_human`, `needs_review` and `stalled` are
+likewise control statuses, not a fourth action verdict.
 
 ## Quick start
 
 ```bash
 # 1. Install (Python 3.11+). Playwright is an optional extra.
-pip install -e ".[dev,browser]"
+git clone https://github.com/Tusharkapoor-oop/AI-native-browser.git
+cd AI-native-browser
+pip install ".[browser]"
 playwright install chromium
-#    From a fresh clone: pip install "ai-native-browser[browser] @ git+https://github.com/Tusharkapoor-oop/AI-native-browser.git"
+#    Or install straight from git without cloning:
+#    pip install "ai-native-browser[browser] @ git+https://github.com/Tusharkapoor-oop/AI-native-browser.git"
+#    Contributors (editable + test tools): pip install -e ".[dev,browser]"
 #    Windows desktop installer (venv + Chromium + Start Menu shortcut):
 #    powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 
@@ -401,9 +408,10 @@ approving its own click/submit/sensitive typing), stops with `blocked` on a
 challenge, `partial` on an unobserved predicate (unless the description starts
 with `optional:`), and refuses to start with `needs_review` while the journal
 reports uncertain work for the tenant until `review_acknowledged=True`. It is
-capped by `max_decisions` (`budget_exhausted`) and pauses for manual handoff.
-Provider credentials stay with the provider and never reach the browser,
-observations, evidence or logs.
+capped by `max_decisions` (`budget_exhausted`), stops with `stalled` when a weak
+model proposes the same step four times in a row instead of burning the rest of
+the budget on a loop, and pauses for manual handoff. Provider credentials stay
+with the provider and never reach the browser, observations, evidence or logs.
 
 ## Watching it
 
@@ -491,7 +499,7 @@ pytest tests --cov=weblens --cov-report=term-missing --cov-fail-under=90
 # real headless Chromium (needs `playwright install chromium`)
 WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py \
     tests/test_browser_live_security.py tests/test_browser_hostile_live.py \
-    tests/test_browser_dashboard_live.py
+    tests/test_browser_dashboard_live.py tests/test_browser_adblock_live.py
 ```
 
 The suite covers the real engine against a stub Playwright (proxy wiring, context
@@ -581,8 +589,10 @@ without replaying it. No comparative leadership claim is made.
 It does not solve CAPTCHAs or bypass challenges, does not reuse an existing
 Chrome profile, does not execute downloads, does not intercept TLS, and does not
 give unrestricted desktop control. A challenge is reported as `blocked`; it is
-never worked around. OS-level desktop automation (OSWorld-style) is deliberately
-out of scope for this package.
+never worked around. The legacy fetch/search path keeps an optional
+`captcha_solver_hook` on `SafeFetcher`; the governed browser never calls that
+hook, and it is not reachable from browser tools. OS-level desktop automation
+(OSWorld-style) is deliberately out of scope for this package.
 
 ## Status and known limits
 
@@ -608,7 +618,11 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
   included.
 - `weblens doctor` reports a `browser_readiness` block (status, missing
   dependencies with install hints, journal/temp-dir writability, dashboard
-  mountability) without launching a browser or creating directories.
+  mountability) without launching a browser or creating directories, plus an
+  `llm` block (`configured`, credential-free `base_url`, `model`,
+  `api_key_set`, `prompt_format`, and a setup hint when unconfigured). URL
+  userinfo, queries and fragments are stripped, so a token pasted into a URL
+  never appears in diagnostics.
 - **Structured extraction is declarative and bounded.** `browser_extract` reads
   the rendered DOM with a supplied CSS schema (max 40 fields, 200 records,
   20,000 characters per value); it does not infer a schema from the page.
@@ -621,8 +635,12 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
   `OpenAICompatibleProvider`; no specific model is bundled or required, and the
   LLM endpoint must be configured by the user. `examples/provider_openai.py`
   is a runnable script. The decision loop and agent layer are covered by tests
-  with scripted/fake providers; a hosted or local model end-to-end run has not
-  been recorded as benchmark evidence.
+  with scripted/fake providers. Live local-model evidence with two small
+  quantized Qwen2.5 models through llama.cpp is recorded in
+  [`docs/PRODUCTION.md`](docs/PRODUCTION.md) (a correct read answer, an
+  approval-gated click, and a scroll loop that motivated the `stalled` guard).
+  It is a small capability check, not a comparative benchmark; no hosted model
+  has been evaluated end-to-end.
 - A seeded deterministic local benchmark (`benchmarks/browser_benchmark.py`,
   30 runs per scenario per arm) is published in `benchmarks/results/` and
   compared against a direct Playwright script whose drift and recovery arms are

@@ -739,8 +739,15 @@ class WebLens:
                 "pip install 'ai-native-browser[browser]' then: playwright install chromium; or point "
                 "PLAYWRIGHT_BROWSERS_PATH at an existing browser cache)"
             )
+        from .browser.agent import provider_environment
         from .browser.readiness import collect_browser_readiness
 
+        llm: dict[str, Any] = dict(provider_environment())
+        if not llm.get("configured"):
+            llm["hint"] = (
+                "optional: set WEBLENS_LLM_BASE_URL and WEBLENS_LLM_MODEL to let a local or hosted "
+                "OpenAI-compatible model drive `weblens agent`"
+            )
         browser_readiness = collect_browser_readiness(
             self.s,
             playwright_available=has_playwright,
@@ -765,6 +772,7 @@ class WebLens:
             "browser": browser_available,
             "browser_agent": browser_agent,
             "browser_readiness": browser_readiness,
+            "llm": llm,
             "http": {
                 "host": self.s.http_host,
                 "port": self.s.http_port,

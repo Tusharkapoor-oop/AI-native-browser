@@ -8,8 +8,10 @@ Medium-integrity desktop run launched through `explorer.exe`). Commands were run
 export tree because the sandboxed `.tmp-browser-export` location denies directory
 creation to the venv Python. Rows marked *carried over* were recorded on the
 prior revision and were not re-run after the declarative extraction, settle
-probe, one-call helper, `weblens setup`, text prompt format / `answer` capture
-and resumed-loop `last_action` changes. CI (`.github/workflows/ci.yml`) runs the same gates
+probe, one-call helper, `weblens setup`, text prompt format / `answer` capture,
+resumed-loop `last_action` and final fix-pass changes (decision-loop `stalled`
+repeated-step guard, `llm` doctor block with credential-free URL reporting, and
+docs claim corrections). CI (`.github/workflows/ci.yml`) runs the same gates
 on ubuntu/windows × Python 3.11/3.13, plus a real-Chromium job and a wheel build +
 fresh-install smoke job.
 
@@ -20,8 +22,8 @@ fresh-install smoke job.
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings (re-run at this revision) |
 | Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 92 source files; pyright 0 errors, 0 warnings (re-run at this revision) |
 | Static security | `py -3.13 -m bandit -r src/weblens -ll -q` (Python 3.13.15, Bandit 1.9.4; the project's Python 3.14 venv hangs at Bandit import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) - re-run at this revision |
-| Offline tests | `pytest tests -o addopts="" --no-header --timeout=120 -p no:cacheprovider` | 2180 collected: in a writable copy of the export on Python 3.14 → 2158 passed, 22 skipped, 149 warnings in 149.21s, exit 0; a second clean run of the same copy also exited 0 (warnings are mostly sqlite `ResourceWarning`s raised inside third-party/pydantic code; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
-| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term --cov-fail-under=90 --no-header -p no:cacheprovider` | pass on Python 3.14 in a writable copy of the export: **91.96%** (17,345 statements, 1,394 missing) on the second clean run; 91.94% (1,398 missing) on the first; exit 0 both times |
+| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider` | 2182 collected: in a writable copy of the export on Python 3.14 → 2160 passed, 22 skipped, 145 warnings in 131.86s, exit 0, re-run at this revision after the `stalled` guard and `llm` doctor changes (previous revision: 2180 collected, 2158 passed, 22 skipped) (warnings are mostly sqlite `ResourceWarning`s raised inside third-party/pydantic code; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
+| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term --cov-fail-under=90 --no-header -p no:cacheprovider` | pass on Python 3.14 in a writable copy of the export at this revision: **91.93%** (17,383 statements, 1,402 missing), exit 0 (previous revision: 91.96% / 91.94%) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py tests/test_browser_dashboard_live.py -o addopts=""` | 20 passed, 2 warnings in 65.71s in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), re-run at this revision with the settle probe active, including all six adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting, `$generichide` and `$specifichide` toggles, popup abort + close) and the real-dashboard UI flow. A clean rerun with no leftover browser processes passed all 20 as well (19 + `test_browser_optional.py`, exit 0; one earlier run had a timing failure in `test_expired_approval_is_refused_in_the_real_browser` that passed in isolation and in this clean rerun) |
 | Packaging | `uv build` (hatchling) in a clean writable copy of the export | `ai_native_browser-0.3.0.tar.gz` (248 files, 1,775,219 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (103 entries, 1,423,705 bytes) |
 | Fresh install | `uv venv --python 3.13` + `uv pip install <wheel>` in a writable temp dir | import ok, `weblens --version` → `weblens 0.3.0`; `weblens setup --help` documents the one-command setup; `weblens skills` lists 19 skills (`--category browser --json` → 15); `weblens skills browser_extract_structured_data` names `browser_find`, `browser_wait`, `browser_extract`, `browser_act` and `[REDACTED]`; `browser_agent_goal` names the model `answer` and `WEBLENS_LLM_PROMPT_FORMAT`; `OpenAICompatibleProvider().prompt_format` defaults to `text` and `from_env` reads `WEBLENS_LLM_PROMPT_FORMAT=json`; `parse_final_answer('{"done": true, "answer": "$45"}')` → `$45`; `weblens agent "<goal>"` without `WEBLENS_LLM_*` exits 2 with the "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL ... and WEBLENS_LLM_MODEL" message, and with `WEBLENS_LLM_PROMPT_FORMAT=xml` exits 1 with `status=failed` and `invalid LLM configuration: prompt_format must be 'json' or 'text'`; `weblens doctor` reports `ok=true`/exit 0 with the browser agent off (fresh default) and `ok=false`/exit 1 with `WEBLENS_BROWSER_AGENT_ENABLED=true` because Playwright/Chromium are absent from that venv; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` requests, allows `example.com/app.js`. On the rebuilt wheel, the installed-wheel `weblens tray` quickstart smoke was re-run and passed 21/21; the Explorer-launched real-desktop run passed 26/28, with only the two UI-Automation DOM assertions failing because Edge 159 exposed browser chrome but not page content over UIA (the app window itself rendered the dashboard; see the tray section) |
@@ -202,12 +204,15 @@ fresh-install smoke job.
   `status`, `answer` (the model's final answer when it replied done, else
   `""`), `session_id`, `lease` and the per-step record. Statuses are `ok`,
   `partial`, `awaiting_approval`, `awaiting_human`, `blocked`, `failed`,
-  `uncertain`, `needs_review`, `budget_exhausted` and `not_configured`; paused
+  `uncertain`, `needs_review`, `budget_exhausted`, `stalled` and
+  `not_configured` (`stalled` refuses a fourth consecutive identical proposal
+  with `dispatched: false`); paused
   statuses always leave the session open, `close_on_finish` defaults to `true`,
   a blocked start URL stops before the model is called, and an invalid LLM
   configuration is reported without creating a session. `provider_environment`
-  reports whether `WEBLENS_LLM_BASE_URL` or `WEBLENS_LLM_MODEL` is set and never
-  returns the key; the provider is built with
+  reports whether `WEBLENS_LLM_BASE_URL` or `WEBLENS_LLM_MODEL` is set together
+  with sanitized `base_url` (no userinfo/query/fragment), `model`, `api_key_set`
+  and `prompt_format`, and never returns the key; the provider is built with
   `OpenAICompatibleProvider.from_env("WEBLENS_LLM_")` and is closed only when
   the runner owns it. `weblens agent "<goal>" [--url] [--domain ...]
   [--max-decisions] [--review-acknowledged] [--pretty]` exits 0 only for `ok`,
@@ -231,7 +236,9 @@ fresh-install smoke job.
   ticket `click`/`e1`, the operator executed it (`dispatched: true`,
   `/next.html`) and resuming the same session finished `status: ok` (6.2 s);
   the scroll goal executed a read-only `scroll` without approval but the model
-  emitted a second scroll and hit `budget_exhausted` after 2 decisions (6.7 s).
+  emitted a second scroll and hit `budget_exhausted` after 2 decisions (6.7 s);
+  that run predates the `stalled` repeated-step guard added in the final fix
+  pass, which stops the loop when the same step is proposed four times.
   The text-prompt continuation layout was adjusted so the prior-step status
   and goal reminder sit above the observation; in the follow-up prompt-shape
   probe the 1.5B model returned `{"done": true, "answer": "45"}` for the read
@@ -436,6 +443,38 @@ Three older, unexercised bugs surfaced while raising coverage and were fixed:
   `pytest.importorskip("pymupdf")`, and CI installs `.[dev,browser,pdf]` so the
   PDF extraction path is still exercised.
 
+## Final fix pass (post-comparison)
+
+After comparing the published repository with the full local WebLens tree,
+a small set of code changes and documentation corrections were applied and
+validated at this revision:
+
+- **Repeated-step guard** (`browser/decision.py`): a fourth consecutive
+  identical proposal (same kind/node/url/value) is refused with status
+  `stalled` and `dispatched: false` instead of leaking the remaining
+  `max_decisions` budget on a small-model loop. Three identical dispatches are
+  still allowed (for example several scrolls); the first three steps of the
+  loop behave exactly as before. The `browser_agent_run` MCP tool description
+  also lists `stalled`. New test:
+  `test_repeated_identical_step_stalls_instead_of_burning_budget`.
+- **LLM diagnostics in `weblens doctor`** (`service.py`, `browser/agent.py`):
+  a non-secret `llm` block (`configured`, `base_url`, `model`, `api_key_set`,
+  `prompt_format`, plus a setup hint when unconfigured). `base_url` is
+  sanitized to scheme/host/port/path only, so userinfo, query tokens and
+  fragments never appear in diagnostics; `WEBLENS_LLM_PROMPT_FORMAT` is
+  reported lower-cased with the provider's `text` default. New tests cover
+  the unconfigured and configured shapes and assert no key or URL credential
+  leaks.
+- **Documentation corrections**: README and `docs/BROWSER.md` distinguish the
+  three dispatched-action verdicts (`ok`/`unverified`/`blocked`) from loop
+  control statuses (`waiting_approval`, `awaiting_human`, `needs_review`,
+  `stalled`); the install and live-test commands are accurate; the CAPTCHA
+  scope note states that the legacy fetch `captcha_solver_hook` is not
+  reachable from browser tools; the design blueprint heading reflects the
+  shipped 18-tool browser surface; the audit header counts the six findings
+  (1–5 and 8) found in that pass; README live-model evidence points to this
+  record.
+
 ## Known limits and deferred work
 
 - **No external benchmark.** BrowserGym/WebArena-style evaluations and
@@ -454,7 +493,10 @@ Three older, unexercised bugs surfaced while raising coverage and were fixed:
   the right link, and stopped after the resumed step; the 0.5B model answered
   the read question (`$45`) but picked the wrong link among three in the
   prompt-shape probe. The 1.5B model also repeated a scroll in one live run
-  until the budget was exhausted, and its post-scroll continuation reply was
+  until the budget was exhausted; that live run predates the decision loop's
+  `stalled` guard, which now refuses a fourth consecutive identical proposal
+  (covered by `test_repeated_identical_step_stalls_instead_of_burning_budget`,
+  not re-run live with a model), and its post-scroll continuation reply was
   nondeterministic across samples. No Ollama, vLLM or hosted endpoint was
   called during validation. (The model-executed receipts above are separate:
   independent agent sessions ran the pytest suite under 17 `fasfas` provider

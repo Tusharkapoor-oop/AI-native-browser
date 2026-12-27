@@ -50,6 +50,11 @@ _STATUS_FAILED = "failed"
 _STATUS_UNCERTAIN = "uncertain"
 _STATUS_NEEDS_REVIEW = "needs_review"
 _STATUS_BUDGET = "budget_exhausted"
+_STATUS_STALLED = "stalled"
+# Small local models can repeat the same step forever. Three identical
+# dispatches are allowed (e.g. several scrolls); the fourth identical proposal
+# is refused instead of silently burning the remaining decision budget.
+_MAX_IDENTICAL_DECISIONS = 4
 
 
 @dataclass(slots=True)
@@ -189,6 +194,15 @@ def _optional(decision: Decision) -> bool:
     return decision.description.startswith("optional:")
 
 
+def _decision_signature(decision: Decision) -> tuple[str, str, str, str]:
+    return (
+        decision.kind or ("navigate" if decision.url else ""),
+        decision.node,
+        decision.url,
+        decision.value,
+    )
+
+
 def _base_outcome(index: int, decision: Decision) -> dict[str, Any]:
     return {
         "index": index,
@@ -297,6 +311,9 @@ async def run_decision_loop(
     except Exception:
         prior_result = None
 
+    previous_signature: tuple[str, str, str, str] | None = None
+    repeated = 0
+
     try:
         for index in range(limit):
             try:
@@ -367,6 +384,30 @@ async def run_decision_loop(
                     history,
                     started=started,
                     error=f"provider failed: {type(exc).__name__}",
+                    final_observation=observation,
+                )
+
+            signature = _decision_signature(decision)
+            if signature == previous_signature:
+                repeated += 1
+            else:
+                previous_signature = signature
+                repeated = 1
+            if repeated >= _MAX_IDENTICAL_DECISIONS:
+                outcome = _base_outcome(index, decision)
+                outcome.update(
+                    dispatched=False,
+                    verified=False,
+                    semantic_status=_STATUS_STALLED,
+                    error=(f"provider repeated the same step {repeated} times; stopped to avoid an action loop"),
+                )
+                history.append(outcome)
+                return _summary(
+                    goal,
+                    _STATUS_STALLED,
+                    history,
+                    started=started,
+                    error=outcome["error"],
                     final_observation=observation,
                 )
 

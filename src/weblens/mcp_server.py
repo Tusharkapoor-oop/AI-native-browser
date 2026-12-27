@@ -990,8 +990,8 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
             "The model only proposes: the runtime still requires approval for state-changing steps, "
             "verifies post-conditions, enforces the allowlist and stops at challenges. Returns "
             "status ok, partial, awaiting_approval, awaiting_human, blocked, failed, uncertain, "
-            "needs_review, budget_exhausted or not_configured, plus the model's final answer "
-            "(possibly empty) when it replied done."
+            "needs_review, budget_exhausted, stalled or not_configured, plus the model's final "
+            "answer (possibly empty) when it replied done."
         ),
         annotations=MUTATING,
         structured_output=False,

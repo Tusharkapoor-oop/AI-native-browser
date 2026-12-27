@@ -2,7 +2,7 @@
 
 Run date: 2026-12-05
 Suite: `tests/test_browser_security.py`, `tests/test_browser_dashboard_security.py`
-Result: **243 attacks executed, 243 pass. 5 real vulnerabilities found and fixed.**
+Result: **243 attacks executed, 243 pass. 6 real vulnerabilities found and fixed in this pass (findings 1–5 and 8); findings 6–7 were fixed earlier and re-verified as regression tests.**
 
 Everything below is what the test suite proves, not what the design intends. Each
 finding lists the attack, the vulnerable behaviour observed before the fix, the
@@ -24,7 +24,8 @@ fix, and the test that now holds the line.
 | 8 | Low | Dashboard | Screenshot route reached the runtime with an empty lease | Fixed |
 
 Findings 6 and 7 were fixed before this audit pass and are re-verified here as
-regression tests; 1–5 and 8 were found by this pass.
+regression tests; 1–5 and 8 (six findings) were found by this pass. Later rounds
+are listed under Stages 3–6 below.
 
 ---
 

@@ -40,9 +40,9 @@ Add `browser_agent_enabled=False`, bounded sessions/steps/typed bytes/idle/actio
 
 Exit: disabled browser has no effect; fake-adapter tests cover tenant isolation, ownership, navigation invalidation, exact hashes, replay/rebinding/expiry, dispatch failure, blocked and verified/unverified outcomes.
 
-### 2. Six-operation MCP surface (implemented; plus opt-in handoff and goal tools)
+### 2. Core browser MCP surface (implemented; six original operations, extended to 18 browser tools at the full profile)
 
-When browser agent and stateful tools are enabled expose `browser_session_create`, `browser_session_list`, `browser_navigate`, `browser_observe`, `browser_action_prepare`, `browser_action_execute`. Existing core profile without opt-in remains exactly four read-only tools. Mutating annotations are accurate; tenant comes only from authenticated context. Return `waiting_approval`, `unverified`, `blocked` or `ok` explicitly.
+When browser agent and stateful tools are enabled expose `browser_session_create`, `browser_session_list`, `browser_navigate`, `browser_observe`, `browser_action_prepare`, `browser_action_execute`. Those six operations were the initial surface; the shipped full profile adds lifecycle, one-call action/find/wait/extract helpers, handoff, background goals and the one-call `browser_agent_run` (18 `browser_*` tools, 32 tools total). Existing core profile without opt-in remains exactly four read-only tools. Mutating annotations are accurate; tenant comes only from authenticated context. Return `waiting_approval`, `unverified`, `blocked` or `ok` explicitly.
 
 Exit: schema/call tests, authentication tests and all pre-existing MCP tests pass.
 

@@ -408,6 +408,46 @@ async def test_doctor_uses_sync_stats_when_async_missing():
     assert "live" not in info
 
 
+async def test_doctor_reports_llm_config_without_credentials(monkeypatch, tmp_path):
+    class Cache:
+        async def stats_async(self):
+            return {"backend": "sqlite"}
+
+    class Router:
+        provider_names = ["fake"]
+        unavailable = {}
+
+    for name in (
+        "WEBLENS_LLM_BASE_URL",
+        "WEBLENS_LLM_MODEL",
+        "WEBLENS_LLM_API_KEY",
+        "WEBLENS_LLM_PROMPT_FORMAT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    svc = _new(Settings(cache_dir=tmp_path, cache_enabled=False))
+    svc.cache = Cache()
+    svc.router = Router()
+
+    unconfigured = await svc.doctor()
+    assert unconfigured["llm"]["configured"] is False
+    assert unconfigured["llm"]["prompt_format"] == "text"
+    assert "hint" in unconfigured["llm"]
+
+    monkeypatch.setenv("WEBLENS_LLM_BASE_URL", "https://user:pass@llm.example.test/v1?token=abc")
+    monkeypatch.setenv("WEBLENS_LLM_MODEL", "qwen-test")
+    monkeypatch.setenv("WEBLENS_LLM_API_KEY", "sk-test-secret")
+    monkeypatch.setenv("WEBLENS_LLM_PROMPT_FORMAT", "json")
+    configured = await svc.doctor()
+    assert configured["llm"] == {
+        "configured": True,
+        "base_url": "https://llm.example.test/v1",
+        "model": "qwen-test",
+        "api_key_set": True,
+        "prompt_format": "json",
+    }
+    assert "sk-test-secret" not in str(configured)
+
+
 async def test_doctor_reports_provider_health_browser_agent_and_http(monkeypatch, tmp_path):
     class Cache:
         async def stats_async(self):
