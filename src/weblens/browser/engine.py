@@ -1360,7 +1360,10 @@ class BrowserEngine:
         if not callable(shot):
             return None
         try:
-            image = await shot(type="png")
+            # Bind the call first: pyright narrows a ``callable()``-checked
+            # value to ``(...) -> object``, which is not awaitable.
+            pending: Any = shot(type="png")
+            image = await pending
         except Exception:
             return None
         return bytes(image) if isinstance(image, (bytes, bytearray)) else None
@@ -1371,7 +1374,8 @@ class BrowserEngine:
         if not callable(maker) or bool(getattr(self, "_visible", False)):
             return None
         try:
-            data = await maker(format="A4", print_background=False)
+            pending: Any = maker(format="A4", print_background=False)
+            data = await pending
         except Exception:
             return None
         return bytes(data) if isinstance(data, (bytes, bytearray)) else None
@@ -1382,7 +1386,8 @@ class BrowserEngine:
         if not callable(getter):
             return ""
         try:
-            html_text = await getter()
+            pending: Any = getter()
+            html_text = await pending
         except Exception:
             return ""
         return html_text if isinstance(html_text, str) else ""
@@ -1394,7 +1399,8 @@ class BrowserEngine:
         if not callable(getter):
             return []
         try:
-            raw = await getter()
+            pending: Any = getter()
+            raw = await pending
         except Exception:
             return []
         return [dict(item) for item in raw or [] if isinstance(item, dict)] if isinstance(raw, list) else []

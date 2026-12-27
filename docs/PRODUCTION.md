@@ -2,19 +2,23 @@
 
 Scope: the `AI-native-browser` export of the WebLens browser engine, version
 `0.3.0`. Everything below was executed locally on Windows (Python 3.14 for the
-offline suite, coverage, lint and type checks; Python 3.13 for Bandit, packaging,
-the fresh-install smoke test and the installed-wheel tray runs, including a real
-Medium-integrity desktop run launched through `explorer.exe`). Commands were run in a writable copy of the
+earlier offline suite, coverage, lint and type checks; Python 3.11.18 for the
+offline suite, coverage and gates at this revision, matching the CI matrix;
+Python 3.13 for Bandit, packaging, the fresh-install smoke test and the
+installed-wheel tray runs, including a real Medium-integrity desktop run launched
+through `explorer.exe`). Commands were run in a writable copy of the
 export tree because the sandboxed `.tmp-browser-export` location denies directory
 creation to the venv Python. Rows marked *carried over* were recorded on the
 prior revision and were not re-run after the declarative extraction, settle
 probe, one-call helper, `weblens setup`, text prompt format / `answer` capture,
 resumed-loop `last_action`, final fix-pass changes (decision-loop `stalled`
 repeated-step guard, `llm` doctor block with credential-free URL reporting, and
-docs claim corrections), and a second weak-spot pass (interactive approval and
+docs claim corrections), a second weak-spot pass (interactive approval and
 resume in `weblens agent`, provider failure reasons surfaced through
 `ProviderReplyError`, prose-wrapped decision JSON and numeric answers accepted,
-valid-JSON action examples in the system prompt). CI (`.github/workflows/ci.yml`) runs the same gates
+valid-JSON action examples in the system prompt), and the own-DevTools/CDP/native
+engine additions plus a third fix pass (CI green: search-deadline cut
+classification, mypy/pyright fixes, Bandit B324 SHA-1 handshake fix). CI (`.github/workflows/ci.yml`) runs the same gates
 on ubuntu/windows × Python 3.11/3.13, plus a real-Chromium job and a wheel build +
 fresh-install smoke job.
 
@@ -23,10 +27,10 @@ fresh-install smoke job.
 | Gate | Command | Result |
 |---|---|---|
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings (re-run at this revision) |
-| Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 92 source files; pyright 0 errors, 0 warnings (re-run at this revision) |
+| Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 97 source files; pyright 0 errors, 0 warnings (re-run at this revision on the Python 3.11.18 venv with `lxml` 6.2.1 and `pymupdf` 1.28.2, the CI matrix toolchain) |
 | Static security | `py -3.13 -m bandit -r src/weblens -ll -q` (Python 3.13.15, Bandit 1.9.4; the project's Python 3.14 venv hangs at Bandit import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) - re-run at this revision |
-| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider --cov=weblens --cov-report=term-missing` | 2189 collected: in a writable copy of the export on Python 3.14 → 2167 passed, 22 skipped, 149 warnings in 182.01s (includes coverage instrumentation), exit 0, re-run at this revision after the second weak-spot pass (previous revision: 2182 collected, 2160 passed, 22 skipped, 145 warnings in 131.86s without coverage) (warnings are mostly sqlite `ResourceWarning`s raised inside third-party/pydantic code; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
-| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term-missing --cov-fail-under=90 -p no:cacheprovider` | pass on Python 3.14 in a writable copy of the export at this revision: **91.94%** (17,473 statements, 1,409 missing), exit 0 (previous revision: 91.93%, 17,383 statements, 1,402 missing) |
+| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider --cov=weblens --cov-report=term-missing` | in a writable copy of the export on Python 3.11.18 (uv CPython 3.11.18, the CI matrix version; `pyright` 1.1.414, `mypy` 2.5.0, `lxml` 6.2.1, `pymupdf` 1.28.2 installed) → **2300 passed, 24 skipped, 1 warning in 416.42s** (includes coverage instrumentation), exit 0, re-run at this revision after the own-DevTools/CDP/native engine additions and the third fix pass (previous revision: 2189 collected on Python 3.14 → 2167 passed, 22 skipped, 149 warnings in 182.01s; earlier revision: 2182 collected → 2160 passed, 22 skipped, 145 warnings in 131.86s without coverage) (the one warning is the urllib3 SOCKS `DependencyWarning` in this Windows venv; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
+| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term-missing --cov-fail-under=90 -p no:cacheprovider` | pass on Python 3.11.18 in a writable copy of the export at this revision: **90.79%** (19,845 statements, 1,828 missing), exit 0, gate 90% reached (previous revision: 91.94%, 17,473 statements, 1,409 missing; earlier: 91.93%, 17,383 statements, 1,402 missing) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py tests/test_browser_dashboard_live.py -o addopts=""` | 20 passed, 2 warnings in 65.71s in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), re-run at this revision with the settle probe active, including all six adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting, `$generichide` and `$specifichide` toggles, popup abort + close) and the real-dashboard UI flow. A clean rerun with no leftover browser processes passed all 20 as well (19 + `test_browser_optional.py`, exit 0; one earlier run had a timing failure in `test_expired_approval_is_refused_in_the_real_browser` that passed in isolation and in this clean rerun) |
 | Packaging | `uv build` (hatchling) in a clean writable copy of the export | `ai_native_browser-0.3.0.tar.gz` (248 files, 1,775,219 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (103 entries, 1,423,705 bytes) |
 | Fresh install | `uv venv --python 3.13` + `uv pip install <wheel>` in a writable temp dir | import ok, `weblens --version` → `weblens 0.3.0`; `weblens setup --help` documents the one-command setup; `weblens skills` lists 19 skills (`--category browser --json` → 15); `weblens skills browser_extract_structured_data` names `browser_find`, `browser_wait`, `browser_extract`, `browser_act` and `[REDACTED]`; `browser_agent_goal` names the model `answer` and `WEBLENS_LLM_PROMPT_FORMAT`; `OpenAICompatibleProvider().prompt_format` defaults to `text` and `from_env` reads `WEBLENS_LLM_PROMPT_FORMAT=json`; `parse_final_answer('{"done": true, "answer": "$45"}')` → `$45`; `weblens agent "<goal>"` without `WEBLENS_LLM_*` exits 2 with the "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL ... and WEBLENS_LLM_MODEL" message, and with `WEBLENS_LLM_PROMPT_FORMAT=xml` exits 1 with `status=failed` and `invalid LLM configuration: prompt_format must be 'json' or 'text'`; `weblens doctor` reports `ok=true`/exit 0 with the browser agent off (fresh default) and `ok=false`/exit 1 with `WEBLENS_BROWSER_AGENT_ENABLED=true` because Playwright/Chromium are absent from that venv; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` requests, allows `example.com/app.js`. On the rebuilt wheel, the installed-wheel `weblens tray` quickstart smoke was re-run and passed 21/21; the Explorer-launched real-desktop run passed 26/28, with only the two UI-Automation DOM assertions failing because Edge 159 exposed browser chrome but not page content over UIA (the app window itself rendered the dashboard; see the tray section) |
@@ -531,6 +535,55 @@ Gates re-run at this revision: `ruff check src tests` pass (0 findings),
 `-r src/weblens -ll -q` exit 0, full offline suite 2189 collected → 2167
 passed / 22 skipped / 149 warnings in 182.01s with coverage 91.94% (17,473
 statements, 1,409 missing).
+
+### Third fix pass (CI green: deadline race, type and security gates)
+
+CI run `52090280797` on `7b5e899` failed `windows-latest / Python 3.11` in
+`tests/test_search_deadline.py::test_explicit_deadline_override_tightens_budget_class`
+(`provider_error` instead of `timeout`), and the later own-DevTools/native
+distribution commits (`27e24dc`, `dcdf38c`) failed the Type check step on all
+four matrix jobs (plus a Bandit high finding once the type step passes):
+
+- **Request-deadline cut is tracked, not inferred from the wall clock**
+  (`search/router.py`): the single-provider `_fallback` path relied on
+  `time.perf_counter() >= hard_deadline` after the pass returned. On
+  Windows/Python 3.11 the event-loop timer can fire a fraction of a millisecond
+  before the clock reaches the deadline, so a request cut by its own
+  `deadline_ms` was reported as `provider_error` and the provider was marked
+  unhealthy (`_mark_failure`). `_fallback` now wraps the provider call in an
+  inner task, detects a request-budget cut through inner-task cancellation
+  (the same signal `_fuse` already used; a provider-raised `TimeoutError`
+  still counts as a real failure), records `deadline_cut:<provider>` in the
+  outcome warnings, stops before starting another provider, and does not touch
+  the circuit breaker. The all-failed classification treats `deadline_cut:` as
+  `TIMEOUT` when `deadline_ms` was explicitly supplied. Tests (all in
+  `tests/test_search_deadline.py`): `test_explicit_deadline_stays_timeout_when_the_loop_timer_fires_early`
+  (deterministic early-timer shim; reproduces `provider_error` without the
+  fix), `test_fallback_budget_cut_is_recorded_as_deadline_cut_not_a_provider_failure`,
+  `test_fallback_deadline_cut_does_not_start_the_next_provider`, and
+  `test_fallback_provider_raised_timeout_under_budget_cap_is_a_real_failure`.
+- **Type-check fixes for the DevTools/native additions**:
+  `browser/providers.py` renames the Gemini wire local to `gemini_parts` so it
+  no longer collides with the later `parts: list[str]` (mypy `no-redef` and
+  pyright assignment error); `browser/engine.py` binds the result of the
+  `callable()`-checked `screenshot`/`pdf`/`content`/`cookies` getters to an
+  `Any` local before awaiting (pyright narrows `callable()`-checked values to
+  `(...) -> object`, which is not awaitable); `browser/pagemeta.py` carries
+  `# type: ignore[attr-defined]` on `from lxml import etree`, matching the
+  existing import in `extract/html.py` (lxml 6.2.1 ships the compiled `etree`
+  without stubs). Behaviour is unchanged.
+- **Bandit B324 in the WebSocket handshake** (`browser/devtools.py`):
+  `accept_key` now calls `hashlib.sha1(..., usedforsecurity=False)` for the
+  RFC 6455 `Sec-WebSocket-Accept` digest instead of relying on a `# noqa`
+  comment that Bandit does not honour.
+
+Gates re-run on the full export working tree at this revision (Python 3.11.18
+venv, `lxml` 6.2.1, `pymupdf` 1.28.2): `ruff check src tests benchmarks` pass
+(0 findings), `mypy src/weblens` pass (97 source files, 0 issues), `pyright src`
+0 errors/0 warnings, `py -3.13 -m bandit -r src/weblens -ll -q` exit 0 (Bandit
+1.9.4), `git diff --check` clean; full offline suite + coverage on the writable
+copy: **2300 passed, 24 skipped, 1 warning in 416.42s**, coverage **90.79%**
+(19,845 statements, 1,828 missing), exit 0.
 
 ## Known limits and deferred work
 

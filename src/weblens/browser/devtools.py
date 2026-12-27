@@ -100,7 +100,8 @@ class CDPTimeoutError(TimeoutError):
 
 def accept_key(key: str) -> str:
     """``Sec-WebSocket-Accept`` for a client key (RFC 6455 section 1.3)."""
-    digest = hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()  # noqa: S324 - RFC 6455 handshake digest, not security
+    # RFC 6455 pins SHA-1 for the handshake digest; it is not a security hash.
+    digest = hashlib.sha1((key + _WS_GUID).encode("ascii"), usedforsecurity=False).digest()
     return base64.b64encode(digest).decode("ascii")
 
 

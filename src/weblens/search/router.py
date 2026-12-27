@@ -949,7 +949,18 @@ class SearchRouter:
             # Total provider failure is not evidence that no results exist.
             # Ordinary provider timeouts retain the established provider_error
             # contract; an explicit caller deadline is an execution timeout.
-            if deadline_ms is not None and hard_deadline is not None and time.perf_counter() >= hard_deadline:
+            # The wall-clock check alone is not enough: on Windows/Python 3.11
+            # the loop timer can fire a fraction of a millisecond before the
+            # clock reaches ``hard_deadline``. A pass cut by the request's own
+            # budget records ``deadline_cut:`` explicitly, so use that too.
+            if (
+                deadline_ms is not None
+                and hard_deadline is not None
+                and (
+                    time.perf_counter() >= hard_deadline
+                    or any(w.startswith("deadline_cut:") for w in outcome.warnings)
+                )
+            ):
                 raise ProviderError(
                     "search deadline exceeded before any provider completed successfully",
                     code=ErrCode.TIMEOUT,
@@ -1277,27 +1288,30 @@ class SearchRouter:
         soft_timeout: float | None = None,
     ) -> list[Hit]:
         collected: list[Hit] = []
+        cut: list[str] = []
         deadline = time.monotonic() + soft_timeout if soft_timeout is not None else None
         for provider in providers:
             name = getattr(provider, "name", "?")
             timeout = self._provider_timeout(provider)
+            budget_limited = False
             if deadline is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
+                budget_limited = remaining <= timeout
                 timeout = min(timeout, remaining)
             p_start = time.perf_counter()
-            try:
-                raw = await asyncio.wait_for(
-                    provider.search(  # type: ignore[attr-defined]
-                        q,
-                        k=k,
-                        freshness=freshness,
-                        domains=domains,
-                        exclude_domains=exclude_domains,
-                    ),
-                    timeout=timeout,
+            inner = asyncio.ensure_future(
+                provider.search(  # type: ignore[attr-defined]
+                    q,
+                    k=k,
+                    freshness=freshness,
+                    domains=domains,
+                    exclude_domains=exclude_domains,
                 )
+            )
+            try:
+                raw = await asyncio.wait_for(inner, timeout=timeout)
                 hits = accept(raw)
                 self._mark_success(name)
                 outcome.providers.append(name)
@@ -1306,9 +1320,20 @@ class SearchRouter:
                 if len({h.url for h in collected}) >= k:
                     break
             except TimeoutError:
-                self._mark_failure(name)
+                duration_ms = (time.perf_counter() - p_start) * 1000
+                METRICS.record_provider_timing(name, duration_ms, status="timeout")
                 outcome.failures[name] = "timeout"
-                METRICS.record_provider_timing(name, (time.perf_counter() - p_start) * 1000, status="timeout")
+                if budget_limited and inner.cancelled():
+                    # ``wait_for`` cancelled the inner task: the request's own
+                    # budget cut this provider, not a provider-local timeout.
+                    # That is not provider-health evidence and the budget is
+                    # now spent, so do not start another provider. Checking the
+                    # cancellation rather than the wall clock keeps this true
+                    # on Windows/Python 3.11 where the loop timer can fire a
+                    # fraction of a millisecond before the deadline.
+                    cut.append(name)
+                    break
+                self._mark_failure(name)
             except WebLensError as e:
                 self._mark_failure(name)
                 outcome.failures[name] = str(e.code)
@@ -1317,6 +1342,10 @@ class SearchRouter:
                 self._mark_failure(name)
                 outcome.failures[name] = type(e).__name__
                 METRICS.record_provider_timing(name, (time.perf_counter() - p_start) * 1000, status=type(e).__name__)
+        if cut:
+            warning = "deadline_cut:" + ",".join(sorted(cut))
+            if warning not in outcome.warnings:
+                outcome.warnings.append(warning)
         return collected
 
     async def _supplement_pass(

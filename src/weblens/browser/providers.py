@@ -774,11 +774,13 @@ class OpenAICompatibleProvider:
                 if isinstance(feedback, dict) and feedback.get("blockReason"):
                     raise ProviderReplyError("provider blocked the prompt or response")
                 try:
-                    parts = data["candidates"][0]["content"]["parts"]
+                    gemini_parts = data["candidates"][0]["content"]["parts"]
                 except (KeyError, IndexError, TypeError):
-                    parts = None
-                if isinstance(parts, list):
-                    text = "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
+                    gemini_parts = None
+                if isinstance(gemini_parts, list):
+                    text = "".join(
+                        str(part.get("text") or "") for part in gemini_parts if isinstance(part, dict)
+                    )
                     if text:
                         return text
             raise ProviderReplyError("provider response did not contain a text part")

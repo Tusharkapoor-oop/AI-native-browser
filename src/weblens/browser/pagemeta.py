@@ -23,7 +23,7 @@ from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-from lxml import etree
+from lxml import etree  # type: ignore[attr-defined]
 from lxml import html as lxml_html
 
 from .redaction import is_secret_element

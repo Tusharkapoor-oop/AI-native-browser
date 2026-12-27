@@ -66,6 +66,27 @@ def _router(tmp_path, providers, **overrides) -> SearchRouter:
     return router
 
 
+class _EarlyTimerAsyncio:
+    """Delegate to asyncio but fire ``wait_for`` timers slightly early.
+
+    Windows/Python 3.11 can wake the loop a fraction of a millisecond before
+    the wall clock reaches the deadline. This shim makes that race
+    deterministic so tests can pin the contract.
+    """
+
+    def __init__(self, real, early: float):
+        self._real = real
+        self._early = early
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    async def wait_for(self, awaitable, timeout):
+        if timeout is not None and timeout > self._early * 2:
+            timeout = timeout - self._early
+        return await self._real.wait_for(awaitable, timeout)
+
+
 @pytest.mark.asyncio
 async def test_expansion_is_skipped_once_the_primary_pass_spends_the_budget(tmp_path):
     slow_a = DelayedProvider("ddg", [_hit("https://a.example/x", "kubernetes ingress controller")], delay=0.5)
@@ -458,3 +479,113 @@ async def test_fuse_merges_providers_in_configuration_order_regardless_of_comple
 
     assert [h.url for h in merged] == ["https://slow.example/x", "https://fast.example/x"]
     assert outcome.providers == ["ddg", "bing"]
+
+
+@pytest.mark.asyncio
+async def test_explicit_deadline_stays_timeout_when_the_loop_timer_fires_early(tmp_path, monkeypatch):
+    # A deadline cut by the request's own budget must report TIMEOUT even when
+    # the loop timer wakes a little before the wall clock reaches the deadline
+    # (observed on Windows/Python 3.11). The single-provider fallback path used
+    # to fall through to provider_error and also marked the provider unhealthy.
+    from weblens.search import router as router_module
+
+    monkeypatch.setattr(router_module, "asyncio", _EarlyTimerAsyncio(asyncio, 0.01))
+    provider = DelayedProvider("ddg", [_hit("https://a.example/x", "kubernetes ingress controller")], delay=0.5)
+    router = _router(tmp_path, [])
+    router._providers = [provider]  # type: ignore[list-item]
+
+    started_at = time.perf_counter()
+    with pytest.raises(WebLensError) as err:
+        await router.search("kubernetes ingress controller", k=5, budget_class="thorough", deadline_ms=75)
+    elapsed = time.perf_counter() - started_at
+
+    assert err.value.code == ErrCode.TIMEOUT
+    assert elapsed < 0.4, elapsed
+    assert len(provider.calls) == 1, provider.calls
+    assert router._provider_failures == {}
+
+
+@pytest.mark.asyncio
+async def test_fallback_budget_cut_is_recorded_as_deadline_cut_not_a_provider_failure(tmp_path):
+    provider = DelayedProvider("ddg", [_hit("https://a.example/x", "kubernetes ingress controller")], delay=0.5)
+    router = _router(tmp_path, [provider])
+    outcome = SearchOutcome(query="kubernetes ingress controller", used_query="kubernetes ingress controller", hits=[])
+
+    merged = await router._fallback(
+        "kubernetes ingress controller",
+        k=5,
+        freshness=None,
+        domains=None,
+        exclude_domains=None,
+        outcome=outcome,
+        accept=lambda hits: list(hits),
+        providers=[provider],
+        soft_timeout=0.05,
+    )
+
+    assert merged == []
+    assert outcome.failures == {"ddg": "timeout"}
+    assert any(w.startswith("deadline_cut:ddg") for w in outcome.warnings)
+    assert router._provider_failures == {}
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_fallback_deadline_cut_does_not_start_the_next_provider(tmp_path, monkeypatch):
+    from weblens.search import router as router_module
+
+    monkeypatch.setattr(router_module, "asyncio", _EarlyTimerAsyncio(asyncio, 0.01))
+    slow = DelayedProvider("ddg", [_hit("https://a.example/x", "kubernetes ingress controller")], delay=0.5)
+    spare = DelayedProvider("bing", [_hit("https://b.example/x", "kubernetes ingress controller")], delay=0.0)
+    router = _router(tmp_path, [slow, spare])
+    outcome = SearchOutcome(query="kubernetes ingress controller", used_query="kubernetes ingress controller", hits=[])
+
+    merged = await router._fallback(
+        "kubernetes ingress controller",
+        k=5,
+        freshness=None,
+        domains=None,
+        exclude_domains=None,
+        outcome=outcome,
+        accept=lambda hits: list(hits),
+        providers=[slow, spare],
+        soft_timeout=0.05,
+    )
+
+    assert merged == []
+    assert outcome.failures == {"ddg": "timeout"}
+    assert any(w.startswith("deadline_cut:ddg") for w in outcome.warnings)
+    assert spare.calls == [], spare.calls
+    assert router._provider_failures == {}
+
+
+@pytest.mark.asyncio
+async def test_fallback_provider_raised_timeout_under_budget_cap_is_a_real_failure(tmp_path):
+    # The request budget clamps the provider-local wait, but a provider that
+    # raises TimeoutError on its own is unhealthy; only cancellation of the
+    # inner task proves the deadline cut it.
+    class InstantTimeoutProvider(DelayedProvider):
+        async def search(self, query: str, **kwargs):
+            self.calls.append(query)
+            raise TimeoutError("provider-local timeout")
+
+    provider = InstantTimeoutProvider("ddg", [])
+    router = _router(tmp_path, [provider])
+    outcome = SearchOutcome(query="kubernetes ingress controller", used_query="kubernetes ingress controller", hits=[])
+
+    merged = await router._fallback(
+        "kubernetes ingress controller",
+        k=5,
+        freshness=None,
+        domains=None,
+        exclude_domains=None,
+        outcome=outcome,
+        accept=lambda hits: list(hits),
+        providers=[provider],
+        soft_timeout=1.0,
+    )
+
+    assert merged == []
+    assert outcome.failures == {"ddg": "timeout"}
+    assert not any(w.startswith("deadline_cut:") for w in outcome.warnings)
+    assert router._provider_failures.get("ddg") == 1
