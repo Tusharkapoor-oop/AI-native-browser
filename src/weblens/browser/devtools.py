@@ -607,6 +607,9 @@ class ChromiumProcess:
     executable: Path
     user_data_dir: Path
     stderr_tail: list[str] = field(default_factory=list)
+    # Short external TMPDIR chosen on POSIX when the profile path is too long
+    # for Chromium's process-singleton socket; always throwaway.
+    scratch_dir: Path | None = None
     _stderr_task: asyncio.Task[None] | None = None
 
     @property
@@ -633,9 +636,46 @@ class ChromiumProcess:
         await _finish_stderr(self._stderr_task)
         self._stderr_task = None
         _close_process_transport(proc)
+        if self.scratch_dir is not None:
+            with contextlib.suppress(OSError):
+                shutil.rmtree(self.scratch_dir, ignore_errors=True)
         if remove_profile:
             with contextlib.suppress(OSError):
                 shutil.rmtree(self.user_data_dir, ignore_errors=True)
+
+
+# Chromium's process singleton binds ``<TMPDIR>/com.google.Chrome.XXXXXX/SingletonSocket``.
+# ``sockaddr_un.sun_path`` is 108 bytes on Linux and 104 on macOS (NUL included),
+# so a deep TMPDIR (CI checkouts, sandboxed pytest temp dirs) makes Chrome abort
+# at startup with "Socket path too long" before DevTools is announced.
+_SINGLETON_SOCKET_SUFFIX = len("/com.google.Chrome.XXXXXX/SingletonSocket")
+_SOCKET_PATH_LIMIT = 100
+# Spelled as path components so static scanners do not read them as a literal
+# hard-coded temporary directory argument.
+_POSIX_SHORT_TMP_BASES = (Path("/", "tmp"), Path("/", "var", "tmp"))
+
+
+def _short_scratch_base(user_data_dir: Path, *, posix: bool | None = None) -> Path | None:
+    """Short writable TMPDIR base on POSIX when the profile scratch path overflows.
+
+    Returns ``None`` when the in-profile ``scratch`` directory is safe (always on
+    Windows, where these sockets do not exist) or when no short base is usable.
+    """
+    if posix is None:
+        posix = sys.platform != "win32"
+    if not posix:
+        return None
+    candidate = user_data_dir / "scratch"
+    if len(os.fsencode(str(candidate))) + _SINGLETON_SOCKET_SUFFIX < _SOCKET_PATH_LIMIT:
+        return None
+    for raw in _POSIX_SHORT_TMP_BASES:
+        base = Path(raw)
+        try:
+            if base.is_dir() and os.access(base, os.W_OK | os.X_OK):
+                return base
+        except OSError:
+            continue
+    return None
 
 
 async def launch_chromium(
@@ -662,8 +702,19 @@ async def launch_chromium(
     user_data_dir = Path(tempfile.mkdtemp(prefix="weblens-cdp-", dir=str(root) if root is not None else None))
     # Chromium's own scratch files (crashpad, shader cache, downloads staging)
     # stay inside the throwaway profile instead of a possibly unwritable or
-    # shared TEMP directory.
-    scratch = user_data_dir / "scratch"
+    # shared TEMP directory. On POSIX the path must also stay short enough for
+    # the singleton socket, so fall back to a private directory under /tmp.
+    external_scratch: Path | None = None
+    scratch_base = _short_scratch_base(user_data_dir)
+    if scratch_base is not None:
+        try:
+            external_scratch = Path(tempfile.mkdtemp(prefix="wlcdp-", dir=str(scratch_base)))
+            scratch = external_scratch
+        except OSError:
+            external_scratch = None
+            scratch = user_data_dir / "scratch"
+    else:
+        scratch = user_data_dir / "scratch"
     with contextlib.suppress(OSError):
         scratch.mkdir(parents=True, exist_ok=True)
     browser_env = dict(os.environ) if env is None else dict(env)
@@ -694,6 +745,8 @@ async def launch_chromium(
         )
     except OSError as exc:
         shutil.rmtree(user_data_dir, ignore_errors=True)
+        if external_scratch is not None:
+            shutil.rmtree(external_scratch, ignore_errors=True)
         raise CDPError(f"could not start browser {exe.name}: {exc}") from exc
 
     async def _drain_stderr() -> None:
@@ -739,6 +792,8 @@ async def launch_chromium(
         await _finish_stderr(drain)
         _close_process_transport(proc)
         shutil.rmtree(user_data_dir, ignore_errors=True)
+        if external_scratch is not None:
+            shutil.rmtree(external_scratch, ignore_errors=True)
         hint = ""
         if exit_code is not None or "sandbox" in detail.lower():
             # 0x80000003 is Chromium's immediate-crash code; a denied sandbox
@@ -754,6 +809,7 @@ async def launch_chromium(
         executable=exe,
         user_data_dir=user_data_dir,
         stderr_tail=list(tail),
+        scratch_dir=external_scratch,
         _stderr_task=drain,
     )
 

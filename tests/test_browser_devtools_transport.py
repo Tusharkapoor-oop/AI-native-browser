@@ -785,6 +785,189 @@ def test_launch_chromium_reports_spawn_errors_and_missing_devtools(
     assert list((tmp_path / "t2").glob("weblens-cdp-*")) == []
 
 
+def test_short_scratch_base_keeps_tmpdir_within_the_unix_socket_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows has no UNIX sockets, and a short profile path fits on POSIX.
+    assert devtools._short_scratch_base(Path("/tmp/profile"), posix=False) is None
+    assert devtools._short_scratch_base(Path("/tmp/profile"), posix=True) is None
+
+    # ``<profile>/scratch`` plus Chromium's singleton suffix just under the limit
+    # stays in the profile; one byte more must move TMPDIR to a short base.
+    fits_len = devtools._SOCKET_PATH_LIMIT - devtools._SINGLETON_SOCKET_SUFFIX - len("/scratch") - 1
+    fits = Path("/" + "x" * (fits_len - 1))
+    assert len(str(fits / "scratch")) + devtools._SINGLETON_SOCKET_SUFFIX == devtools._SOCKET_PATH_LIMIT - 1
+    assert devtools._short_scratch_base(fits, posix=True) is None
+    too_long = Path("/" + "x" * fits_len)
+
+    short = tmp_path / "short"
+    short.mkdir()
+    monkeypatch.setattr(devtools, "_POSIX_SHORT_TMP_BASES", (str(short),))
+    assert devtools._short_scratch_base(too_long, posix=True) == short
+
+    # No usable short base: keep the profile-local scratch directory.
+    monkeypatch.setattr(devtools, "_POSIX_SHORT_TMP_BASES", (str(tmp_path / "missing"),))
+    assert devtools._short_scratch_base(too_long, posix=True) is None
+
+
+def test_launch_chromium_uses_a_short_scratch_dir_when_the_profile_path_is_deep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exe = tmp_path / "fake-chrome.exe"
+    exe.write_bytes(b"not a browser")
+    short = tmp_path / "short"
+    short.mkdir()
+    monkeypatch.setattr(devtools, "_short_scratch_base", lambda _profile: short)
+
+    class _Stderr:
+        def __init__(self) -> None:
+            self.lines = [b"DevTools listening on ws://127.0.0.1:9222/devtools/browser/x\n"]
+
+        async def readline(self) -> bytes:
+            return self.lines.pop(0) if self.lines else b""
+
+    class _LiveProcess:
+        pid = 4321
+
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stderr = _Stderr()
+            self.terminated = False
+
+        async def wait(self) -> int:
+            while self.returncode is None:
+                await asyncio.sleep(0.01)
+            return self.returncode
+
+        def terminate(self) -> None:
+            self.terminated = True
+            self.returncode = 0
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+    proc = _LiveProcess()
+    seen: dict[str, object] = {}
+
+    async def spawning_exec(*args: object, **kwargs: object) -> object:
+        seen["args"] = args
+        seen["env"] = kwargs.get("env")
+        return proc
+
+    monkeypatch.setattr(devtools.asyncio, "create_subprocess_exec", spawning_exec)
+
+    async def scenario() -> tuple[Path, Path]:
+        launched = await launch_chromium(exe, temp_root=tmp_path / "t1", startup_timeout=2)
+        env = seen["env"]
+        assert isinstance(env, dict)
+        tmpdir = Path(str(env["TMPDIR"]))
+        scratch = launched.scratch_dir
+        assert scratch is not None
+        assert tmpdir == scratch
+        assert scratch.name.startswith("wlcdp-")
+        assert scratch.parent == short
+        assert env["TEMP"] == env["TMP"] == env["TMPDIR"] == str(scratch)
+        assert launched.user_data_dir.parent == tmp_path / "t1"
+        argv = [str(item) for item in seen["args"]]  # type: ignore[union-attr]
+        assert f"--user-data-dir={launched.user_data_dir}" in argv
+        assert launched.ws_url == "ws://127.0.0.1:9222/devtools/browser/x"
+        await launched.stop()
+        return launched.user_data_dir, scratch
+
+    profile, scratch = _run(scenario())
+    assert proc.terminated
+    assert not profile.exists()
+    assert not scratch.exists()
+
+
+def test_launch_chromium_cleans_an_external_scratch_dir_on_every_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exe = tmp_path / "fake-chrome.exe"
+    exe.write_bytes(b"not a browser")
+    short = tmp_path / "short"
+    short.mkdir()
+    monkeypatch.setattr(devtools, "_short_scratch_base", lambda _profile: short)
+
+    async def refusing_exec(*_args: object, **_kwargs: object) -> object:
+        raise OSError("privilege denied")
+
+    monkeypatch.setattr(devtools.asyncio, "create_subprocess_exec", refusing_exec)
+    with pytest.raises(CDPError, match="could not start browser"):
+        _run(launch_chromium(exe, temp_root=tmp_path / "t1", startup_timeout=1))
+    assert list(short.glob("wlcdp-*")) == []
+    assert list((tmp_path / "t1").glob("weblens-cdp-*")) == []
+
+    class _Stderr:
+        async def readline(self) -> bytes:
+            await asyncio.sleep(0.01)
+            return b""
+
+    class _DeadProcess:
+        pid = 1234
+        returncode: int | None = None
+
+        def __init__(self) -> None:
+            self.stderr = _Stderr()
+
+        async def wait(self) -> int:
+            await asyncio.sleep(0.02)
+            self.returncode = 0
+            return 0
+
+        def terminate(self) -> None:
+            self.returncode = 0
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+    dead = _DeadProcess()
+
+    async def exiting_exec(*_args: object, **_kwargs: object) -> object:
+        return dead
+
+    monkeypatch.setattr(devtools.asyncio, "create_subprocess_exec", exiting_exec)
+    with pytest.raises(CDPError, match="browser did not expose DevTools"):
+        _run(launch_chromium(exe, temp_root=tmp_path / "t2", startup_timeout=0.3))
+    assert list(short.glob("wlcdp-*")) == []
+    assert list((tmp_path / "t2").glob("weblens-cdp-*")) == []
+
+
+def test_launch_chromium_keeps_the_profile_scratch_when_the_short_base_is_unusable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exe = tmp_path / "fake-chrome.exe"
+    exe.write_bytes(b"not a browser")
+    short = tmp_path / "short"
+    short.mkdir()
+    monkeypatch.setattr(devtools, "_short_scratch_base", lambda _profile: short)
+    real_mkdtemp = devtools.tempfile.mkdtemp
+    calls = {"n": 0}
+
+    def flaky_mkdtemp(*args: object, **kwargs: object) -> str:
+        calls["n"] += 1
+        if calls["n"] == 2:  # the profile succeeds; the short scratch dir does not
+            raise OSError("disk full")
+        return real_mkdtemp(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(devtools.tempfile, "mkdtemp", flaky_mkdtemp)
+    seen: dict[str, object] = {}
+
+    async def refusing_exec(*_args: object, **kwargs: object) -> object:
+        seen["env"] = kwargs.get("env")
+        raise OSError("privilege denied")
+
+    monkeypatch.setattr(devtools.asyncio, "create_subprocess_exec", refusing_exec)
+    with pytest.raises(CDPError, match="could not start browser"):
+        _run(launch_chromium(exe, temp_root=tmp_path / "t1", startup_timeout=1))
+    env = seen["env"]
+    assert isinstance(env, dict)
+    tmpdir = Path(str(env["TMPDIR"]))
+    assert tmpdir.name == "scratch"
+    assert tmpdir.parent.parent == tmp_path / "t1"
+    assert list(short.glob("wlcdp-*")) == []
+
+
 def test_browser_candidates_covers_macos_linux_and_unreadable_roots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

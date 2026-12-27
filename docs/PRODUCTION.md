@@ -29,8 +29,8 @@ fresh-install smoke job.
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings (re-run at this revision) |
 | Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 97 source files; pyright 0 errors, 0 warnings (re-run at this revision on the Python 3.11.18 venv with `lxml` 6.2.1 and `pymupdf` 1.28.2, the CI matrix toolchain) |
 | Static security | `py -3.13 -m bandit -r src/weblens -ll -q` (Python 3.13.15, Bandit 1.9.4; the project's Python 3.14 venv hangs at Bandit import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) - re-run at this revision |
-| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider --cov=weblens --cov-report=term-missing` | in a writable copy of the export on Python 3.11.18 (uv CPython 3.11.18, the CI matrix version; `pyright` 1.1.414, `mypy` 2.5.0, `lxml` 6.2.1, `pymupdf` 1.28.2 installed) → **2300 passed, 24 skipped, 1 warning in 416.42s** (includes coverage instrumentation), exit 0, re-run at this revision after the own-DevTools/CDP/native engine additions and the third fix pass (previous revision: 2189 collected on Python 3.14 → 2167 passed, 22 skipped, 149 warnings in 182.01s; earlier revision: 2182 collected → 2160 passed, 22 skipped, 145 warnings in 131.86s without coverage) (the one warning is the urllib3 SOCKS `DependencyWarning` in this Windows venv; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
-| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term-missing --cov-fail-under=90 -p no:cacheprovider` | pass on Python 3.11.18 in a writable copy of the export at this revision: **90.79%** (19,845 statements, 1,828 missing), exit 0, gate 90% reached (previous revision: 91.94%, 17,473 statements, 1,409 missing; earlier: 91.93%, 17,383 statements, 1,402 missing) |
+| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider --cov=weblens --cov-report=term-missing` | in a writable copy of the export on Python 3.11.18 (uv CPython 3.11.18, the CI matrix version; `pyright` 1.1.414, `mypy` 2.5.0, `lxml` 6.2.1, `pymupdf` 1.28.2 installed) → **2304 passed, 24 skipped, 1 warning in 343.84s** (includes coverage instrumentation), exit 0, re-run at this revision after the own-DevTools/CDP/native engine additions and the third fix pass (previous revision: 2300 passed, 24 skipped, 1 warning in 416.42s with coverage 90.79%; earlier revision: 2189 collected on Python 3.14 → 2167 passed, 22 skipped, 149 warnings in 182.01s; earlier: 2182 collected → 2160 passed, 22 skipped, 145 warnings in 131.86s without coverage) (the one warning is the urllib3 SOCKS `DependencyWarning` in this Windows venv; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
+| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term-missing --cov-fail-under=90 -p no:cacheprovider` | pass on Python 3.11.18 in a writable copy of the export at this revision: **90.79%** (19,881 statements, 1,831 missing), exit 0, gate 90% reached (previous revision: 90.79%, 19,845 statements, 1,828 missing; earlier: 91.94%, 17,473 statements, 1,409 missing; earlier: 91.93%, 17,383 statements, 1,402 missing) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py tests/test_browser_dashboard_live.py -o addopts=""` | 20 passed, 2 warnings in 65.71s in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), re-run at this revision with the settle probe active, including all six adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting, `$generichide` and `$specifichide` toggles, popup abort + close) and the real-dashboard UI flow. A clean rerun with no leftover browser processes passed all 20 as well (19 + `test_browser_optional.py`, exit 0; one earlier run had a timing failure in `test_expired_approval_is_refused_in_the_real_browser` that passed in isolation and in this clean rerun) |
 | Packaging | `uv build` (hatchling) in a clean writable copy of the export | `ai_native_browser-0.3.0.tar.gz` (248 files, 1,775,219 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (103 entries, 1,423,705 bytes) |
 | Fresh install | `uv venv --python 3.13` + `uv pip install <wheel>` in a writable temp dir | import ok, `weblens --version` → `weblens 0.3.0`; `weblens setup --help` documents the one-command setup; `weblens skills` lists 19 skills (`--category browser --json` → 15); `weblens skills browser_extract_structured_data` names `browser_find`, `browser_wait`, `browser_extract`, `browser_act` and `[REDACTED]`; `browser_agent_goal` names the model `answer` and `WEBLENS_LLM_PROMPT_FORMAT`; `OpenAICompatibleProvider().prompt_format` defaults to `text` and `from_env` reads `WEBLENS_LLM_PROMPT_FORMAT=json`; `parse_final_answer('{"done": true, "answer": "$45"}')` → `$45`; `weblens agent "<goal>"` without `WEBLENS_LLM_*` exits 2 with the "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL ... and WEBLENS_LLM_MODEL" message, and with `WEBLENS_LLM_PROMPT_FORMAT=xml` exits 1 with `status=failed` and `invalid LLM configuration: prompt_format must be 'json' or 'text'`; `weblens doctor` reports `ok=true`/exit 0 with the browser agent off (fresh default) and `ok=false`/exit 1 with `WEBLENS_BROWSER_AGENT_ENABLED=true` because Playwright/Chromium are absent from that venv; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` requests, allows `example.com/app.js`. On the rebuilt wheel, the installed-wheel `weblens tray` quickstart smoke was re-run and passed 21/21; the Explorer-launched real-desktop run passed 26/28, with only the two UI-Automation DOM assertions failing because Edge 159 exposed browser chrome but not page content over UIA (the app window itself rendered the dashboard; see the tray section) |
@@ -576,14 +576,43 @@ four matrix jobs (plus a Bandit high finding once the type step passes):
   `accept_key` now calls `hashlib.sha1(..., usedforsecurity=False)` for the
   RFC 6455 `Sec-WebSocket-Accept` digest instead of relying on a `# noqa`
   comment that Bandit does not honour.
+- **POSIX browser TMPDIR stays inside the UNIX-socket path limit**
+  (`browser/devtools.py`): CI run `52107135521` (the commit above) passed both
+  Windows jobs and the wheel/Chromium jobs, but both `ubuntu-latest` jobs
+  failed the six live DevTools-engine tests with
+  `FATAL:chrome/browser/process_singleton_posix.cc:315] Socket path too long`.
+  Chromium binds its process-singleton socket at
+  `<TMPDIR>/com.google.Chrome.XXXXXX/SingletonSocket`, and
+  `sockaddr_un.sun_path` is only 108 bytes on Linux (104 on macOS), while the
+  browser's `TMPDIR` pointed at the deep profile-local `scratch` directory
+  (`/home/runner/work/.../pytest-0/test_.../weblens-cdp-*/scratch`). On the
+  failing Linux job the six aborted live tests also cost enough coverage to
+  miss the 90% gate (89.94% on Python 3.13; 90.01% on 3.11 with the test
+  failures still failing the job). `launch_chromium` now calls
+  `_short_scratch_base`: on POSIX, when `<profile>/scratch` plus Chromium's
+  singleton suffix would reach the socket-path limit (conservatively 100
+  bytes), it creates a private `wlcdp-*` directory under `/tmp` (then
+  `/var/tmp`) for `TEMP`/`TMP`/`TMPDIR`; the profile itself is unchanged.
+  `ChromiumProcess` records that external directory as `scratch_dir` and
+  removes it on `stop()` and on both launch-failure paths (it is always
+  throwaway, even with `remove_profile=False`). Windows and short paths keep
+  the in-profile `scratch` directory. Tests
+  (`tests/test_browser_devtools_transport.py`):
+  `test_short_scratch_base_keeps_tmpdir_within_the_unix_socket_limit`,
+  `test_launch_chromium_uses_a_short_scratch_dir_when_the_profile_path_is_deep`,
+  `test_launch_chromium_cleans_an_external_scratch_dir_on_every_failure`, and
+  `test_launch_chromium_keeps_the_profile_scratch_when_the_short_base_is_unusable`.
 
 Gates re-run on the full export working tree at this revision (Python 3.11.18
 venv, `lxml` 6.2.1, `pymupdf` 1.28.2): `ruff check src tests benchmarks` pass
 (0 findings), `mypy src/weblens` pass (97 source files, 0 issues), `pyright src`
 0 errors/0 warnings, `py -3.13 -m bandit -r src/weblens -ll -q` exit 0 (Bandit
 1.9.4), `git diff --check` clean; full offline suite + coverage on the writable
-copy: **2300 passed, 24 skipped, 1 warning in 416.42s**, coverage **90.79%**
-(19,845 statements, 1,828 missing), exit 0.
+copy: **2304 passed, 24 skipped, 1 warning in 343.84s**, coverage **90.79%**
+(19,881 statements, 1,831 missing), exit 0. The six live DevTools-engine tests
+also passed locally on Windows in the Python 3.11.18 snapshot (40 passed in
+`tests/test_browser_devtools_engine.py`), and `tests/test_browser_devtools_transport.py`
+passed 31/31.
 
 ## Known limits and deferred work
 
