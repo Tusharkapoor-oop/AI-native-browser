@@ -88,7 +88,16 @@ class BrowserEgressProxy:
         if task is not None:
             self._tasks.add(task)
         try:
-            method, target, headers = await asyncio.wait_for(self._read_head(reader), self.s.read_timeout_s)
+            try:
+                method, target, headers = await asyncio.wait_for(self._read_head(reader), self.s.read_timeout_s)
+            except TimeoutError:
+                # An idle connection that never sent a request must be closed
+                # without any response.  Chromium keeps preconnected proxy
+                # sockets around and may reuse one at any moment; writing a
+                # 504 here can race a late request, and the browser would then
+                # take that error page as the response to the request (seen as
+                # a flaky navigation on slow CI runners).
+                return
             if method == "CONNECT":
                 await self._connect(reader, writer, target)
             else:
@@ -300,15 +309,22 @@ class BrowserEgressProxy:
         )
 
     async def _pipe(self, source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+        cancelled = False
         try:
             while data := await source.read(_READ_CHUNK):
                 sink.write(data)
                 await sink.drain()
         except (ConnectionError, OSError, asyncio.IncompleteReadError):
             pass
+        except asyncio.CancelledError:
+            # The request timed out (or the proxy is closing): do not half-close
+            # the sink, or a following error response could never be written.
+            cancelled = True
+            raise
         finally:
-            with contextlib.suppress(Exception):
-                sink.write_eof()
+            if not cancelled:
+                with contextlib.suppress(Exception):
+                    sink.write_eof()
 
     async def _send_error(self, writer: asyncio.StreamWriter, status: int, reason: str) -> None:
         if writer.is_closing():

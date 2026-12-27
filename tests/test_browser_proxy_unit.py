@@ -6,6 +6,7 @@ These tests avoid binding ports and do not require a real upstream server.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 
 import pytest
 
@@ -272,19 +273,82 @@ async def test_handle_bad_request(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_handle_timeout_on_read(monkeypatch):
-    proxy = bp.BrowserEgressProxy(Settings(allow_private_networks=True, read_timeout_s=0.001))
+async def test_handle_idle_read_timeout_closes_without_a_response():
+    """An idle preconnected socket must be closed, never answered with a 504.
+
+    Chromium keeps spare proxy connections open and can send a navigation on
+    one at the same moment the proxy's read timeout fires.  If the proxy wrote
+    ``504 Gateway Timeout`` on the idle socket, the browser consumed that stale
+    error page as the response to the new request.
+    """
+    proxy = bp.BrowserEgressProxy(Settings(allow_private_networks=True, read_timeout_s=0.05))
     await proxy.start()
     try:
         port = int(proxy.url.rsplit(":", 1)[1])
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        # Do not send anything so readuntil times out.
+        # Send nothing so reading the request head times out.
+        await asyncio.sleep(0.15)
+        # A late request written on the same (now closed) socket must not be
+        # answered with an HTTP error; the client only sees the closed pipe.
+        with contextlib.suppress(ConnectionError, OSError):
+            writer.write(f"GET http://127.0.0.1:{port}/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+            await writer.drain()
+        response = await asyncio.wait_for(reader.read(), 5)
+        writer.close()
+        await writer.wait_closed()
+        assert response == b""
+    finally:
+        await proxy.close()
+
+
+@pytest.mark.asyncio
+async def test_handle_read_timeout_after_partial_head_closes_without_a_response():
+    proxy = bp.BrowserEgressProxy(Settings(allow_private_networks=True, read_timeout_s=0.05))
+    await proxy.start()
+    try:
+        port = int(proxy.url.rsplit(":", 1)[1])
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET http://127.0.0.1/ HTTP/1.1\r\nHost: 127.0.0.1\r\n")
+        await writer.drain()
+        response = await asyncio.wait_for(reader.read(), 5)
+        writer.close()
+        await writer.wait_closed()
+        assert response == b""
+    finally:
+        await proxy.close()
+
+
+@pytest.mark.asyncio
+async def test_forward_timeout_after_request_head_still_returns_504():
+    """A request that was actually received may still be answered with 504."""
+
+    async def stall(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        # Hold the response open until the proxy gives up and closes upstream.
+        await reader.read()
+        writer.close()
+
+    target = await asyncio.start_server(stall, "127.0.0.1", 0)
+    target_port = int(target.sockets[0].getsockname()[1])
+    proxy = bp.BrowserEgressProxy(
+        Settings(allow_private_networks=True, read_timeout_s=2, connect_timeout_s=2, total_timeout_s=0.1)
+    )
+    await proxy.start()
+    try:
+        port = int(proxy.url.rsplit(":", 1)[1])
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(
+            f"GET http://127.0.0.1:{target_port}/slow HTTP/1.1\r\nHost: 127.0.0.1:{target_port}\r\n\r\n".encode()
+        )
+        await writer.drain()
         response = await asyncio.wait_for(reader.read(), 5)
         writer.close()
         await writer.wait_closed()
         assert response.startswith(b"HTTP/1.1 504 Gateway Timeout")
     finally:
         await proxy.close()
+        target.close()
+        await target.wait_closed()
 
 
 @pytest.mark.asyncio
