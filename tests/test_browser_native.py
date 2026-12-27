@@ -487,3 +487,76 @@ def test_native_capabilities_shape() -> None:
     assert caps["engine"] == "native"
     assert caps["screenshot"] is False
     assert json.dumps(caps)  # JSON-serialisable for create_session / doctor
+
+
+async def test_observe_cache_returns_independent_observations() -> None:
+    engine = NativeEngine(_settings())
+    page = NativePage(
+        url="https://example.com/page",
+        html=HTML_PAGE,
+        generation=1,
+        document_id="doc-1",
+        allowed_domains=["example.com"],
+    )
+    first = await engine.observe(page, max_chars=2000)
+    second = await engine.observe(page, max_chars=2000)
+    assert first is not second
+    assert first.text == second.text
+    assert first.dom_hash == second.dom_hash
+    assert first.elements == second.elements
+
+    # The runtime annotates observations in place; mutating one must not leak
+    # into the cached copy used by the next view.
+    first.warnings.append("mutated")
+    first.injection.append("mutated")
+    if first.elements:
+        first.elements[0]["name"] = "mutated"
+    third = await engine.observe(page, max_chars=2000)
+    assert "mutated" not in third.warnings
+    assert "mutated" not in third.injection
+    assert third.elements == second.elements
+
+    # A different text budget is a different observation.
+    long_page = NativePage(
+        url="https://example.com/long",
+        html=HTML_PAGE.replace(
+            "<p>Some readable body text about examples.</p>",
+            "<p>" + "Long paragraph words. " * 60 + "</p>",
+        ),
+        generation=1,
+        document_id="doc-long",
+        allowed_domains=["example.com"],
+    )
+    big = await engine.observe(long_page, max_chars=2000)
+    short = await engine.observe(long_page, max_chars=200)
+    assert len(short.text) <= 200
+    assert short.text != big.text
+    assert short is not big
+
+
+async def test_observe_cache_invalidates_when_document_changes() -> None:
+    engine = NativeEngine(_settings())
+    page = NativePage(
+        url="https://example.com/page",
+        html=HTML_PAGE,
+        generation=1,
+        document_id="doc-1",
+        allowed_domains=["example.com"],
+    )
+    before = await engine.observe(page, max_chars=2000)
+
+    # A real navigation bumps generation and swaps the HTML.
+    page.html = HTML_PAGE.replace("Main heading", "Second heading")
+    page.generation = 2
+    page.document_id = "doc-2"
+    after = await engine.observe(page, max_chars=2000)
+    assert after.dom_hash != before.dom_hash
+    assert after.generation == 2
+    assert after.document_id == "doc-2"
+    assert "Second heading" in after.text
+
+    # Even a direct HTML swap without a generation bump is detected by digest.
+    page.html = HTML_PAGE.replace("Next page", "Other link")
+    direct = await engine.observe(page, max_chars=2000)
+    assert direct.dom_hash != after.dom_hash
+    assert any(item.get("name") == "Other link" for item in direct.elements)

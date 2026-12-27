@@ -23,12 +23,13 @@ returns the server HTML and warns via the normal ``static_shell`` route.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from cssselect import GenericTranslator, SelectorError
-from lxml import etree  # type: ignore[attr-defined]
-from lxml import html as lxml_html
+
+from .pagemeta import parse_document
 
 MAX_HTML_CHARS = 4_000_000
 MAX_OUTPUT_CHARS = 20_000
@@ -106,15 +107,13 @@ class MarkdownError(ValueError):
 
 
 def _document(html_text: str) -> Any:
-    if not isinstance(html_text, str):
-        return None
-    sample = html_text[:MAX_HTML_CHARS]
-    if not sample.strip():
-        return None
-    try:
-        return lxml_html.document_fromstring(sample)
-    except (etree.ParserError, ValueError, TypeError):
-        return None
+    # Shares the parsed-document LRU with the other read-only page views.
+    return parse_document(html_text)
+
+
+@lru_cache(maxsize=256)
+def _css_to_xpath(raw: str) -> str:
+    return str(GenericTranslator().css_to_xpath(raw))
 
 
 def _compile_selector(selector: str) -> str:
@@ -124,7 +123,7 @@ def _compile_selector(selector: str) -> str:
     if len(raw) > MAX_SELECTOR_CHARS:
         raise MarkdownError(f"selector exceeds {MAX_SELECTOR_CHARS} characters")
     try:
-        return str(GenericTranslator().css_to_xpath(raw))
+        return _css_to_xpath(raw)
     except SelectorError as exc:
         raise MarkdownError(f"invalid CSS selector: {raw!r}") from exc
 
@@ -425,6 +424,22 @@ def _main_node(doc: Any) -> Any:
     best = body
     best_score = -1.0
     seen = 0
+    # Visible text is the expensive part of scoring: without a cache every
+    # candidate block re-walks each nested anchor/paragraph, which turns deep
+    # pages into O(n^2) work. Hold the node proxy alongside its text so the
+    # id-keyed cache stays valid under lxml's proxy reuse.
+    text_cache: dict[int, tuple[Any, str]] = {}
+
+    def visible(node: Any, limit: int = 300_000) -> str:
+        key = id(node)
+        hit = text_cache.get(key)
+        if hit is not None and hit[0] is node:
+            text = hit[1]
+        else:
+            text = _visible_text(node)
+            text_cache[key] = (node, text)
+        return text[:limit]
+
     for element in body.iter():
         seen += 1
         if seen > _MAX_MAIN_ELEMENTS:
@@ -441,12 +456,12 @@ def _main_node(doc: Any) -> Any:
                 str(element.get("role") or ""),
             ]
         ).lower()
-        text = _visible_text(element)
+        text = visible(element)
         if len(text) < 120:
             continue
-        link_chars = sum(len(_visible_text(a, 2000)) for a in element.iter("a"))
+        link_chars = sum(len(visible(a, 2000)) for a in element.iter("a"))
         link_density = min(1.0, link_chars / max(1, len(text)))
-        paragraphs = sum(1 for p in element.iter("p") if len(_visible_text(p, 4000)) >= 40)
+        paragraphs = sum(1 for p in element.iter("p") if len(visible(p, 4000)) >= 40)
         sentences = text.count(". ") + text.count("! ") + text.count("? ")
         score = len(text) * (1.0 - min(0.85, link_density))
         score += paragraphs * 90.0 + min(sentences, 80) * 6.0

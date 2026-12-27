@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urljoin
 
@@ -74,6 +75,11 @@ def _bounded(value: str, limit: int = MAX_TEXT_CHARS) -> str:
     return value if len(value) <= limit else value[:limit]
 
 
+@lru_cache(maxsize=512)
+def _css_to_xpath(raw: str) -> str:
+    return str(GenericTranslator().css_to_xpath(raw))
+
+
 def _compile_selector(selector: str) -> str:
     raw = str(selector or "").strip()
     if not raw:
@@ -81,7 +87,7 @@ def _compile_selector(selector: str) -> str:
     if len(raw) > MAX_SELECTOR_CHARS:
         raise ExtractionSchemaError(f"selector exceeds {MAX_SELECTOR_CHARS} characters")
     try:
-        return str(GenericTranslator().css_to_xpath(raw))
+        return _css_to_xpath(raw)
     except SelectorError as exc:
         raise ExtractionSchemaError(f"invalid CSS selector: {raw!r}") from exc
 

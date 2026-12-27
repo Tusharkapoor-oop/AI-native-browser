@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -36,6 +37,7 @@ __all__ = [
     "extract_metadata",
     "extract_tables",
     "page_tree",
+    "parse_document",
     "select_html",
     "tables_to_csv",
 ]
@@ -45,19 +47,47 @@ _MAX_SELECTOR_CHARS = 300
 _MAX_MICRODATA_VISITS = 600
 _DROP_TEXT_TAGS = frozenset({"script", "style", "noscript", "template", "svg", "canvas"})
 _LANDMARK_TAGS = frozenset({"header", "nav", "main", "footer", "aside", "article", "section", "dialog"})
+# Parsing one document is shared by every read-only view (metadata, links,
+# tables, tree, forms, markdown, ...). Caching a few small parsed trees avoids
+# re-parsing the same HTML for each view; callers treat the tree as read-only
+# (nothing in this module mutates it), and large inputs bypass the cache so a
+# multi-megabyte document cannot pin memory.
+_PARSE_CACHE_MAX_CHARS = 1_000_000
+_PARSE_CACHE_SIZE = 3
 
 
-def _document(html_text: str) -> Any:
-    """Parse HTML into an lxml tree, or ``None`` when there is nothing usable."""
+def _parse_document(sample: str) -> Any:
+    try:
+        return lxml_html.document_fromstring(sample)
+    except (etree.ParserError, ValueError, TypeError):
+        return None
+
+
+@lru_cache(maxsize=_PARSE_CACHE_SIZE)
+def _parse_document_cached(sample: str) -> Any:
+    return _parse_document(sample)
+
+
+def parse_document(html_text: str) -> Any:
+    """Parse HTML into a shared, read-only lxml tree (or ``None``).
+
+    Small documents are cached by exact HTML text: repeated read-only views of
+    the same page (and the markdown renderer) reuse one parse. Never mutate the
+    returned tree - it may be handed to another view.
+    """
     if not isinstance(html_text, str):
         return None
     sample = html_text[:_MAX_HTML_CHARS]
     if not sample.strip():
         return None
-    try:
-        return lxml_html.document_fromstring(sample)
-    except (etree.ParserError, ValueError, TypeError):
-        return None
+    if len(sample) <= _PARSE_CACHE_MAX_CHARS:
+        return _parse_document_cached(sample)
+    return _parse_document(sample)
+
+
+def _document(html_text: str) -> Any:
+    """Parse HTML into an lxml tree, or ``None`` when there is nothing usable."""
+    return parse_document(html_text)
 
 
 def _clean(value: Any, limit: int) -> str:
@@ -67,6 +97,11 @@ def _clean(value: Any, limit: int) -> str:
     return text[: max(0, limit - 3)] + "..."
 
 
+@lru_cache(maxsize=256)
+def _css_to_xpath(raw: str) -> str:
+    return str(GenericTranslator().css_to_xpath(raw))
+
+
 def _compile_selector(selector: str) -> str:
     raw = str(selector or "").strip()
     if not raw:
@@ -74,7 +109,7 @@ def _compile_selector(selector: str) -> str:
     if len(raw) > _MAX_SELECTOR_CHARS:
         raise ValueError(f"selector exceeds {_MAX_SELECTOR_CHARS} characters")
     try:
-        return str(GenericTranslator().css_to_xpath(raw))
+        return _css_to_xpath(raw)
     except SelectorError as exc:
         raise ValueError(f"invalid CSS selector: {raw!r}") from exc
 
@@ -97,19 +132,25 @@ def _node_text(node: Any, limit: int) -> str:
         return ""
     parts: list[str] = []
     budget = limit * 4
+    total = 0
 
     def walk(element: Any) -> None:
-        if sum(len(part) for part in parts) > budget:
+        nonlocal total
+        if total > budget:
             return
         tag = str(element.tag or "").lower() if isinstance(element.tag, str) else ""
         if tag in _DROP_TEXT_TAGS:
             return
         if element.text:
-            parts.append(str(element.text))
+            text = str(element.text)
+            parts.append(text)
+            total += len(text)
         for child in element:
             walk(child)
             if child.tail:
-                parts.append(str(child.tail))
+                tail = str(child.tail)
+                parts.append(tail)
+                total += len(tail)
 
     walk(node)
     return _clean(" ".join(parts), limit)
@@ -408,19 +449,21 @@ def extract_links(html_text: str, url: str = "", *, limit: int = 100, selector: 
     roots = _scope(doc, selector)
     base_host = _host(url)
     seen: set[str] = set()
-    # Hold the lxml proxies themselves: ``id(anchor)`` is not an identity key
-    # because lxml frees a proxy as soon as it is unreferenced and the next
-    # element can reuse the same memory address, silently dropping links.
-    seen_nodes: list[Any] = []
+    # Map id -> proxy and keep the proxy alive: lxml frees a proxy as soon as
+    # it is unreferenced and the next element can reuse the same memory
+    # address, so the held reference is what makes ``is`` a valid identity
+    # test. A dict makes the check O(1) instead of scanning a list per anchor.
+    seen_nodes: dict[int, Any] = {}
     links: list[dict[str, Any]] = []
     truncated = False
     total = 0
     for root in roots:
         anchors = root.iter("a") if hasattr(root, "iter") else ()
         for anchor in anchors:
-            if any(anchor is node for node in seen_nodes):
+            key = id(anchor)
+            if seen_nodes.get(key) is anchor:
                 continue
-            seen_nodes.append(anchor)
+            seen_nodes[key] = anchor
             href = _absolute(url, str(anchor.get("href") or ""))
             if not href:
                 continue
@@ -527,13 +570,14 @@ def extract_tables(
     truncated = False
     max_cols = 12
     # Keep the proxies alive and compare with ``is``; see extract_links above.
-    seen_tables: list[Any] = []
+    seen_tables: dict[int, Any] = {}
     for root in roots:
         candidates = root.iter("table") if hasattr(root, "iter") else ()
         for table in candidates:
-            if any(table is node for node in seen_tables):
+            table_key = id(table)
+            if seen_tables.get(table_key) is table:
                 continue
-            seen_tables.append(table)
+            seen_tables[table_key] = table
             role = str(table.get("role") or "").strip().lower()
             if role in {"presentation", "none"}:
                 continue

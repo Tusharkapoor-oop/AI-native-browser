@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from weblens.agent_browser.policy import ActionPolicy
-from weblens.agent_browser.snapshot import build_snapshot
+from weblens.agent_browser.snapshot import build_snapshot, document_title
 
 PAGE = """<html><head><title>Test Page</title><script>var x=1;</script></head>
 <body>
@@ -102,3 +102,42 @@ def test_policy_enter_press_is_treated_as_submit():
     policy = ActionPolicy(allow_mutation=False)
     decision = policy.check_action("press", target_name="Enter")
     assert decision.requires_approval
+
+
+def test_snapshot_keeps_explicit_roles_on_non_candidate_tags():
+    # Non-interactive tags are skipped for speed, but an explicit ARIA role on
+    # any tag still contributes an element.
+    html = (
+        "<html><body>"
+        "<div role='button'>Custom button</div>"
+        "<h1>Heading not listed</h1>"
+        "<img src='/a.png' alt='Picture'>"
+        "<a href='/x'>Link</a>"
+        "</body></html>"
+    )
+    s = build_snapshot(html, "https://example.com/")
+    names = {(e.role, e.name) for e in s.elements}
+    assert ("button", "Custom button") in names
+    assert ("link", "Link") in names
+    assert all(role not in {"heading", "image"} for role, _ in names)
+
+
+def test_snapshot_sibling_selectors_use_nth_of_type_for_repeated_tags():
+    html = (
+        "<html><body>"
+        "<div class='row'><span>one</span><span>two</span>"
+        "<a href='/a'>First</a><a href='/b'>Second</a></div>"
+        "<div class='row'><span>three</span></div>"
+        "</body></html>"
+    )
+    s = build_snapshot(html, "https://example.com/")
+    by_name = {e.name: e.selector for e in s.elements}
+    assert by_name["First"].endswith("a:nth-of-type(1)")
+    assert by_name["Second"].endswith("a:nth-of-type(2)")
+
+
+def test_document_title_matches_snapshot_title():
+    html = "<html><head><title>  A  Title </title></head><body><p>Body</p></body></html>"
+    assert document_title(html) == build_snapshot(html, "https://example.com/").title == "A Title"
+    assert document_title("") == ""
+    assert document_title("<not html") == ""
