@@ -104,9 +104,14 @@ markdown`), CSV tables with span expansion, selector-scoped links/HTML/tables,
 richer metadata (icons, feeds, dates, JSON-LD, schema.org microdata) and a
 nested/mapping extraction schema with `all`/`list`, regex substitution and
 Markdown fields. The scraping views are timed per engine on local fixtures in
-`benchmarks/results/2026-12-27_scraping_benchmark.json` (all fixture checks
-pass 10/10 on native, devtools and Chromium; view cost is 15-25 ms on the
-article and navigation dominates). Remaining items, in priority order:
+`benchmarks/results/2026-12-27_scraping_benchmark.json` and, after the
+document-probe/caching optimization pass,
+`benchmarks/results/2026-12-27_scraping_benchmark_optimized.json` (all fixture
+checks pass 10/10 on native, devtools and Chromium; p50 on native article
+markdown fell 19.1 -> 1.2 ms, 200-card extract 216.5 -> 13.8 ms, large
+markdown 223.4 -> 16.4 ms, article navigation 36.8 -> 5.3 ms; devtools and
+Chromium views also dropped to single-digit ms / ~20 ms, but their navigation
+is still dominated by the real browser). Remaining items, in priority order:
 
 - **Multi-tab / iframe / upload / download tools.** Sessions own one page and
   one isolated context today. Add only with the same lease/approval/allowlist

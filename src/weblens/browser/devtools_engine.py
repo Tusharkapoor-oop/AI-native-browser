@@ -786,9 +786,13 @@ class DevToolsEngine:
                 return None
             await asyncio.sleep(0.05)
 
-    async def observe(self, page: DevToolsPage, *, max_chars: int = 8000) -> PageObservation:
-        from ..agent_browser.snapshot import build_snapshot
+    async def _sync_document(self, page: DevToolsPage) -> tuple[str, str, tuple[str, str, str] | None]:
+        """Capture the live document and reconcile generation accounting.
 
+        Returns ``(html, live_title, live_read)``. Shared by ``observe`` and
+        the lightweight ``observe_document`` probe so both advance document
+        identity, settle and apply cosmetic rules identically.
+        """
         html = ""
         live_title = ""
         read = await self._capture_document(page)
@@ -845,6 +849,12 @@ class DevToolsEngine:
                     page.accounted_url = fresh_url
                     break
                 live_url = fresh_url
+        return html, live_title, read
+
+    async def observe(self, page: DevToolsPage, *, max_chars: int = 8000) -> PageObservation:
+        from ..agent_browser.snapshot import build_snapshot
+
+        html, live_title, read = await self._sync_document(page)
         snap = build_snapshot(html, page.url, max_tokens=max(200, max_chars // 4), rendered=True)
         title = str(snap.title or "") or live_title
         if not title and read is None:
@@ -879,6 +889,42 @@ class DevToolsEngine:
             challenge=challenge,
             challenge_vendor=vendor,
             warnings=list(snap.warnings),
+            rendered=True,
+        )
+
+    async def observe_document(self, page: DevToolsPage, *, max_chars: int = 8000) -> PageObservation:
+        """Document-only observation for read-only scrape views.
+
+        Same live capture and accounting as ``observe`` but skips the reader
+        text and element snapshot those views never consume. Any challenge
+        marker falls back to the exact full ``observe``.
+        """
+        from ..agent_browser.snapshot import document_title
+
+        html, live_title, read = await self._sync_document(page)
+        title = document_title(html) or live_title
+        if not title and read is None:
+            with contextlib.suppress(Exception):
+                raw_title = await self._evaluate(page, "document.title")
+                title = str(raw_title or "")
+        if engine_module._may_be_challenge(html, page.url, title):
+            return await self.observe(page, max_chars=max_chars)
+        digest_fn = getattr(engine_module, "_digest", None)
+        dom_hash = str(digest_fn(html)) if callable(digest_fn) else ""
+        page.title = title
+        page.html = html or page.html
+        page.dom_hash = dom_hash
+        return PageObservation(
+            url=page.url,
+            title=title,
+            text="",
+            elements=[],
+            document_id=page.document_id,
+            generation=page.generation,
+            dom_hash=dom_hash,
+            challenge=False,
+            challenge_vendor="",
+            warnings=[],
             rendered=True,
         )
 

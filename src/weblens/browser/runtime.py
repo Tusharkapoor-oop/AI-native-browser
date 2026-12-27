@@ -1574,7 +1574,7 @@ class BrowserRuntime:
             if session.closed:
                 raise BrowserSessionClosed(f"browser session {session_id!r} is no longer open", code=None)
             session.last_used = self._clock()
-            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            observation = await self._inspect_document(session)
             self._verify_landing(session, observation)
             annotated = self._annotate(observation)
             if annotated.challenge:
@@ -1750,6 +1750,22 @@ class BrowserRuntime:
                 )
             return data
 
+    async def _inspect_document(self, session: _Session) -> PageObservation:
+        """Observation for paths that only need URL, title and challenge state.
+
+        Adapters that implement ``observe_document`` skip the readability text
+        and element snapshot (both unused by document views and extraction);
+        anything else falls back to a full ``observe``. Challenge verdicts are
+        identical: the probe defers to ``observe`` on any candidate marker.
+        """
+        probe = cast(
+            "Callable[..., Any] | None",
+            getattr(self.adapter, "observe_document", None),
+        )
+        if callable(probe):
+            return await probe(session.page, max_chars=self._max_text())
+        return await self.adapter.observe(session.page, max_chars=self._max_text())
+
     async def _read_document(
         self,
         tenant: str,
@@ -1780,7 +1796,7 @@ class BrowserRuntime:
             if session.closed:
                 raise BrowserSessionClosed(f"browser session {session_id!r} is no longer open", code=None)
             session.last_used = self._clock()
-            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            observation = await self._inspect_document(session)
             self._verify_landing(session, observation)
             annotated = self._annotate(observation)
             if annotated.challenge:

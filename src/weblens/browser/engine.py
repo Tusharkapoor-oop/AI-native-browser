@@ -20,6 +20,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
+from html import unescape as _unescape_html
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -590,6 +591,79 @@ def _vendor_from_haystack(haystack: str) -> str:
         if any(marker in haystack for marker in markers):
             return vendor
     return _GENERIC_CHALLENGE_VENDOR
+
+
+# Whitespace runs collapsed when comparing candidate marker streams: the
+# reader text normalises whitespace this way, so the prefilter must too.
+_CHALLENGE_WS = re.compile(r"\s+")
+
+# Every marker the exact detector or the raw-HTML check can match. Used only
+# as a fast *candidate* prefilter for read-only document views: a hit runs the
+# exact detector, a miss proves it could not have matched.
+_CHALLENGE_CANDIDATE_MARKERS = tuple(
+    dict.fromkeys(
+        (
+            *_CHALLENGE_MARKERS,
+            *_LOCALIZED_CHALLENGE_MARKERS,
+            *_HTML_CHALLENGE_MARKERS,
+            _WEAK_CHALLENGE_MARKER,
+        )
+    )
+)
+
+
+def _may_be_challenge(html: str, url: str = "", title: str = "") -> bool:
+    """Cheap superset check for challenge detection (``False`` is conclusive).
+
+    The exact detector reads the URL, the title and the reader text, then
+    falls back to strong markers in the raw HTML. Every one of those strings is
+    derived from the document itself, so when no candidate marker appears in
+    the URL/title, the raw HTML, the entity-decoded HTML or the decoded element
+    text stream, the exact detector cannot match either. A ``True`` result is
+    only a hint: the caller must run the exact detector to decide.
+
+    Read-only document views (markdown, links, tables, ...) need the challenge
+    verdict but not the reader text or element list, so they use this to skip
+    the full snapshot build for ordinary pages.
+    """
+    if detect_challenge("", url, title):
+        return True
+    if _detect_challenge_in_html(html):
+        return True
+    if not html:
+        return False
+    markers = _CHALLENGE_CANDIDATE_MARKERS
+    raw = _normalise_challenge_text(html)
+    if any(marker in raw for marker in markers):
+        return True
+    try:
+        from .pagemeta import parse_document
+
+        root = parse_document(html)
+    except Exception:
+        root = None
+    if root is None:
+        # Unparseable HTML has no DOM stream; the exact detector has no reader
+        # text either, but an entity-encoded marker could still exist.
+        decoded = _normalise_challenge_text(_unescape_html(html))
+        return any(marker in decoded for marker in markers)
+    parts = list(root.itertext())
+    joined = " ".join(parts)
+    # The reader text joins element text with spaces and collapses runs of
+    # whitespace, so test the raw concatenation, the space-joined stream and
+    # the collapsed stream: each is a superset of what the detector can read.
+    streams = (
+        _normalise_challenge_text("".join(parts)),
+        _normalise_challenge_text(joined),
+        _normalise_challenge_text(_CHALLENGE_WS.sub(" ", joined)),
+    )
+    for text_stream in streams:
+        if any(marker in text_stream for marker in markers):
+            return True
+    # The exact detector checks ``title + "\n" + text``; a marker could be
+    # split across that boundary when the live title differs from <title>.
+    combined = _normalise_challenge_text(_CHALLENGE_WS.sub(" ", f"{title} {joined}"))
+    return any(marker in combined for marker in markers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1462,6 +1536,43 @@ class BrowserEngine:
             challenge=challenge,
             challenge_vendor=vendor,
             warnings=list(snap.warnings),
+        )
+
+    async def observe_document(self, page: Any, *, max_chars: int = 8000) -> PageObservation:
+        """Lightweight observation for read-only document views.
+
+        Returns the same URL, title, document identity and challenge verdict
+        as ``observe`` without building the reader text or element snapshot,
+        which those views never use. Falls back to ``observe`` whenever a
+        challenge marker is present so the exact detector decides.
+        """
+        from ..agent_browser.snapshot import document_title
+
+        html = ""
+        with contextlib.suppress(Exception):
+            html = await page.content()
+        state = getattr(page, "_weblens_state", {}) or {}
+        current_url = str(getattr(page, "url", "") or "")
+        if isinstance(state, dict) and state.get("url") != current_url:
+            # Same generation accounting as ``observe``: a click, form post or
+            # script redirect that moved the URL is a new document.
+            state["generation"] = int(state.get("generation", 0)) + 1
+            state["document_id"] = f"doc-{state['generation']}"
+            state["url"] = current_url
+            await self._apply_site_cosmetic(page, current_url)
+        title = document_title(html)
+        if _may_be_challenge(html, current_url, title):
+            return await self.observe(page, max_chars=max_chars)
+        return PageObservation(
+            url=page.url,
+            title=title,
+            text="",
+            elements=[],
+            document_id=str(state.get("document_id", "doc-1")),
+            generation=int(state.get("generation", 0)),
+            dom_hash=_digest(html),
+            challenge=False,
+            challenge_vendor="",
         )
 
     async def extract(self, page: Any, schema: dict[str, Any], *, base_url: str = "") -> dict[str, Any]:

@@ -17,6 +17,7 @@ so it can be unit-tested and replayed.
 from __future__ import annotations
 
 import re
+from typing import Any
 from urllib.parse import urljoin
 
 from lxml import html as lxml_html
@@ -63,6 +64,13 @@ _ROLE_BY_TAG = {
     "dialog": "dialog",
     "iframe": "iframe",
 }
+
+# Tags whose implicit role can be interactive or structural. Any other tag is
+# only inspected when it carries an explicit ``role`` attribute; skipping the
+# rest of a large DOM here removes most of the element-scan work.
+_CANDIDATE_TAGS = frozenset(
+    {"a", "button", "select", "textarea", "option", "form", "table", "dialog", "iframe", "input"}
+)
 
 _ROLE_BY_INPUT_TYPE = {
     "text": "textbox",
@@ -157,10 +165,97 @@ def _collapse(text: str) -> str:
     return _WS.sub(" ", text or "").strip()
 
 
-def _selector_for(el: lxml_html.HtmlElement) -> str:
+def document_title(html_text: str) -> str:
+    """Read the ``<title>`` the way ``build_snapshot`` does, without the rest.
+
+    Used by the native loader and by the lightweight document probe, which
+    need the title but not the reader text or element scan. It reuses the
+    read-only document parse cache so a following markdown/pagemeta view of
+    the same HTML does not parse the document a second time.
+    """
+    if not (html_text or "").strip():
+        return ""
+    try:
+        from ..browser.pagemeta import parse_document
+
+        root = parse_document(html_text)
+    except Exception:
+        root = None
+    if root is None:
+        return ""
+    return _collapse(root.findtext(".//title") or "")
+
+
+_SELECTOR_ID = re.compile(r"[A-Za-z0-9_\-]+")
+
+
+def _sibling_position_uncached(parent: Any, node: Any, tag: str) -> tuple[int, bool]:
+    """(1-based same-tag index, whether >1 same-tag sibling) without a cache.
+
+    Walks adjacent siblings with ``getprevious``/``getnext`` so a large parent
+    is not re-materialised as a full child list for every candidate. Trees that
+    do not support those calls (test doubles) fall back to the child scan.
+    """
+    getprevious = getattr(node, "getprevious", None)
+    getnext = getattr(node, "getnext", None)
+    if callable(getprevious) and callable(getnext):
+        before = 0
+        sibling: Any = getprevious()
+        while sibling is not None:
+            if isinstance(sibling.tag, str) and sibling.tag == tag:
+                before += 1
+            sibling = sibling.getprevious()
+        has_after = False
+        sibling = getnext()
+        while sibling is not None:
+            if isinstance(sibling.tag, str) and sibling.tag == tag:
+                has_after = True
+                break
+            sibling = sibling.getnext()
+        return before + 1, bool(before or has_after)
+    siblings = [c for c in parent if isinstance(c.tag, str) and c.tag == tag]
+    if len(siblings) > 1:
+        try:
+            return siblings.index(node) + 1, True
+        except ValueError:
+            return 1, True
+    return 1, False
+
+
+def _sibling_position(parent: Any, node: Any, tag: str, cache: dict[Any, Any]) -> tuple[int, bool]:
+    """Cached same-tag sibling position for one snapshot build.
+
+    Selector generation runs once per actionable element; on list-heavy pages
+    the repeated sibling scans over the same parent dominated the build. One
+    pass per parent records every child's position for all tags.
+    """
+    info = cache.get(parent)
+    if info is None:
+        counts: dict[str, int] = {}
+        positions: dict[tuple[Any, str], int] = {}
+        for child in parent:
+            child_tag = child.tag if isinstance(child.tag, str) else ""
+            if not child_tag:
+                continue
+            count = counts.get(child_tag, 0) + 1
+            counts[child_tag] = count
+            positions[(child, child_tag)] = count
+        info = (counts, positions)
+        cache[parent] = info
+    counts, positions = info
+    multiple = counts.get(tag, 1) > 1
+    index = positions.get((node, tag))
+    if index is None:
+        if multiple:
+            return _sibling_position_uncached(parent, node, tag)
+        return 1, False
+    return index, multiple
+
+
+def _selector_for(el: lxml_html.HtmlElement, sibling_cache: dict[Any, Any] | None = None) -> str:
     """Short, deterministic CSS selector: id, then a tag+index chain."""
     el_id = (el.get("id") or "").strip()
-    if el_id and re.fullmatch(r"[A-Za-z0-9_\-]+", el_id):
+    if el_id and _SELECTOR_ID.fullmatch(el_id):
         return f"#{el_id}"
     parts: list[str] = []
     node: lxml_html.HtmlElement | None = el
@@ -173,15 +268,11 @@ def _selector_for(el: lxml_html.HtmlElement) -> str:
         if parent is None:
             parts.append(tag)
             break
-        siblings = [c for c in parent if isinstance(c.tag, str) and c.tag == tag]
-        if len(siblings) > 1:
-            try:
-                idx = siblings.index(node) + 1
-            except ValueError:
-                idx = 1
-            parts.append(f"{tag}:nth-of-type({idx})")
+        if sibling_cache is not None:
+            index, multiple = _sibling_position(parent, node, tag, sibling_cache)
         else:
-            parts.append(tag)
+            index, multiple = _sibling_position_uncached(parent, node, tag)
+        parts.append(f"{tag}:nth-of-type({index})" if multiple else tag)
         node = parent
         depth += 1
     return " > ".join(reversed(parts)) if parts else "body"
@@ -203,11 +294,14 @@ def _is_hidden(el: lxml_html.HtmlElement) -> bool:
     while node is not None:
         if node.get("hidden") is not None:
             return True
-        if (node.get("aria-hidden") or "").strip().lower() == "true":
+        aria_hidden = node.get("aria-hidden")
+        if aria_hidden is not None and aria_hidden.strip().lower() == "true":
             return True
-        style = (node.get("style") or "").lower().replace(" ", "")
-        if "display:none" in style or "visibility:hidden" in style:
-            return True
+        style = node.get("style")
+        if style:
+            normalized = style.lower().replace(" ", "")
+            if "display:none" in normalized or "visibility:hidden" in normalized:
+                return True
         parent = node.getparent()
         node = parent if isinstance(parent, lxml_html.HtmlElement) else None
     return False
@@ -330,10 +424,13 @@ def build_snapshot(
     links = 0
     idx = 0
     used_tokens = 0
+    sibling_cache: dict[Any, Any] = {}
     for el in root.iter():
         if not isinstance(el.tag, str):
             continue
         tag = el.tag
+        if el.get("role") is None and tag not in _CANDIDATE_TAGS:
+            continue
         role = _role_for(el)
         is_interactive = role in _INTERACTIVE_ROLES
         is_structural = role in {"form", "table", "dialog", "iframe"}
@@ -398,7 +495,7 @@ def build_snapshot(
             checked=checked,
             disabled=True if disabled else None,
             options=options,
-            selector=_selector_for(el),
+            selector=_selector_for(el, sibling_cache),
         )
         cost = count_tokens(name) + count_tokens(element.selector) + 4
         if used_tokens + cost > element_budget or len(snapshot.elements) >= max_elements:

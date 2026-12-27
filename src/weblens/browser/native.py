@@ -35,7 +35,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import hashlib
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -51,6 +53,7 @@ from .engine import (
     ActionKind,
     PageObservation,
     _detect_challenge_in_html,
+    _may_be_challenge,
     classify_challenge_vendor,
     detect_challenge,
     host_allowed,
@@ -130,6 +133,13 @@ class NativeEngine:
         }
         self._client: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
+        # Building an observation parses the document and runs the readability
+        # extractor (~15 ms small page, ~150 ms large page). A static document
+        # cannot change between reads, so repeated views reuse it keyed by the
+        # exact document identity (generation, URL, HTML digest, text budget).
+        # Callers get a deep copy because the runtime annotates observations in
+        # place (injection flags, URL/element redaction).
+        self._observe_cache: OrderedDict[tuple[Any, ...], PageObservation] = OrderedDict()
 
     # -- capability reporting --------------------------------------------------
 
@@ -304,10 +314,11 @@ class NativeEngine:
         page.document_id = f"doc-{page.generation}"
         page.title = ""
         with contextlib.suppress(Exception):
-            from ..agent_browser.snapshot import build_snapshot
+            from ..agent_browser.snapshot import document_title
 
-            snap = build_snapshot(page.html, page.url, max_tokens=200, rendered=False)
-            page.title = snap.title
+            # Only the title is needed here; the full snapshot is built lazily
+            # by ``observe`` when a caller actually asks for text/elements.
+            page.title = document_title(page.html)
 
     # -- BrowserAdapter --------------------------------------------------------
 
@@ -335,6 +346,12 @@ class NativeEngine:
         from ..agent_browser.snapshot import build_snapshot
 
         html = page.html or ""
+        dom_hash = _digest(html)
+        cache_key = (page.generation, page.url, dom_hash, max_chars, tuple(page.warnings))
+        cached = self._observe_cache.get(cache_key)
+        if cached is not None:
+            self._observe_cache.move_to_end(cache_key)
+            return copy.deepcopy(cached)
         snap = build_snapshot(html, page.url, max_tokens=max(200, max_chars // 4), rendered=False)
         text = (snap.text or "")[:max_chars]
         challenge = detect_challenge(text, page.url, snap.title) or _detect_challenge_in_html(html)
@@ -346,17 +363,47 @@ class NativeEngine:
         warnings = list(snap.warnings) + list(page.warnings)
         if not challenge and not snap.elements and len(text.strip()) < 40 and "<script" in html.lower():
             warnings.append("static_shell: little text without JavaScript; a rendering backend may be needed")
-        return PageObservation(
+        observation = PageObservation(
             url=page.url,
             title=snap.title,
             text=text,
             elements=[e.model_dump() for e in snap.elements],
             document_id=page.document_id,
             generation=page.generation,
-            dom_hash=_digest(html),
+            dom_hash=dom_hash,
             challenge=challenge,
             challenge_vendor=vendor,
             warnings=warnings,
+            rendered=False,
+        )
+        self._observe_cache[cache_key] = observation
+        if len(self._observe_cache) > 8:
+            self._observe_cache.popitem(last=False)
+        return copy.deepcopy(observation)
+
+    async def observe_document(self, page: NativePage, *, max_chars: int = 8000) -> PageObservation:
+        """Document-only observation used by the read-only scrape views.
+
+        Skips the readability text and element scan they never read. A page
+        carrying any challenge marker falls back to the exact full ``observe``.
+        """
+        from ..agent_browser.snapshot import document_title
+
+        html = page.html or ""
+        title = document_title(html)
+        if _may_be_challenge(html, page.url, title):
+            return await self.observe(page, max_chars=max_chars)
+        return PageObservation(
+            url=page.url,
+            title=title,
+            text="",
+            elements=[],
+            document_id=page.document_id,
+            generation=page.generation,
+            dom_hash=_digest(html),
+            challenge=False,
+            challenge_vendor="",
+            warnings=list(page.warnings),
             rendered=False,
         )
 

@@ -1096,15 +1096,22 @@ one warm-up discarded, adblock disabled, tokens = 0):
 
 | engine | article navigate p50 ms | article markdown p50 ms | 200-card extract p50 ms | large markdown p50 ms |
 | --- | --- | --- | --- | --- |
-| native | 36.8 | 19.1 | 216.5 | 223.4 |
-| devtools | 475.8 | 22.6 | 249.7 | 219.3 |
-| chromium | 930.2 | 24.5 | 202.4 | 212.8 |
+| native | 5.3 | 1.2 | 13.8 | 16.4 |
+| devtools | 368.8 | 6.3 | 16.3 | 20.5 |
+| chromium | 904.3 | 9.9 | 18.4 | 22.2 |
 
-Results: `weblens/benchmarks/results/2026-12-27_scraping_benchmark.{json,md}`;
-full table and limits in `docs/MEASUREMENTS.md`. View cost is almost
-engine-independent because the same lxml helpers run on the captured HTML;
-navigation dominates. Fixture assertions only, not a conformance score and not
-a comparison against another product.
+Results: baseline `weblens/benchmarks/results/2026-12-27_scraping_benchmark.{json,md}`
+and after the optimization pass
+`weblens/benchmarks/results/2026-12-27_scraping_benchmark_optimized.{json,md}`
+(pre-optimization: native 36.8 / 19.1 / 216.5 / 223.4; devtools 475.8 / 22.6 /
+249.7 / 219.3; chromium 930.2 / 24.5 / 202.4 / 212.8). Read-only views and
+`extract` now use a lightweight document probe that skips the readability
+snapshot they never consume and still defers to the exact full challenge
+detector on any marker; the native loader reads only `<title>`; selector
+sibling positions, parsed documents, CSS-to-XPath translations and markdown
+block scores are cached with bounded LRUs. Full table and limits in
+`docs/MEASUREMENTS.md`. Fixture assertions only, one machine, not a conformance
+score and not a comparison against another product.
 
 ## Code map
 

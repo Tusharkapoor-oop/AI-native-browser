@@ -354,6 +354,58 @@ Honest reading:
   run). The 20,000-character Markdown cap means the large-page row measures
   bounded rendering, not full-document throughput.
 
+### Optimization pass: document probe and shared parse/selector caches
+
+A second run of the same harness on the same fixtures
+(`2026-12-27T16:59Z`, Windows 11, CPython 3.14.0, Playwright 1.65.3, 10 runs
+per scenario per engine, warm-up discarded, adblock disabled, tokens = 0;
+every arm 10/10 runs ok, every fixture check passed 10/10, output sizes
+identical to the baseline) measured the speed-up pass:
+
+- read-only views and `extract` observe the document through a lightweight
+  probe (`observe_document`) that skips the readability text and element
+  snapshot they never read and defers to the exact full `observe` whenever a
+  challenge candidate marker is present, so challenge verdicts are identical;
+- snapshot selector generation caches per-parent sibling positions and skips
+  non-interactive, non-structural tags (same selectors and elements);
+- the native loader reads only `<title>` instead of building a full snapshot;
+- parsed documents, CSS-to-XPath translations (pagemeta/markdown/extract),
+  native observations and markdown block scoring are cached with bounded
+  LRUs, so one lxml parse serves every view of an unchanged document.
+
+| engine | scenario | view | baseline p50 ms | optimized p50 ms | speedup | nav baseline -> optimized ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| native | article | markdown | 19.1 | 1.2 | 15.9x | 36.8 -> 5.3 |
+| native | article | links | 16.9 | 0.7 | 24.1x | 36.8 -> 5.3 |
+| native | article | metadata | 18.4 | 1.1 | 16.7x | 36.8 -> 5.3 |
+| native | article | tables CSV | 17.8 | 0.9 | 19.8x | 36.8 -> 5.3 |
+| native | catalog | extract (200 cards) | 216.5 | 13.8 | 15.7x | 298.2 -> 12.7 |
+| native | large | markdown (capped 20k) | 223.4 | 16.4 | 13.6x | 345.2 -> 18.5 |
+| devtools | article | markdown | 22.6 | 6.3 | 3.6x | 475.8 -> 368.8 |
+| devtools | catalog | extract (200 cards) | 249.7 | 16.3 | 15.3x | 624.0 -> 392.1 |
+| devtools | large | markdown (capped 20k) | 219.3 | 20.5 | 10.7x | 647.9 -> 402.8 |
+| chromium | article | markdown | 24.5 | 9.9 | 2.5x | 930.2 -> 904.3 |
+| chromium | catalog | extract (200 cards) | 202.4 | 18.4 | 11.0x | 1032.0 -> 877.4 |
+| chromium | large | markdown (capped 20k) | 212.8 | 22.2 | 9.6x | 1064.0 -> 883.1 |
+
+Cold first navigate: native 1651.2 -> 1455.3 ms, devtools 448.6 -> 383.8 ms,
+chromium 1059.4 -> 1017.7 ms. Full 39-row table:
+[`benchmarks/results/2026-12-27_scraping_benchmark_optimized.json`](../benchmarks/results/2026-12-27_scraping_benchmark_optimized.json).
+
+Honest reading:
+
+- The two runs are separate wall-clock samples on one Windows machine; the
+  baseline was recorded while other local runs shared the machine. Treat the
+  multipliers as same-harness before/after on these fixtures, not a guarantee.
+- The speed-up combines the whole pass (document probe, selector cache, shared
+  parse cache, markdown block cache). The largest gains come from not building
+  the readability snapshot for read-only views and from parsing an unchanged
+  document once instead of once per view.
+- Browser-backed arms still pay a few milliseconds of browser round-trip per
+  view, and their navigation (369-904 ms) is dominated by the real browser.
+  No other product was run and `native` executes no JavaScript, so this is not
+  a claim of being the fastest scraper in general.
+
 ## MCP conformance run
 
 `@modelcontextprotocol/conformance` 0.1.16 (active suite) was run against
