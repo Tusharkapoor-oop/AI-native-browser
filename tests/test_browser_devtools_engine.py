@@ -1,4 +1,4 @@
-﻿"""Tests for WebLens' zero-Playwright live engine (``browser_backend="devtools"``).
+"""Tests for WebLens' zero-Playwright live engine (``browser_backend="devtools"``).
 
 Two layers:
 
@@ -508,10 +508,7 @@ def test_extract_and_content_fall_back_to_the_last_html_without_a_connection(tmp
     async def scenario() -> None:
         engine = _unit_engine(tmp_path)
         page = _page(engine, url="https://example.com/article")
-        page.html = (
-            "<html><body><article><h1>Headline</h1>"
-            "<a id='more' href='/more'>More</a></article></body></html>"
-        )
+        page.html = "<html><body><article><h1>Headline</h1><a id='more' href='/more'>More</a></article></body></html>"
         assert "Headline" in await engine.content(page)
         result = await engine.extract(
             page,
@@ -628,9 +625,7 @@ def test_optional_capabilities_round_trip_and_fail_soft(tmp_path: Path) -> None:
     _run(scenario())
 
 
-def test_ensure_stops_the_process_when_launch_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ensure_stops_the_process_when_launch_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario() -> None:
         engine = _unit_engine(tmp_path)
         monkeypatch.setattr("weblens.browser.devtools_engine.find_browser", lambda _explicit="": "/bin/chrome")
@@ -677,9 +672,7 @@ def test_new_page_cleans_up_when_the_browser_refuses_a_session(tmp_path: Path) -
     _run(scenario())
 
 
-def test_act_reports_stale_and_invalid_targets(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_act_reports_stale_and_invalid_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario() -> None:
         engine = _unit_engine(tmp_path)
         page = _page(engine)
@@ -863,9 +856,7 @@ def test_enforce_landing_and_resolve_target_guard_stale_actions(
     _run(scenario())
 
 
-def test_act_delegates_navigation_history_and_reload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_act_delegates_navigation_history_and_reload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def scenario() -> None:
         engine = _unit_engine(tmp_path)
         page = _page(engine)
@@ -1068,9 +1059,7 @@ def _live_settings(tmp_path: Path, **overrides: Any) -> Settings:
 
 
 @live
-def test_devtools_engine_drives_a_real_browser_end_to_end(
-    origin: tuple[str, type[_Handler]], tmp_path: Path
-) -> None:
+def test_devtools_engine_drives_a_real_browser_end_to_end(origin: tuple[str, type[_Handler]], tmp_path: Path) -> None:
     base, _handler = origin
 
     async def go() -> dict[str, Any]:

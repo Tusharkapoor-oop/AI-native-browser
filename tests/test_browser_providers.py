@@ -951,7 +951,9 @@ async def test_ollama_and_cohere_wire_bodies() -> None:
         return _wire_reply("cohere", '{"kind":"back"}')
 
     for name in ("ollama", "cohere"):
-        adapter = _provider(handler, provider=name, base_url="http://127.0.0.1:11434" if name == "ollama" else "https://api.cohere.com")
+        adapter = _provider(
+            handler, provider=name, base_url="http://127.0.0.1:11434" if name == "ollama" else "https://api.cohere.com"
+        )
         try:
             decision = await adapter.decide(_context())
             assert decision is not None and decision.kind == "back"

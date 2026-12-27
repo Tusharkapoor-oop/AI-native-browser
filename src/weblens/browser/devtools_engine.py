@@ -1,4 +1,4 @@
-﻿"""WebLens' own live browsing engine: raw DevTools Protocol, no Playwright.
+"""WebLens' own live browsing engine: raw DevTools Protocol, no Playwright.
 
 ``browser_backend="devtools"`` drives a real Chrome/Chromium/Edge that WebLens
 launches itself through :mod:`weblens.browser.devtools` (stdlib WebSocket +

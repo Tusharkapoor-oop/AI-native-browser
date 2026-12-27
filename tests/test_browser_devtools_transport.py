@@ -1,4 +1,4 @@
-﻿"""Deterministic tests for WebLens' stdlib DevTools transport.
+"""Deterministic tests for WebLens' stdlib DevTools transport.
 
 No browser and no network: an in-process ``asyncio`` server speaks the
 RFC 6455 handshake and DevTools JSON-RPC back to :mod:`weblens.browser.devtools`.
@@ -701,9 +701,7 @@ def test_cdp_connection_ignores_unknown_replies_and_malformed_events() -> None:
 
             conn.add_handler("Test.event", slow)
             # A handler whose predicate rejects the event leaves wait_for pending.
-            waiter = asyncio.create_task(
-                conn.wait_for("Test.event", predicate=lambda p: p.get("n") == 99, timeout=0.2)
-            )
+            waiter = asyncio.create_task(conn.wait_for("Test.event", predicate=lambda p: p.get("n") == 99, timeout=0.2))
             assert await conn.send("Events.fire", timeout=2) == {}
             with pytest.raises(CDPTimeoutError, match="Test.event"):
                 await waiter

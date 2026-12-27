@@ -1,4 +1,4 @@
-﻿"""Native Chrome DevTools Protocol transport for WebLens' own live engine.
+"""Native Chrome DevTools Protocol transport for WebLens' own live engine.
 
 WebLens usually drives Chromium through Playwright (a Node driver plus a
 patched browser download). The governed runtime does not actually need a test
@@ -745,8 +745,7 @@ async def launch_chromium(
             if not sandbox or exit_code in (0x80000003, -2147483645):
                 hint = " (this environment may deny the Chromium sandbox helper; retry with sandbox=False)"
         raise CDPError(
-            f"browser did not expose DevTools within {startup_timeout:.0f}s "
-            f"(exit={exit_code}): {detail}{hint}"
+            f"browser did not expose DevTools within {startup_timeout:.0f}s (exit={exit_code}): {detail}{hint}"
         )
     return ChromiumProcess(
         process=proc,
