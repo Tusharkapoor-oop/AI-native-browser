@@ -10,7 +10,13 @@ from .decision import (
     ScriptedProvider,
     run_decision_loop,
 )
-from .engine import ActionKind, BrowserEngine, FakeBrowserEngine, VerificationPredicate
+from .engine import (
+    ActionKind,
+    BrowserEngine,
+    FakeBrowserEngine,
+    VerificationPredicate,
+    build_browser_adapter,
+)
 from .journal import TaskJournal
 from .providers import (
     OpenAICompatibleProvider,
@@ -39,6 +45,7 @@ __all__ = [
     "ScriptedProvider",
     "TaskJournal",
     "VerificationPredicate",
+    "build_browser_adapter",
     "build_decision_messages",
     "collect_browser_readiness",
     "cosmetic_init_script",

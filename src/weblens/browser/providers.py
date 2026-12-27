@@ -35,6 +35,8 @@ from .decision import Decision, DecisionContext
 
 __all__ = [
     "OpenAICompatibleProvider",
+    "PROVIDER_PRESETS",
+    "WIRE_FORMATS",
     "build_decision_messages",
     "parse_decision_json",
     "parse_final_answer",
@@ -48,6 +50,35 @@ _MAX_TEXT_CHARS = 6000
 _MAX_ELEMENTS_CHARS = 6000
 _MAX_ANSWER_CHARS = 2000
 _PROMPT_FORMATS = ("json", "text")
+# Wire protocols this adapter can speak. ``openai`` and ``azure`` share the
+# chat-completions body; the others each have a distinct request/response shape
+# (and auth header), just like the dedicated providers in dedicated browser
+# engines. Every wire produces the same decision JSON contract, so the loops,
+# parsing and governance around them are shared.
+WIRE_FORMATS = ("openai", "azure", "anthropic", "gemini", "ollama", "cohere")
+# Named presets: provider name -> (wire format, default base URL). Names that
+# speak the OpenAI chat-completions wire (OpenRouter, Groq, Mistral, local
+# servers) need no special code path, only a default base URL.
+PROVIDER_PRESETS: dict[str, tuple[str, str]] = {
+    "openai": ("openai", "https://api.openai.com/v1"),
+    "openai-compatible": ("openai", "http://127.0.0.1:11434/v1"),
+    "local": ("openai", "http://127.0.0.1:11434/v1"),
+    "vllm": ("openai", "http://127.0.0.1:8000/v1"),
+    "lmstudio": ("openai", "http://127.0.0.1:1234/v1"),
+    "llamacpp": ("openai", "http://127.0.0.1:8080/v1"),
+    "openrouter": ("openai", "https://openrouter.ai/api/v1"),
+    "groq": ("openai", "https://api.groq.com/openai/v1"),
+    "mistral": ("openai", "https://api.mistral.ai/v1"),
+    "ollama": ("ollama", "http://127.0.0.1:11434"),
+    "anthropic": ("anthropic", "https://api.anthropic.com"),
+    "claude": ("anthropic", "https://api.anthropic.com"),
+    "gemini": ("gemini", "https://generativelanguage.googleapis.com"),
+    "google": ("gemini", "https://generativelanguage.googleapis.com"),
+    "azure": ("azure", ""),
+    "azure-openai": ("azure", ""),
+    "cohere": ("cohere", "https://api.cohere.com"),
+}
+_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 _RESERVED_BODY_KEYS = frozenset({"model", "messages", "stream", "temperature", "max_tokens"})
 _PREDICATE_FIELDS = ("text_contains", "url_contains", "selector_present")
@@ -483,9 +514,12 @@ class OpenAICompatibleProvider:
     def __init__(
         self,
         *,
-        base_url: str = "http://127.0.0.1:11434/v1",
+        base_url: str = "",
         model: str = "llama3.1",
         api_key: str | None = None,
+        wire_format: str | None = None,
+        provider: str = "",
+        api_version: str = "",
         timeout_s: float = 30.0,
         max_retries: int = 2,
         retry_backoff_s: float = 0.25,
@@ -498,7 +532,26 @@ class OpenAICompatibleProvider:
         client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        provider_name = str(provider or "").strip().lower()
+        preset = PROVIDER_PRESETS.get(provider_name)
+        resolved_format = (
+            str(wire_format or (preset[0] if preset else provider_name) or "openai").strip().lower()
+        )
+        if resolved_format not in WIRE_FORMATS:
+            raise ValueError(
+                f"wire_format must be one of {', '.join(WIRE_FORMATS)} (got {resolved_format!r})"
+            )
         cleaned = (base_url or "").strip()
+        if not cleaned:
+            cleaned = preset[1] if preset and preset[1] else (
+                "http://127.0.0.1:11434" if resolved_format == "ollama" else _DEFAULT_BASE_URL
+            )
+            if resolved_format in {"anthropic", "gemini", "cohere"} and not preset:
+                cleaned = {
+                    "anthropic": "https://api.anthropic.com",
+                    "gemini": "https://generativelanguage.googleapis.com",
+                    "cohere": "https://api.cohere.com",
+                }[resolved_format]
         parsed = urlsplit(cleaned)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise ValueError("base_url must be an absolute http(s) URL")
@@ -517,10 +570,10 @@ class OpenAICompatibleProvider:
         if prompt_format not in _PROMPT_FORMATS:
             raise ValueError("prompt_format must be 'json' or 'text'")
         self._base_url = cleaned.rstrip("/")
-        if self._base_url.endswith("/chat/completions"):
-            self._endpoint = self._base_url
-        else:
-            self._endpoint = self._base_url + "/chat/completions"
+        self.wire_format = resolved_format
+        self.provider = provider_name or resolved_format
+        self.api_version = str(api_version or "").strip()
+        self._endpoint, self._params = self._resolve_endpoint(self._base_url, str(model).strip())
         self.model = str(model).strip()
         self._api_key = api_key or None
         self.timeout_s = float(timeout_s)
@@ -545,15 +598,63 @@ class OpenAICompatibleProvider:
         self.calls = 0
         self.attempts = 0
 
+    def _resolve_endpoint(self, base: str, model: str) -> tuple[str, dict[str, str]]:
+        """Derive the request URL and query parameters for the chosen wire."""
+        fmt = self.wire_format if hasattr(self, "wire_format") else "openai"
+        if fmt in {"openai", "azure"}:
+            if fmt == "azure":
+                url = base if "chat/completions" in base else (
+                    base + "/openai/deployments/" + model + "/chat/completions"
+                )
+                version = self.api_version or "2024-06-01"
+                if "api-version=" in url:
+                    return url, {}
+                joiner = "&" if "?" in url else "?"
+                return url + f"{joiner}api-version={version}", {}
+            if base.endswith("/chat/completions"):
+                return base, {}
+            return base + "/chat/completions", {}
+        if fmt == "anthropic":
+            if base.endswith("/messages"):
+                return base, {}
+            if base.endswith("/v1"):
+                return base + "/messages", {}
+            return base + "/v1/messages", {}
+        if fmt == "gemini":
+            if ":generateContent" in base:
+                return base, {}
+            root = base
+            if root.endswith("/v1beta"):
+                root = root[: -len("/v1beta")]
+            if "/models/" in root and "/v1beta/" in root:
+                # Caller already supplied a full model path; use it verbatim.
+                return root + ":generateContent", {}
+            return root + f"/v1beta/models/{model}:generateContent", {}
+        if fmt == "ollama":
+            root = base[:-3] if base.endswith("/v1") else base
+            if root.endswith("/api/chat"):
+                return root, {}
+            return root + "/api/chat", {}
+        # cohere v2 chat
+        if base.endswith("/v2/chat"):
+            return base, {}
+        return base + "/v2/chat", {}
+
     def __repr__(self) -> str:
         return (
             f"OpenAICompatibleProvider(base_url={self._base_url!r}, model={self.model!r}, "
-            f"api_key={'set' if self._api_key else 'unset'})"
+            f"wire_format={self.wire_format!r}, api_key={'set' if self._api_key else 'unset'})"
         )
 
     @classmethod
     def from_env(cls, prefix: str = "WEBLENS_LLM_") -> OpenAICompatibleProvider:
-        """Build a provider from ``<prefix>BASE_URL``/``MODEL``/``API_KEY``/``PROMPT_FORMAT``."""
+        """Build a provider from ``<prefix>BASE_URL``/``MODEL``/``API_KEY``/``PROMPT_FORMAT``.
+
+        ``<prefix>PROVIDER`` (or ``<prefix>FORMAT``) selects a preset or wire
+        format: ``openai``, ``openrouter``, ``groq``, ``mistral``, ``ollama``,
+        ``anthropic``, ``gemini``, ``azure``, ``cohere`` ... When a name has a
+        known default endpoint and ``BASE_URL`` is unset, that default is used.
+        """
         env = os.environ
         kwargs: dict[str, Any] = {}
         if env.get(prefix + "BASE_URL"):
@@ -562,6 +663,11 @@ class OpenAICompatibleProvider:
             kwargs["model"] = env[prefix + "MODEL"]
         if env.get(prefix + "API_KEY"):
             kwargs["api_key"] = env[prefix + "API_KEY"]
+        provider = (env.get(prefix + "PROVIDER") or env.get(prefix + "FORMAT") or "").strip().lower()
+        if provider:
+            kwargs["provider"] = provider
+        if env.get(prefix + "API_VERSION"):
+            kwargs["api_version"] = env[prefix + "API_VERSION"].strip()
         if env.get(prefix + "TIMEOUT_S"):
             try:
                 kwargs["timeout_s"] = float(env[prefix + "TIMEOUT_S"])
@@ -574,24 +680,126 @@ class OpenAICompatibleProvider:
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         headers.update(self._extra_headers)
-        if self._api_key and not any(key.lower() == "authorization" for key in headers):
-            headers["Authorization"] = f"Bearer {self._api_key}"
+        lowered = {key.lower() for key in headers}
+        if self._api_key:
+            if self.wire_format == "anthropic":
+                if "x-api-key" not in lowered and "authorization" not in lowered:
+                    headers["x-api-key"] = self._api_key
+                headers.setdefault("anthropic-version", "2023-06-01")
+            elif self.wire_format == "gemini":
+                if "x-goog-api-key" not in lowered and "authorization" not in lowered:
+                    headers["x-goog-api-key"] = self._api_key
+            elif self.wire_format == "azure":
+                if "api-key" not in lowered and "authorization" not in lowered:
+                    headers["api-key"] = self._api_key
+            elif "authorization" not in lowered:
+                headers["Authorization"] = f"Bearer {self._api_key}"
         return headers
 
     def _request_body(self, messages: list[dict[str, str]]) -> dict[str, Any]:
-        body: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
-            "stream": False,
-        }
+        if self.wire_format == "anthropic":
+            system_parts = [m["content"] for m in messages if m.get("role") == "system"]
+            body: dict[str, Any] = {
+                "model": self.model,
+                "max_tokens": self.max_tokens,
+                "temperature": self.temperature,
+                "messages": [
+                    {"role": "assistant" if m.get("role") == "assistant" else "user", "content": m.get("content", "")}
+                    for m in messages
+                    if m.get("role") != "system"
+                ],
+            }
+            if system_parts:
+                body["system"] = "\n\n".join(system_parts)
+        elif self.wire_format == "gemini":
+            system_parts = [m["content"] for m in messages if m.get("role") == "system"]
+            contents = [
+                {
+                    "role": "model" if m.get("role") == "assistant" else "user",
+                    "parts": [{"text": str(m.get("content", ""))}],
+                }
+                for m in messages
+                if m.get("role") != "system"
+            ]
+            body = {
+                "contents": contents,
+                "generationConfig": {
+                    "temperature": self.temperature,
+                    "maxOutputTokens": self.max_tokens,
+                },
+            }
+            if system_parts:
+                body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
+        elif self.wire_format == "ollama":
+            body = {
+                "model": self.model,
+                "messages": messages,
+                "stream": False,
+                "options": {"temperature": self.temperature, "num_predict": self.max_tokens},
+            }
+        elif self.wire_format == "cohere":
+            body = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": self.temperature,
+                "max_tokens": self.max_tokens,
+            }
+        else:  # openai / azure
+            body = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": self.temperature,
+                "max_tokens": self.max_tokens,
+                "stream": False,
+            }
         for key, value in self._extra_body.items():
             body.setdefault(key, value)
         return body
 
-    @staticmethod
-    def _content_from_response(data: Any) -> str:
+    def _content_from_response(self, data: Any) -> str:
+        if self.wire_format == "anthropic":
+            blocks = data.get("content") if isinstance(data, dict) else None
+            if isinstance(blocks, list):
+                text = "".join(
+                    str(block.get("text") or "")
+                    for block in blocks
+                    if isinstance(block, dict) and block.get("type", "text") == "text"
+                )
+                if text:
+                    return text
+            raise ProviderReplyError("provider response did not contain a text block")
+        if self.wire_format == "gemini":
+            if isinstance(data, dict):
+                feedback = data.get("promptFeedback")
+                if isinstance(feedback, dict) and feedback.get("blockReason"):
+                    raise ProviderReplyError("provider blocked the prompt or response")
+                try:
+                    parts = data["candidates"][0]["content"]["parts"]
+                except (KeyError, IndexError, TypeError):
+                    parts = None
+                if isinstance(parts, list):
+                    text = "".join(str(part.get("text") or "") for part in parts if isinstance(part, dict))
+                    if text:
+                        return text
+            raise ProviderReplyError("provider response did not contain a text part")
+        if self.wire_format == "ollama":
+            message = data.get("message") if isinstance(data, dict) else None
+            if isinstance(message, dict) and isinstance(message.get("content"), str):
+                return str(message["content"])
+            raise ProviderReplyError("provider response did not contain a chat message")
+        if self.wire_format == "cohere":
+            message = data.get("message") if isinstance(data, dict) else None
+            if isinstance(message, dict):
+                content = message.get("content")
+                if isinstance(content, str):
+                    return content
+                if isinstance(content, list):
+                    text = "".join(
+                        str(part.get("text") or "") for part in content if isinstance(part, dict)
+                    )
+                    if text:
+                        return text
+            raise ProviderReplyError("provider response did not contain a chat message")
         try:
             choices = data["choices"]
             message = choices[0]["message"]
@@ -629,6 +837,7 @@ class OpenAICompatibleProvider:
                     self._endpoint,
                     json=body,
                     headers=self._headers(),
+                    params=self._params or None,
                 )
             except httpx.TimeoutException:
                 last_reason = "timeout"

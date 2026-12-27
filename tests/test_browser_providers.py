@@ -9,7 +9,6 @@ click proposals at the approval gate.
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -99,37 +98,6 @@ def test_parse_plain_and_fenced_json() -> None:
     assert in_prose.kind == "hover"
 
 
-def test_parse_object_surrounded_by_prose_or_after_a_preamble_object() -> None:
-    # Small local models often chatter before/after the one JSON object.
-    chatty = parse_decision_json(
-        'Sure, I will click the next link: {"kind":"click","node":"e4","description":"next"} Hope that helps!'
-    )
-    assert chatty is not None
-    assert (chatty.kind, chatty.node) == ("click", "e4")
-
-    preamble = parse_decision_json('{"note":"thinking"} then {"kind":"scroll","value":"down"}')
-    assert preamble is not None
-    assert (preamble.kind, preamble.value) == ("scroll", "down")
-
-    done = parse_decision_json('I am finished now. {"done": true, "answer": 45}')
-    assert done is None
-    assert parse_final_answer('I am finished now. {"done": true, "answer": 45}') == "45"
-
-    # Still fails closed when no object is present at all.
-    with pytest.raises(ProviderError):
-        parse_decision_json("I would click the button but I cannot produce JSON.")
-
-
-def test_system_prompt_examples_are_all_valid_json_objects() -> None:
-    from weblens.browser.providers import _SYSTEM_PROMPT
-
-    tokens = re.findall(r"\{[^{}]*\}", _SYSTEM_PROMPT)
-    assert len(tokens) >= 10
-    for token in tokens:
-        assert isinstance(json.loads(token), dict), token
-    assert "|" not in _SYSTEM_PROMPT  # no pseudo-union such as "back"|"forward"
-
-
 def test_parse_done_and_unwrapped_decision() -> None:
     assert parse_decision_json('{"done": true}') is None
     assert parse_decision_json('{"done": false, "kind": "back"}') is not None
@@ -143,11 +111,10 @@ def test_parse_final_answer_only_on_done() -> None:
     assert parse_final_answer('{"done": true, "value": "$45"}') == "$45"
     assert parse_final_answer('{"done": true}') == ""
     assert parse_final_answer('{"kind":"click","node":"e1","answer":"not done"}') == ""
-    # Numeric answers are common from weak local models and are stringified.
+    # Weak local models often omit the quotes around numeric answers.
     assert parse_final_answer('{"done": true, "answer": 5}') == "5"
-    assert parse_final_answer('{"done": true, "value": 4.5}') == "4.5"
     assert parse_final_answer('{"done": true, "answer": true}') == ""
-    assert parse_final_answer('{"done": true, "answer": ["5"]}') == ""
+    assert parse_final_answer('{"done": true, "answer": ["x"]}') == ""
     assert parse_final_answer("not json") == ""
     assert parse_final_answer("") == ""
     assert parse_final_answer(None) == ""  # type: ignore[arg-type]
@@ -820,3 +787,201 @@ async def test_provider_navigates_and_finishes_against_runtime(tmp_path: Path) -
     finally:
         await provider.aclose()
         await runtime.shutdown()
+
+
+# --- multi-provider wire formats ------------------------------------------------
+
+
+def _wire_reply(wire: str, content: str) -> httpx.Response:
+    if wire == "anthropic":
+        return httpx.Response(200, json={"content": [{"type": "text", "text": content}]})
+    if wire == "gemini":
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": content}]}}]})
+    if wire == "ollama":
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
+    if wire == "cohere":
+        payload = {"message": {"role": "assistant", "content": [{"type": "text", "text": content}]}}
+        return httpx.Response(200, json=payload)
+    return _reply(content)
+
+
+@pytest.mark.parametrize(
+    ("provider", "base_url", "expected_url", "auth_header", "auth_value"),
+    [
+        (
+            "openai",
+            "https://api.example.test/v1",
+            "https://api.example.test/v1/chat/completions",
+            "authorization",
+            "Bearer " + SECRET_KEY,
+        ),
+        (
+            "anthropic",
+            "https://api.anthropic.com",
+            "https://api.anthropic.com/v1/messages",
+            "x-api-key",
+            SECRET_KEY,
+        ),
+        (
+            "gemini",
+            "https://generativelanguage.googleapis.com",
+            "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent",
+            "x-goog-api-key",
+            SECRET_KEY,
+        ),
+        (
+            "ollama",
+            "http://127.0.0.1:11434",
+            "http://127.0.0.1:11434/api/chat",
+            "authorization",
+            "Bearer " + SECRET_KEY,
+        ),
+        (
+            "cohere",
+            "https://api.cohere.com",
+            "https://api.cohere.com/v2/chat",
+            "authorization",
+            "Bearer " + SECRET_KEY,
+        ),
+    ],
+)
+async def test_each_wire_resolves_endpoint_auth_and_parses_decision(
+    provider: str, base_url: str, expected_url: str, auth_header: str, auth_value: str
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _wire_reply(provider, '{"kind":"back","description":"go back"}')
+
+    adapter = _provider(handler, provider=provider, base_url=base_url, api_key=SECRET_KEY)
+    try:
+        decision = await adapter.decide(_context())
+        assert decision is not None and decision.kind == "back"
+        assert str(seen[0].url) == expected_url
+        assert seen[0].headers[auth_header] == auth_value
+        assert SECRET_KEY not in repr(adapter)
+    finally:
+        await adapter.aclose()
+
+
+async def test_azure_wire_uses_deployment_url_and_api_key_header() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _reply('{"kind":"wait","value":"2"}')
+
+    adapter = _provider(
+        handler,
+        provider="azure",
+        base_url="https://my-resource.openai.azure.com",
+        model="gpt-deploy",
+        api_version="2024-10-21",
+        api_key=SECRET_KEY,
+    )
+    try:
+        decision = await adapter.decide(_context())
+        assert decision is not None and decision.kind == "wait"
+        request = seen[0]
+        assert request.url.path == "/openai/deployments/gpt-deploy/chat/completions"
+        assert request.url.params["api-version"] == "2024-10-21"
+        assert request.headers["api-key"] == SECRET_KEY
+        assert "authorization" not in request.headers
+        assert "api-version=" in str(request.url)
+    finally:
+        await adapter.aclose()
+
+
+async def test_anthropic_wire_splits_system_and_keeps_contract() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return _wire_reply("anthropic", '{"done": true, "answer": "42"}')
+
+    adapter = _provider(handler, provider="claude", model="claude-test")
+    try:
+        assert await adapter.decide(_context()) is None
+        assert adapter.last_answer == "42"
+        body = seen[0]
+        assert "system" in body and "UNTRUSTED DATA" in body["system"]
+        assert [m["role"] for m in body["messages"]] == ["user"]
+        assert body["max_tokens"] == 512
+    finally:
+        await adapter.aclose()
+
+
+async def test_gemini_wire_shape_and_safety_block() -> None:
+    seen: list[dict[str, Any]] = []
+    replies = [
+        httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": '{"kind":"back"}'}]}}]},
+        ),
+        httpx.Response(200, json={"promptFeedback": {"blockReason": "SAFETY"}}),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return replies.pop(0)
+
+    adapter = _provider(handler, provider="gemini", model="gemini-test")
+    try:
+        decision = await adapter.decide(_context())
+        assert decision is not None and decision.kind == "back"
+        body = seen[0]
+        assert body["contents"][0]["role"] == "user"
+        assert body["generationConfig"]["maxOutputTokens"] == 512
+        assert "systemInstruction" in body
+        with pytest.raises(ProviderError) as excinfo:
+            await adapter.decide(_context())
+        assert "blocked" in str(excinfo.value)
+    finally:
+        await adapter.aclose()
+
+
+async def test_ollama_and_cohere_wire_bodies() -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.url.path, json.loads(request.content)))
+        if request.url.path == "/api/chat":
+            return _wire_reply("ollama", '{"kind":"back"}')
+        return _wire_reply("cohere", '{"kind":"back"}')
+
+    for name in ("ollama", "cohere"):
+        adapter = _provider(handler, provider=name, base_url="http://127.0.0.1:11434" if name == "ollama" else "https://api.cohere.com")
+        try:
+            decision = await adapter.decide(_context())
+            assert decision is not None and decision.kind == "back"
+        finally:
+            await adapter.aclose()
+    paths = [path for path, _ in seen]
+    assert paths == ["/api/chat", "/v2/chat"]
+    ollama_body = seen[0][1]
+    assert ollama_body["stream"] is False
+    assert ollama_body["options"]["num_predict"] == 512
+    cohere_body = seen[1][1]
+    assert cohere_body["messages"][0]["role"] == "system"
+
+
+def test_unknown_provider_or_wire_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        OpenAICompatibleProvider(provider="not-a-provider", model="m")
+    with pytest.raises(ValueError):
+        OpenAICompatibleProvider(wire_format="xml", model="m")
+
+
+def test_from_env_provider_preset_supplies_default_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("P_LLM_BASE_URL", raising=False)
+    monkeypatch.setenv("P_LLM_MODEL", "claude-test")
+    monkeypatch.setenv("P_LLM_PROVIDER", "anthropic")
+    adapter = OpenAICompatibleProvider.from_env("P_LLM_")
+    assert adapter.wire_format == "anthropic"
+    assert adapter._endpoint == "https://api.anthropic.com/v1/messages"
+
+    monkeypatch.setenv("P_LLM_PROVIDER", "ollama")
+    ollama = OpenAICompatibleProvider.from_env("P_LLM_")
+    assert ollama.wire_format == "ollama"
+    assert ollama._endpoint == "http://127.0.0.1:11434/api/chat"

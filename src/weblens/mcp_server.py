@@ -51,9 +51,18 @@ INSTRUCTIONS = (
     "browser_action_prepare -> approval -> browser_action_execute. browser_act runs a read-only action "
     "in one call and still returns waiting_approval for gated ones; browser_find, browser_wait and "
     "browser_extract are read-only helpers (browser_extract applies a declarative CSS schema). "
+    "Read-only document getters: browser_metadata (title/description/canonical/OpenGraph), "
+    "browser_links, browser_tables, browser_forms (field names/types/labels, never values), "
+    "browser_tree, browser_structured_data (JSON-LD), browser_html and browser_cookies (values "
+    "redacted); browser_screenshot and browser_pdf return base64 PNG/PDF when the engine has a "
+    "renderer. browser_evaluate runs page JavaScript only when WEBLENS_BROWSER_EVALUATE_ENABLED=true "
+    "and is approval-gated like clicks. WEBLENS_BROWSER_BACKEND selects chromium (default), native "
+    "(static, no JavaScript/Playwright), devtools (WebLens' own live engine over a local "
+    "Chrome/Chromium/Edge, no Playwright/Node) or cdp (loopback Chrome debugging port). "
     "For an unattended goal where WebLens itself proposes each step from the model configured by "
-    "the WEBLENS_LLM_* environment variables, call browser_agent_run; it keeps the same approval, "
-    "verification, allowlist and challenge rules and stops honestly. "
+    "the WEBLENS_LLM_* environment variables (optionally WEBLENS_LLM_PROVIDER: openai, ollama, "
+    "anthropic, gemini, azure, cohere, openrouter, groq, mistral, local), call browser_agent_run; "
+    "it keeps the same approval, verification, allowlist and challenge rules and stops honestly. "
     "Clicks and submits are approval-gated; never solve a CAPTCHA - use browser_handoff_begin. "
     "Report semantic_status as ok, unverified or blocked; never claim success without evidence."
 )
@@ -645,7 +654,11 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         lease: Annotated[str, Field(description="Session lease")],
         kind: Annotated[
             str,
-            Field(description="click, type, press, submit, select, scroll, hover, wait, back, forward, reload"),
+            Field(
+                description=(
+                    "click, type, press, submit, select, check, evaluate, scroll, hover, wait, back, forward, reload"
+                )
+            ),
         ],
         node: Annotated[str, Field(description="Element ref, CSS selector or accessible name")] = "",
         value: Annotated[str, Field(description="Text to type, key to press, or scroll amount")] = "",
@@ -718,7 +731,11 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         lease: Annotated[str, Field(description="Session lease")],
         kind: Annotated[
             str,
-            Field(description="click, type, press, submit, select, scroll, hover, wait, back, forward, reload"),
+            Field(
+                description=(
+                    "click, type, press, submit, select, check, evaluate, scroll, hover, wait, back, forward, reload"
+                )
+            ),
         ],
         node: Annotated[
             str, Field(description="Element ref from browser_observe, CSS selector or accessible name")
@@ -837,6 +854,208 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         if limit is not None:
             schema["limit"] = limit
         return await _browser_json(runtime.extract(current_tenant.get(), session_id, lease, schema))
+
+    # -- read-only document views ------------------------------------------
+
+    @server.tool(
+        name="browser_html",
+        description="Return the live document's HTML source (bounded, challenge-checked).",
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_html(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        max_chars: Annotated[int, Field(ge=200, le=200000, description="Maximum HTML characters returned")] = 20000,
+    ) -> str:
+        return await _browser_json(runtime.html(current_tenant.get(), session_id, lease, max_chars=max_chars))
+
+    @server.tool(
+        name="browser_links",
+        description="List the http(s) links on the current page with text, target, rel and internal/external flag.",
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_links(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        limit: Annotated[int, Field(ge=1, le=500, description="Maximum links")] = 100,
+    ) -> str:
+        return await _browser_json(runtime.links(current_tenant.get(), session_id, lease, limit=limit))
+
+    @server.tool(
+        name="browser_metadata",
+        description="Page metadata: title, description, canonical URL, OpenGraph/Twitter tags, headings and counts.",
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_metadata(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+    ) -> str:
+        return await _browser_json(runtime.metadata(current_tenant.get(), session_id, lease))
+
+    @server.tool(
+        name="browser_tables",
+        description="Extract HTML tables from the current page as headers and rows of text cells (bounded).",
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_tables(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        max_tables: Annotated[int, Field(ge=1, le=50, description="Maximum tables")] = 20,
+        max_rows: Annotated[int, Field(ge=1, le=1000, description="Maximum rows per table")] = 200,
+    ) -> str:
+        return await _browser_json(
+            runtime.tables(current_tenant.get(), session_id, lease, max_tables=max_tables, max_rows=max_rows)
+        )
+
+    @server.tool(
+        name="browser_forms",
+        description=(
+            "Describe the forms on the current page: action, method and each field's name, type, label and "
+            "options. Field values are never returned and secret fields are flagged."
+        ),
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_forms(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+    ) -> str:
+        return await _browser_json(runtime.forms(current_tenant.get(), session_id, lease))
+
+    @server.tool(
+        name="browser_tree",
+        description="Document outline: heading hierarchy, landmarks and structural element counts.",
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_tree(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        max_chars: Annotated[int, Field(ge=200, le=30000, description="Maximum outline characters")] = 6000,
+    ) -> str:
+        return await _browser_json(runtime.tree(current_tenant.get(), session_id, lease, max_chars=max_chars))
+
+    @server.tool(
+        name="browser_structured_data",
+        description="Parse JSON-LD (application/ld+json) blocks embedded in the current page.",
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_structured_data(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+    ) -> str:
+        return await _browser_json(runtime.structured_data(current_tenant.get(), session_id, lease))
+
+    @server.tool(
+        name="browser_cookies",
+        description=(
+            "List cookies visible to this session's isolated context: name, domain, path and flags. "
+            "Values are always redacted."
+        ),
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_cookies(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+    ) -> str:
+        return await _browser_json(runtime.cookies(current_tenant.get(), session_id, lease))
+
+    @server.tool(
+        name="browser_screenshot",
+        description=(
+            "PNG screenshot of the current viewport, returned as base64 with sha256. Refused on pages "
+            "with secret fields or a pending sensitive approval; engines without a renderer return unsupported."
+        ),
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_screenshot(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+    ) -> str:
+        import base64
+        import hashlib
+
+        payload: Any = await runtime.screenshot(current_tenant.get(), session_id, lease)
+        if payload is None:
+            return await _browser_json(
+                {
+                    "status": "unsupported",
+                    "mime": "image/png",
+                    "detail": "the active engine has no renderer; use browser_backend=chromium, devtools or cdp",
+                }
+            )
+        data = bytes(payload)
+        return await _browser_json(
+            {
+                "status": "ok",
+                "mime": "image/png",
+                "bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "image_base64": base64.b64encode(data).decode("ascii"),
+            }
+        )
+
+    @server.tool(
+        name="browser_pdf",
+        description=(
+            "Render the current document as PDF (headless Chromium/CDP/devtools engines), returned as base64 with "
+            "sha256. Same secret-field and pending-approval refusal as browser_screenshot."
+        ),
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_pdf(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+    ) -> str:
+        import base64
+        import hashlib
+
+        payload: Any = await runtime.pdf(current_tenant.get(), session_id, lease)
+        if payload is None:
+            return await _browser_json(
+                {
+                    "status": "unsupported",
+                    "mime": "application/pdf",
+                    "detail": "the active engine has no PDF renderer; use browser_backend=chromium, devtools or cdp",
+                }
+            )
+        data = bytes(payload)
+        return await _browser_json(
+            {
+                "status": "ok",
+                "mime": "application/pdf",
+                "bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "pdf_base64": base64.b64encode(data).decode("ascii"),
+            }
+        )
+
+    @server.tool(
+        name="browser_evaluate",
+        description=(
+            "Evaluate a JavaScript expression in the page context. Disabled unless "
+            "WEBLENS_BROWSER_EVALUATE_ENABLED=true; every call returns waiting_approval and runs only "
+            "after browser_action_execute with the approval_id. Requires a JavaScript engine."
+        ),
+        annotations=MUTATING,
+        structured_output=False,
+    )
+    async def browser_evaluate(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        expression: Annotated[str, Field(min_length=1, max_length=4000, description="JavaScript expression")],
+    ) -> str:
+        return await _browser_json(
+            runtime.act(current_tenant.get(), session_id, lease, "evaluate", value=expression, allow_mutation=True)
+        )
 
     @server.tool(
         name="browser_handoff_begin",

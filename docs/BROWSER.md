@@ -73,6 +73,28 @@ approvals per run). Declining, a failed dispatch or a non-interactive stdin
 stops with a short explanation instead of silently leaving a ticket no live
 process can honour; nothing is dispatched without the `y`.
 
+For a one-shot read with no model and no server, `weblens page` opens one
+isolated governed session, prints a single bounded view and exits:
+
+```powershell
+weblens page https://example.com --view text
+weblens page https://example.com --view tables --pretty
+weblens page https://example.com --backend native --view metadata
+weblens page https://example.com --view links --limit 50 --domain example.com
+weblens page https://example.com --screenshot shot.png   # chromium/cdp/devtools only
+weblens page https://example.com --eval "document.title" # needs WEBLENS_BROWSER_EVALUATE_ENABLED=true
+```
+
+`--view` is one of `text` (default), `observe`, `html`, `links`, `metadata`,
+`tables`, `forms`, `tree`, `structured-data` or `cookies`. `--backend`
+(`chromium`/`native`/`cdp`/`devtools`), `--cdp-url`, `--domain`, `--max-chars`, `--limit`,
+`--eval`, `--screenshot PATH` and `--pdf PATH` map to the same runtime rules as
+the MCP tools; passing `--eval` is the explicit approval for that one
+expression. Exit codes: `0` for `ok`, `1` for `blocked` or a runtime refusal
+(the message is printed on stderr), `2` for invalid configuration, browsing
+disabled, or `--eval` while evaluate is disabled or the expression is empty or
+over 4,000 characters.
+
 Or opt in by hand on any platform:
 
 ```bash
@@ -96,14 +118,35 @@ playwright install chromium
 weblens setup
 ```
 
-Without a usable Playwright Chromium build, the browser tools still register
-(the tool surface does not change at runtime), but opening a page fails with
-the Playwright import/launch error rather than silently falling back to a
-non-JavaScript fetcher. `weblens doctor` reports
-`browser_agent.playwright_installed`, `browser_agent.chromium_available` and a
-`browser_readiness` block with the install hints. The deterministic
-`FakeBrowserEngine` is a test seam only and is never selected for real
-sessions.
+Without a usable Playwright Chromium build, the `chromium` backend's browser
+tools still register (the tool surface does not change at runtime), but opening
+a page fails with the Playwright import/launch error rather than silently
+falling back to a non-JavaScript fetcher. `weblens doctor` reports
+`browser_agent.playwright_installed`, `browser_agent.chromium_available`,
+`browser_agent.backend`, `browser_agent.engine_ready` and a `browser_readiness`
+block with the install hints. The deterministic `FakeBrowserEngine` is a test
+seam only and is never selected for real sessions.
+
+### Engine backends
+
+`WEBLENS_BROWSER_BACKEND` picks the engine behind the same governed runtime;
+leases, allowlist, SSRF checks, approvals, challenge stops and budgets apply to
+all four.
+
+| Backend | Needs | JavaScript | Screenshot / PDF | Notes |
+|---|---|---|---|---|
+| `chromium` (default) | `weblens[browser]` + Chromium | Yes | Yes | Launches isolated headless Chromium through the loopback egress proxy and adblock. |
+| `native` | Nothing (stdlib + bundled lxml) | No | No | WebLens' own static engine: `httpx` fetch checked by `DestinationPolicy` on the initial URL and every redirect hop (max 5), adblock, challenge detection, and lxml text/links/tables/forms/metadata extraction. `click` on a link follows it from the in-memory history; `type`, `submit`, `select`, `check`, `evaluate` raise `browser_action_rejected`. `observe` carries `rendered=false` and warns `static_shell` when the page looks JavaScript-only. |
+| `cdp` | Playwright package; a loopback Chrome/Chromium started with `--remote-debugging-port` | Yes | Yes | Attaches with `connect_over_cdp(browser_cdp_url)` instead of launching. The URL must be loopback (`127.0.0.1`, `localhost`, `[::1]`) with an explicit port and no credentials; `http://127.0.0.1:9222` or `ws://127.0.0.1:9222/devtools/browser/...`. A non-loopback or malformed endpoint is refused at construction and reported by `weblens doctor` (`cdp_endpoint_invalid`). WebLens does not ship a CDP/WebDriver server. |
+| `devtools` | A local Chrome, Chromium or Edge binary (auto-discovered, or `WEBLENS_BROWSER_EXECUTABLE`); no Playwright or Node | Yes | Yes | WebLens' own live engine: launches the browser itself with a throwaway profile behind the loopback egress proxy, speaks the DevTools Protocol over a stdlib WebSocket (`browser/devtools.py`), and enforces the session allowlist, `DestinationPolicy`, adblock and challenge detection through CDP `Fetch` interception. `weblens doctor` reports `browser_executable` / `browser_executable_found`; a missing binary is issue `browser_executable_not_found`. |
+
+Capabilities are declared per engine (`capabilities()` on the adapter, returned
+by `browser_session_create` and `browser_readiness.engine`); a tool whose
+capability is absent returns `status: "unsupported"` (screenshot/PDF) or a
+typed rejection rather than crashing. The native engine is a static reader and
+the devtools engine is WebLens' own client for a locally launched browser, not
+a from-scratch JavaScript engine: WebLens does not parse or execute scripts
+itself, build a renderer, or emulate browser APIs.
 
 ## Safety model
 
@@ -352,10 +395,35 @@ A default install keeps exactly its four read-only `core` tools.
 | `browser_wait` | Poll the current page until `text_contains`, `url_contains` or `selector_present` matches (0–30 s); returns `ok`, `timeout` or `blocked`. |
 | `browser_extract` | Apply a declarative CSS extraction schema and return structured records (see below). |
 
+`browser_act` accepts `check` and `evaluate` in addition to the kinds listed
+above; both are approval-gated, and `evaluate` additionally requires
+`WEBLENS_BROWSER_EVALUATE_ENABLED=true`.
+
 After navigation the runtime runs a bounded settle probe: it waits for network
 idle and then DOM stability, capped by `WEBLENS_BROWSER_SETTLE_TIMEOUT_S`
 (default `2.5` s; `0` returns as soon as DOMContentLoaded fires). Endless
 beacons or animations cannot stall a run.
+
+### Document views and rendering
+
+Read-only helpers over the current page. Each returns `status: "blocked"` with
+empty data on a challenge page and re-checks the session allowlist. HTML is
+parsed with lxml, so Chromium, CDP and the native engine produce the same
+artefact shape.
+
+| Tool | Returns |
+|---|---|
+| `browser_html` | Bounded page HTML source (`max_chars` 200-200,000). |
+| `browser_links` | http(s) links with text, resolved href, rel and internal/external flag (`limit` 1-500). |
+| `browser_metadata` | Title, description, canonical URL, OpenGraph/Twitter tags, headings and element counts. |
+| `browser_tables` | Every HTML table as headers plus rows of text cells (`max_tables`, `max_rows`). |
+| `browser_forms` | Each form's action, method and fields with name, type, label and options. Field values are never returned; secret fields are flagged. |
+| `browser_tree` | Document outline: heading hierarchy, landmarks and structural counts. |
+| `browser_structured_data` | Parsed JSON-LD (`application/ld+json`) blocks, including `@graph` items. |
+| `browser_cookies` | Cookies visible to this session's isolated context: name, domain, path and flags. Values are always redacted. |
+| `browser_screenshot` | PNG of the current viewport as `image_base64` with byte count and sha256. Refused on pages with secret fields or a pending sensitive approval; `unsupported` on engines without a renderer. |
+| `browser_pdf` | PDF of the document as `pdf_base64` with byte count and sha256. Same refusal rule; `unsupported` without a renderer. |
+| `browser_evaluate` | Evaluate a JavaScript expression (<= 4,000 chars). Disabled unless `WEBLENS_BROWSER_EVALUATE_ENABLED=true`; returns `waiting_approval` like a click and executes only through `browser_action_execute` with the ticket. The bounded JSON result appears as `eval_result` (`{"expression": ..., "value": ...}`). |
 
 ### Structured extraction
 
@@ -745,8 +813,30 @@ await provider.aclose()
 # or configure from the environment:
 provider = OpenAICompatibleProvider.from_env("WEBLENS_LLM_")
 # WEBLENS_LLM_BASE_URL, WEBLENS_LLM_MODEL, WEBLENS_LLM_API_KEY,
-# WEBLENS_LLM_TIMEOUT_S, WEBLENS_LLM_PROMPT_FORMAT
+# WEBLENS_LLM_TIMEOUT_S, WEBLENS_LLM_PROMPT_FORMAT,
+# WEBLENS_LLM_PROVIDER, WEBLENS_LLM_API_VERSION
 ```
+
+#### Provider wire formats
+
+Despite the class name, the adapter speaks six request/response shapes. Set
+`WEBLENS_LLM_PROVIDER` (or `wire_format=` / `provider=` in Python) to choose;
+every wire produces the same decision JSON contract, so the loop, parsing,
+governance and retry rules are shared.
+
+| `WEBLENS_LLM_PROVIDER` | Wire | Default endpoint | Auth | Notes |
+|---|---|---|---|---|
+| `openai` (default), `openrouter`, `groq`, `mistral`, `local`, `vllm`, `lmstudio`, `llamacpp`, `openai-compatible` | OpenAI chat completions | preset URL or `WEBLENS_LLM_BASE_URL` | `Authorization: Bearer` | `max_tokens`, `temperature`, `stream: false`. |
+| `ollama` | `/api/chat` | `http://127.0.0.1:11434` | optional | `options.num_predict` / `options.temperature`; `stream: false`. |
+| `anthropic` / `claude` | Messages API | `https://api.anthropic.com/v1/messages` | `x-api-key` + `anthropic-version` | System prompt sent separately; assistant/user roles preserved. |
+| `gemini` / `google` | `generateContent` | `https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent` | `x-goog-api-key` | `systemInstruction`, `generationConfig.maxOutputTokens`; `promptFeedback.blockReason` surfaces as a `ProviderError`. |
+| `azure` / `azure-openai` | Azure OpenAI chat completions | `<base>/openai/deployments/<model>/chat/completions?api-version=...` | `api-key` | `model` is the deployment name; `WEBLENS_LLM_API_VERSION` defaults to `2024-06-01`. |
+| `cohere` | Cohere v2 chat | `https://api.cohere.com/v2/chat` | `Authorization: Bearer` | Reads `message.content` (string or text parts). |
+
+An unknown provider/wire is rejected with `ValueError`. `weblens doctor`'s
+`llm` block reports `provider` and `wire_format` with the other credential-free
+fields. Ollama is the only local wire that expects no compatibility layer; any
+other local server that implements `/chat/completions` uses `openai`.
 
 Contract details:
 
@@ -814,6 +904,10 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
 | `WEBLENS_BROWSER_MAX_TYPED_BYTES` | `4096` | Total typed bytes per session. |
 | `WEBLENS_BROWSER_MAX_TEXT_CHARS` | `8000` | Page text returned per observation. |
 | `WEBLENS_BROWSER_TIMEOUT_S` | `20` | Per-action browser timeout. |
+| `WEBLENS_BROWSER_BACKEND` | `chromium` | Engine behind governed sessions: `chromium` (Playwright launch), `native` (static, no JS/Playwright), `cdp` (attach to a loopback Chrome debugging port) or `devtools` (WebLens' own live engine: launches a local Chrome/Chromium/Edge over a stdlib DevTools WebSocket, no Playwright/Node). |
+| `WEBLENS_BROWSER_CDP_URL` | empty | Loopback CDP endpoint for `browser_backend=cdp` (for example `http://127.0.0.1:9222`). Non-loopback, credential-bearing or port-less values are refused. |
+| `WEBLENS_BROWSER_EXECUTABLE` | empty | Chrome/Chromium/Edge binary for `browser_backend=devtools`. Empty auto-discovers a Playwright-downloaded Chromium build, then system Chrome/Chromium/Edge. |
+| `WEBLENS_BROWSER_EVALUATE_ENABLED` | `false` | Allow page-context JavaScript (`kind="evaluate"` / `browser_evaluate` / `weblens page --eval`). Also approval-gated; requires a JS-capable engine. |
 | `WEBLENS_BROWSER_SETTLE_TIMEOUT_S` | `2.5` | Cap for the post-navigation settle probe (network idle, then DOM stability; 0–15). `0` disables the probe. |
 | `WEBLENS_BROWSER_VERIFY_TIMEOUT_S` | `1.0` | Bounded poll for a post-condition after dispatch. |
 | `WEBLENS_BROWSER_BACKGROUND_JOBS` | `true` | Expose `browser_goal_*` with the browser surface; `false` omits those four tools. |
@@ -834,19 +928,27 @@ support requires only an OpenAI-compatible endpoint (no model-specific code).
 ## Operator checks
 
 - `weblens doctor` prints a `browser_agent` block (`enabled`, `dashboard_enabled`,
-  `playwright_installed`, `chromium_available`, `handoff_enabled`) plus
-  `browser_readiness`: status (`disabled` / `ready` / `degraded`), issues and
-  hints, Playwright version, Chromium search roots/`PLAYWRIGHT_BROWSERS_PATH`,
-  journal path writability, temp dir writability, dashboard mountability (agent
-  flag + dashboard flag + API key registry) and handoff/visible/background-job
-  flags. The readiness probe creates no directories and launches no browser; it
-  only writes and removes a zero-byte probe file in configured directories when
-  the browser is enabled. It never touches the network without `--live`.
+  `playwright_installed`, `chromium_available`, `backend`, `engine_ready`,
+  `handoff_enabled`) plus `browser_readiness`: status (`disabled` / `ready` /
+  `degraded`), issues and hints, an `engine` block (`backend`,
+  `cdp_url_configured`, `cdp_url_valid`, `cdp_error`, `browser_executable`,
+  `browser_executable_found`, `evaluate_enabled`, `needs_playwright`,
+  `needs_chromium`), Playwright version, Chromium search
+  roots/`PLAYWRIGHT_BROWSERS_PATH`, journal path writability, temp dir
+  writability, dashboard mountability (agent flag + dashboard flag + API key
+  registry) and handoff/visible/background-job flags. `engine_ready` is
+  always true for `native`, requires Playwright plus a valid loopback URL for
+  `cdp`, a local Chrome/Chromium/Edge binary for `devtools`, and Playwright plus
+  Chromium for `chromium`. The readiness probe
+  creates no directories and launches no browser; it only writes and removes a
+  zero-byte probe file in configured directories when the browser is enabled.
+  It never touches the network without `--live`.
 - `weblens doctor` also prints an `llm` block (`configured`, credential-free
-  `base_url`, `model`, `api_key_set`, `prompt_format`, plus a setup hint when
-  unconfigured), the router's provider-cooldown snapshot and the HTTP
-  auth/rate-limit summary. URL userinfo, queries and fragments are stripped so
-  a token pasted into a URL never appears in diagnostics.
+  `base_url`, `model`, `api_key_set`, `prompt_format`, `provider`,
+  `wire_format`, plus a setup hint when unconfigured), the router's
+  provider-cooldown snapshot and the HTTP auth/rate-limit summary. URL userinfo,
+  queries and fragments are stripped so a token pasted into a URL never appears
+  in diagnostics.
 - `GET /healthz` is liveness; `GET /readyz` returns 503 when the cache backend
   cannot be read or no provider is composed.
 - The live Chromium suites are opt-in: set `WEBLENS_LIVE_BROWSER=1` and, when
@@ -861,6 +963,37 @@ execute downloads, and does not give unrestricted desktop control. A challenge
 is reported as `blocked`; it is never worked around. The legacy fetch/search
 path keeps an optional `captcha_solver_hook` on `SafeFetcher`; the governed
 browser never calls that hook, and it is not reachable from browser tools.
+
+Engine scope, stated plainly:
+
+- **No from-scratch JavaScript engine or layout renderer.** JavaScript is
+  executed by Chromium (or the operator's browser), never by WebLens itself.
+  The `native` engine is a static HTTP reader (no JS execution, no renderer,
+  no screenshot/PDF/cookies/evaluate, no forms typing); it is not a
+  replacement for Chromium on script-driven pages and warns `static_shell`
+  when a page looks like an empty JS shell. The `devtools` engine is WebLens'
+  own live client: it launches an installed Chrome/Chromium/Edge and speaks
+  the DevTools Protocol over a stdlib WebSocket with no Playwright or Node
+  dependency, but the JS engine and renderer are still the browser's.
+- **No CDP/WebDriver server.** The `cdp` backend is a *client* that attaches to
+  a Chrome debugging port the operator started on loopback, and `devtools`
+  only drives a browser WebLens launched itself on a throwaway loopback
+  profile; WebLens does not expose a debugging server of its own.
+- **No multi-tab, iframe, upload or download tools.** Sessions own one page
+  and one isolated context. File inputs and downloads are not exposed as tools.
+- **No unsandboxed code in pages.** `evaluate` is off by default, bounded to
+  4,000 characters, approval-gated and unavailable on `native`; screenshots
+  and PDFs are refused on pages with secret fields or a pending sensitive
+  approval because pixels can carry a password the text redaction strips.
+- **Not BrowserGym/WebArena parity and not a benchmark against dedicated
+  browser engines.** The local benchmark compares the governed runtime with a
+  naive Playwright script on fixtures; it is not a browser-engine conformance
+  score.
+- **`weblens page` is a one-shot read**, not a REPL: it opens one isolated
+  session, prints one bounded view (optionally one `--eval`, screenshot or
+  PDF), closes the session and exits. Code execution (`run`/`--save` replay
+  scripts) is deliberately not provided; the decision loop or explicit steps
+  are the automation surface.
 
 ## Seeded local benchmark
 
@@ -905,7 +1038,12 @@ without replaying it. No comparative leadership claim is made.
 
 | File | Role |
 |---|---|
-| `browser/engine.py` | `BrowserAdapter` protocol, hardened Chromium engine, pinned egress proxy, deterministic fake. |
+| `browser/engine.py` | `BrowserAdapter` protocol, hardened Chromium engine, pinned egress proxy, deterministic fake, `ActionKind`/approval sets and `build_browser_adapter` backend selection. |
+| `browser/native.py` | `NativeEngine`: WebLens' own static engine (SSRF-checked `httpx` fetch per hop, adblock, challenge detection, lxml extraction; no JS/renderer). |
+| `browser/cdp.py` | `CDPEngine` (attach with `connect_over_cdp`) and `cdp_endpoint_error`/`validate_cdp_url` loopback guard. |
+| `browser/devtools.py` | Stdlib RFC 6455 WebSocket client, DevTools JSON-RPC connection and Chrome/Chromium/Edge launcher used by `browser_backend=devtools`. |
+| `browser/devtools_engine.py` | `DevToolsEngine`: WebLens' own live engine (launches the local browser, CDP `Fetch` policy interception, adblock, settle probe, snapshot, actions, screenshot/PDF/cookies). |
+| `browser/pagemeta.py` | Pure lxml helpers shared by every engine: metadata, links, tables, forms, JSON-LD and page outline. |
 | `browser/adblock.py` | Adblock Plus/uBO-style request + cosmetic filter engine and bundled-snapshot loader. |
 | `data/adblock/` | Bundled EasyList/EasyPrivacy-derived snapshot (gzip data + provenance + `NOTICE.md` licence). |
 | `weblens/benchmarks/build_adblock_snapshot.py` | Offline maintainer script that regenerates the bundled snapshot. |
@@ -916,7 +1054,7 @@ without replaying it. No comparative leadership claim is made.
 | `browser/journal.py` | Secret-free JSONL task journal and uncertain-effect recovery report. |
 | `browser/decision.py` | Provider-neutral bounded decision loop (no self-approval). |
 | `browser/agent.py` | One-call goal runner shared by `weblens agent` and the MCP `browser_agent_run` tool; LLM env check, session lifecycle, provider ownership. |
-| `browser/providers.py` | OpenAI-compatible decision provider adapter (strict JSON, bounded retries, credential isolation). |
+| `browser/providers.py` | Decision provider adapter for six wire formats (OpenAI/Azure chat completions, Ollama `/api/chat`, Anthropic messages, Gemini generateContent, Cohere v2) with strict JSON parsing, bounded retries and credential isolation. |
 | `browser/readiness.py` | Side-effect-light browser-stack readiness diagnostics for `doctor`. |
 | `browser/dashboard.py` | Authenticated Starlette watch/approve surface, live activity feed and loopback local access. |
 | `tray.py` | Opt-in Windows notification-area icon (ctypes) with a drawn lens icon and startup balloon that opens the live dashboard. |
@@ -944,6 +1082,8 @@ pytest weblens/tests/test_browser_engine.py \
        weblens/tests/test_tray.py \
        weblens/tests/test_tray_desktop.py \
        weblens/tests/test_browser_mcp.py \
+       weblens/tests/test_browser_native.py \
+       weblens/tests/test_cli_page.py \
        weblens/tests/test_skills.py
 
 # live Chromium suites (real browser binary required; set PLAYWRIGHT_BROWSERS_PATH
@@ -980,9 +1120,18 @@ The Logfare adversarial suite is in `tests/test_browser_logfare.py`; crash and
 restart tests are in `tests/test_browser_recovery.py`; provider-loop contracts
 are in `tests/test_browser_decision.py`; the independent Stage-5 adversarial
 suite is in `tests/test_browser_adversarial_s5.py`; the OpenAI-compatible
-provider adapter tests are in `tests/test_browser_providers.py`; readiness
-diagnostics tests are in `tests/test_browser_readiness.py`. The skill catalog,
-its CLI and MCP prompt registration are in `tests/test_skills.py`.
+provider adapter tests (including all six wire formats) are in
+`tests/test_browser_providers.py`; readiness diagnostics tests are in
+`tests/test_browser_readiness.py`. `tests/test_browser_native.py` covers the
+native engine (fetch, redirect/allowlist refusal, SSRF policy, adblock,
+challenge detection, non-textual content, link-only interaction, idempotent
+close), CDP loopback URL validation, backend selection, runtime document views,
+evaluate gating/approval/bounded result and session capabilities;
+`tests/test_cli_page.py` covers the one-shot `weblens page` command;
+`tests/test_browser_devtools_transport.py` covers the stdlib WebSocket/CDP
+transport; `tests/test_browser_devtools_engine.py` covers the devtools engine's
+policy decisions and its opt-in live browser tests (loopback fixture only). The skill
+catalog, its CLI and MCP prompt registration are in `tests/test_skills.py`.
 `tests/test_tray_desktop.py` covers the tray icon/balloon/TaskbarCreated
 sequence with fake Win32 libraries and the loopback local-access dashboard guard
 (same-origin admission, cross-site refusal, CSRF/Origin on mutations, non-loopback

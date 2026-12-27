@@ -13,9 +13,13 @@ mode with `weblens tray` (browser agent + dashboard + full MCP profile).
 
 ## Why this exists
 
-A fetcher reads one document. This drives a real headless Chromium: click, type,
-submit, wait for JavaScript, walk a multi-page flow, and then **prove** what
-happened. The whole design is built around not fooling the model that calls it.
+A fetcher reads one document. This drives a real browser — Playwright-launched
+headless Chromium by default, WebLens' own stdlib DevTools engine (`devtools`,
+which launches a local Chrome/Chromium/Edge with no Playwright or Node), an
+attached loopback Chrome debugging port (`cdp`), or WebLens' own static
+HTTP+lxml reader (`native`, no JavaScript) — click, type, submit, wait for
+JavaScript, walk a multi-page flow, and then **prove** what happened. The whole
+design is built around not fooling the model that calls it.
 
 Every dispatched action reports one of three `semantic_status` verdicts, and
 only these three:
@@ -44,6 +48,10 @@ playwright install chromium
 #    Contributors (editable + test tools): pip install -e ".[dev,browser]"
 #    Windows desktop installer (venv + Chromium + Start Menu shortcut):
 #    powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+#    Linux/macOS installer (venv + Chromium):
+#    sh scripts/install.sh        # or: curl -fsSL .../scripts/install.sh | sh
+#    Docker (own DevTools engine + distro Chromium, no Playwright):
+#    see "Docker and Linux install" below
 
 # 2. One command (Windows): tray icon + live activity dashboard + full browser
 #    MCP tools. No env flags needed. If --token / WEBLENS_API_KEYS is unset a
@@ -158,12 +166,47 @@ In an existing install, `weblens setup` installs the optional Playwright package
 and Chromium in one step and reports readiness as JSON
 (`pip install 'ai-native-browser[browser]'` and `playwright install chromium`
 are the manual equivalent; `weblens doctor` reports the detail). Without
-Playwright the tools still register, but opening a page fails with a
-Playwright import/launch error. `FakeBrowserEngine` is a test seam only, not a
-fallback for real work. A default install with the browser flag off keeps
+Playwright the browser tools still register: `WEBLENS_BROWSER_BACKEND=devtools`
+launches a local Chrome/Chromium/Edge over WebLens' own stdlib DevTools client
+(no Playwright or Node), and `native` is a static no-JavaScript reader. The
+default `chromium` backend needs the Playwright package and reports its
+import/launch error when it is missing. `FakeBrowserEngine` is a test seam only,
+not a fallback for real work. A default install with the browser flag off keeps
 exactly the four read-only core MCP tools. Ready-to-copy MCP client configs
 (Claude Desktop, Cline/Roo, Continue, HTTP token) are in
 [`examples/clients/`](examples/clients/README.md).
+
+### Docker and Linux install
+
+`scripts/install.sh` is the POSIX counterpart of the Windows installer: it
+finds Python 3.11+, creates a private virtual environment under
+`${XDG_DATA_HOME:-$HOME/.local/share}/weblens`, installs this checkout (or a
+fresh clone when the script is piped), optionally installs Playwright Chromium,
+and never edits your shell profile (`--install-dir`, `--skip-browser` and
+`--no-playwright` are supported).
+
+The repository also ships a container image:
+
+```bash
+export WEBLENS_API_KEYS='{"me":"replace-with-a-long-random-key"}'
+docker compose up --build
+# MCP        http://127.0.0.1:8765/mcp
+# Dashboard  http://127.0.0.1:8765/browser
+# Health     http://127.0.0.1:8765/healthz
+```
+
+The image runs as a non-root user on `python:3.12-slim-bookworm` with the
+distribution's `chromium` package and `WEBLENS_BROWSER_BACKEND=devtools`, so it
+needs no Playwright download. The container listens on `0.0.0.0` internally and
+refuses to start without `WEBLENS_API_KEYS`; `compose.yaml` publishes the port on
+`127.0.0.1` only, drops capabilities and sets `no-new-privileges`. The state
+volume is `/data` (`WEBLENS_CACHE_DIR`). The Dockerfile and compose file are
+syntax-checked in the test suite; an image build was not run in the development
+sandbox (no Docker daemon available), so treat the first `docker compose up
+--build` as an unverified build step.
+
+`server.json` is the MCP registry manifest (stdio package, `WEBLENS_MCP_PROFILE`
+default `full`); publishing it requires the package to exist on PyPI first.
 
 ## Safety model
 
@@ -267,6 +310,26 @@ stateful tools. A default install keeps its four read-only `core` tools.
 | `browser_wait` | Poll the current page until `text_contains`, `url_contains` or `selector_present` matches (0-30 s); returns `ok`, `timeout` or `blocked`. |
 | `browser_extract` | Apply a declarative CSS extraction schema and return structured records. |
 
+### Read-only document views and optional capabilities
+
+These parse the current document with lxml so every engine returns the same
+artefact shape; a tool whose capability the active engine lacks returns
+`status: "unsupported"` instead of failing.
+
+| Tool | Purpose |
+|---|---|
+| `browser_html` | Current document HTML (bounded). |
+| `browser_links` | Links with text, href and rel (`limit` bounded). |
+| `browser_metadata` | Title, description, canonical, language and meta tags. |
+| `browser_tables` | Tables with header/rows. |
+| `browser_forms` | Form fields: names, types and labels, never values. |
+| `browser_tree` | Lightweight document outline (headings/landmarks/interactive). |
+| `browser_structured_data` | JSON-LD blocks. |
+| `browser_cookies` | Cookies for the current page with values redacted. |
+| `browser_screenshot` | Base64 PNG when the engine renders (chromium/devtools/cdp). |
+| `browser_pdf` | Base64 PDF when the engine renders (refused on visible or sensitive pages). |
+| `browser_evaluate` | Run one page expression only when `WEBLENS_BROWSER_EVALUATE_ENABLED=true`; always approval-gated like clicks, bounded to 4,000 characters, result returned as bounded JSON. |
+
 After navigation the runtime runs a bounded settle probe: it waits for network
 idle and then DOM stability, capped by `WEBLENS_BROWSER_SETTLE_TIMEOUT_S`
 (default `2.5` s; `0` returns as soon as DOMContentLoaded fires). Endless
@@ -315,6 +378,28 @@ accepted and stringified). A malformed model reply is still a hard stop, but
 the loop reports the adapter's fixed reason (for example `provider failed:
 ProviderReplyError: provider response was not valid JSON`) instead of only the
 exception type, without ever echoing model output or credentials.
+
+### One-shot CLI read (no model, no server)
+
+`weblens page URL` opens one isolated governed session, prints a single bounded
+view and exits:
+
+```powershell
+weblens page https://example.com --view text
+weblens page https://example.com --view tables --pretty
+weblens page https://example.com --backend native --view metadata
+weblens page https://example.com --backend devtools --view links --limit 50 --domain example.com
+weblens page https://example.com --screenshot shot.png   # chromium/cdp/devtools only
+weblens page https://example.com --eval "document.title" # needs WEBLENS_BROWSER_EVALUATE_ENABLED=true
+```
+
+`--view` is one of `text` (default), `observe`, `html`, `links`, `metadata`,
+`tables`, `forms`, `tree`, `structured-data` or `cookies`; `--backend` picks
+`chromium`, `native`, `cdp` or `devtools`; `--cdp-url`, `--domain`,
+`--max-chars`, `--limit`, `--eval`, `--screenshot PATH` and `--pdf PATH` map to
+the same runtime rules as the MCP tools, and passing `--eval` is the explicit
+approval for that one expression. Exit codes: `0` for `ok`, `1` for every other
+status.
 
 ### Manual takeover (handoff)
 
@@ -474,6 +559,10 @@ free-form page JavaScript.
 | `WEBLENS_BROWSER_DASHBOARD_ENABLED` | `false` | Serve `/browser`. Requires the agent switch. |
 | `WEBLENS_BROWSER_DASHBOARD_LOCAL_ACCESS` | `false` | Loopback-only key-less dashboard for `weblens tray` (admits same-origin navigations as the `default` tenant; refused on a non-loopback bind). |
 | `WEBLENS_BROWSER_BACKGROUND_JOBS` | `true` | Expose the optional `browser_goal_*` tools with the browser surface. |
+| `WEBLENS_BROWSER_BACKEND` | `chromium` | Engine behind governed sessions: `chromium` (Playwright launch), `devtools` (WebLens' own live engine: launches a local Chrome/Chromium/Edge and speaks the DevTools Protocol over a stdlib WebSocket; no Playwright/Node), `native` (static HTTP+lxml, no JavaScript), or `cdp` (attach to a loopback Chrome debugging port). |
+| `WEBLENS_BROWSER_CDP_URL` | empty | Loopback CDP endpoint for `browser_backend=cdp` (for example `http://127.0.0.1:9222`). Non-loopback, credential-bearing or port-less values are refused. |
+| `WEBLENS_BROWSER_EXECUTABLE` | empty | Chrome/Chromium/Edge binary for `browser_backend=devtools`. Empty auto-discovers a Playwright-downloaded Chromium build, then system Chrome/Chromium/Edge. |
+| `WEBLENS_BROWSER_EVALUATE_ENABLED` | `false` | Allow `browser_evaluate`, `browser_act(kind='evaluate')` and `weblens page --eval`. Always approval-gated, capped at 4,000 characters, unavailable on `native`. |
 | `WEBLENS_BROWSER_MAX_SESSIONS_PER_TENANT` | `4` | Concurrent sessions per tenant. |
 | `WEBLENS_BROWSER_SESSION_IDLE_S` | `600` | Idle seconds before a session is reclaimed. |
 | `WEBLENS_BROWSER_ACTION_TTL_S` | `60` | Approval lifetime. |
@@ -500,6 +589,8 @@ free-form page JavaScript.
 | `WEBLENS_LLM_API_KEY` | unset | Optional bearer key for hosted endpoints; never printed or sent to the browser. |
 | `WEBLENS_LLM_TIMEOUT_S` | `30` | Per-decision request timeout for the provider. |
 | `WEBLENS_LLM_PROMPT_FORMAT` | `text` | Observation layout sent to the model: `text` (compact readable lines) or `json` (strict JSON). |
+| `WEBLENS_LLM_PROVIDER` | `openai` | Provider preset or wire format: `openai`, `openrouter`, `groq`, `mistral`, `ollama`, `anthropic`, `gemini`, `azure`, `cohere`, `local`/`vllm`/`lmstudio`/`llamacpp`. Selects the default endpoint and request/response wire. |
+| `WEBLENS_LLM_API_VERSION` | empty | Optional `api-version` for Azure OpenAI deployments. |
 
 See [.env.example](.env.example).
 
@@ -539,7 +630,14 @@ paging, `find`, `wait_for`, one-call `act` and the post-load settle probe by
 `test_browser_extract.py` and `test_browser_engine.py`; the local-LLM skill
 catalog, CLI and MCP prompts by `test_skills.py`; and
 `test_browser_dashboard_live.py` drives the real dashboard (activity feed, email
-chip, screenshot button) in Chromium. LIVE tests are skipped — not silently
+chip, screenshot button) in Chromium. `test_browser_native.py` covers the
+static engine, backend selection and the loopback CDP guard;
+`test_cli_page.py` the one-shot `weblens page` command;
+`test_browser_devtools_transport.py` the stdlib WebSocket/CDP transport;
+`test_browser_devtools_engine.py` the devtools engine's policy decisions plus
+opt-in live browser tests against a loopback fixture; and
+`test_browser_providers.py` the provider wires (openai/azure/anthropic/gemini/
+ollama/cohere) against a mock transport. LIVE tests are skipped — not silently
 passed — when Chromium is unavailable.
 
 ## Benchmark
@@ -580,11 +678,37 @@ and the naive script was faster there. Governance adds per-task latency and, in
 these fixtures, refuses the replaced target and surfaces an interrupted effect
 without replaying it. No comparative leadership claim is made.
 
+### Engine benchmark (native vs devtools vs Chromium)
+
+`benchmarks/engine_benchmark.py` drives the same governed `BrowserRuntime`
+against one loopback fixture origin (`static`, `redirect`, `js_app`, `large`)
+with adblock disabled and tokens = 0, and records warm navigate p50/p95 plus
+the text each engine returns. Latest result:
+`benchmarks/results/2026-12-27_engine_benchmark.json` (Windows 11, CPython
+3.14.0, Playwright 1.65.3, 10 runs per scenario per engine, warm-up discarded).
+
+| engine | static p50 ms | redirect p50 ms | js_app p50 ms | js_app text chars | JS text visible |
+| --- | --- | --- | --- | --- | --- |
+| native (no browser) | 17.3 | 40.4 | 14.1 | 7 (`loading`) | **no** |
+| devtools (own engine, no Playwright) | 380.2 | 404.6 | 357.4 | 95 | **yes** |
+| chromium (Playwright) | 879.4 | 878.1 | 852.0 | 95 | **yes** |
+
+Cold first navigate (launch included): native 945.3 ms, devtools 424.8 ms,
+chromium 1507.9 ms. The `cdp` arm is skipped unless `--cdp-url` is passed.
+Scope: one loopback origin, one machine, shared local test load; indicative
+only, not a conformance score. The devtools `large` row had one 6.8 s outlier
+out of 10 runs, so treat its tail latency as noisy.
+
 ## Code map
 
 | File | Role |
 |---|---|
 | `src/weblens/browser/engine.py` | `BrowserAdapter` protocol, hardened real Chromium engine, pinned egress proxy, deterministic fake. |
+| `src/weblens/browser/native.py` | `NativeEngine`: WebLens' static HTTP + lxml reader (no JS, per-hop SSRF checks, adblock, challenge detection, link following). |
+| `src/weblens/browser/cdp.py` | `CDPEngine`: attaches to an operator-started loopback Chrome debugging port; loopback endpoint validation. |
+| `src/weblens/browser/devtools.py` | Stdlib RFC 6455 WebSocket client, DevTools JSON-RPC connection and Chrome/Chromium/Edge launcher. |
+| `src/weblens/browser/devtools_engine.py` | `DevToolsEngine`: WebLens' own live engine (launches the local browser, CDP Fetch policy interception, adblock, settle probe, snapshot, actions, screenshot/PDF/cookies). |
+| `src/weblens/browser/pagemeta.py` | lxml document helpers shared by the document getter tools so every engine returns the same shape. |
 | `src/weblens/browser/runtime.py` | Sessions, tenants, leases/epochs, budgets, approvals, staleness, verification, evidence, `observe` paging, `find`, `wait_for`, `extract` and one-call `act`. |
 | `src/weblens/browser/extract.py` | Declarative CSS extraction schema (`extract_from_html`, validation, transforms, `[REDACTED]` secret handling). |
 | `src/weblens/browser/jobs.py` | Background goal runner; stops on `awaiting_approval`/blocked/unverified. |
@@ -601,6 +725,7 @@ without replaying it. No comparative leadership claim is made.
 | `src/weblens/net/browser_proxy.py` | Loopback egress proxy used by Chromium. |
 | `src/weblens/net/ssrf.py` | Destination policy / blocked IP rules. |
 | `benchmarks/browser_benchmark.py` | Seeded governed-vs-naive local benchmark. |
+| `benchmarks/engine_benchmark.py` | Governed per-engine benchmark (native vs devtools vs Chromium). |
 
 ## What it will not do
 
@@ -609,7 +734,12 @@ Chrome profile, does not execute downloads, does not intercept TLS, and does not
 give unrestricted desktop control. A challenge is reported as `blocked`; it is
 never worked around. The legacy fetch/search path keeps an optional
 `captcha_solver_hook` on `SafeFetcher`; the governed browser never calls that
-hook, and it is not reachable from browser tools. OS-level desktop automation
+hook, and it is not reachable from browser tools. WebLens has no from-scratch
+JavaScript engine or layout engine: JavaScript is executed by the browser
+(Playwright Chromium, a locally launched Chrome/Chromium/Edge via `devtools`, or
+the operator's Chrome via `cdp`), never by WebLens, and it does not expose a
+CDP, WebDriver or BiDi server. The `native` engine is an honest static reader
+and warns `static_shell` on script-only pages. OS-level desktop automation
 (OSWorld-style) is deliberately out of scope for this package.
 
 ## Status and known limits
@@ -635,6 +765,13 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
   `browser/extract.py`), `observe` text paging, `browser_find`, `browser_wait`,
   one-call `browser_act`, a bounded post-navigation settle probe
   (`WEBLENS_BROWSER_SETTLE_TIMEOUT_S`, default 2.5 s) and `weblens setup` are
+  included. Four engine backends (`chromium`, `devtools`, `native`, `cdp`),
+  read-only document getter tools (`browser_html`, `browser_links`,
+  `browser_metadata`, `browser_tables`, `browser_forms`, `browser_tree`,
+  `browser_structured_data`, `browser_cookies`, `browser_screenshot`,
+  `browser_pdf`), opt-in approval-gated `browser_evaluate`, the one-shot
+  `weblens page` CLI read, multi-provider LLM wires (`openai`, `azure`,
+  `anthropic`, `gemini`, `ollama`, `cohere`) and the engine benchmark are also
   included.
 - `weblens doctor` reports a `browser_readiness` block (status, missing
   dependencies with install hints, journal/temp-dir writability, dashboard
@@ -673,6 +810,26 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
 - Production validation evidence (lint, types, static security analysis,
   coverage gate, offline + live suites, wheel build and fresh-venv install) is
   recorded in `docs/PRODUCTION.md`. Limits that remain open are listed there.
+
+## More documentation
+
+- [`docs/BROWSER.md`](docs/BROWSER.md) - the full governed-browser reference
+  (engine backends, safety model, adblock, tools, skills, configuration).
+- [`docs/BROWSER_SECURITY_AUDIT.md`](docs/BROWSER_SECURITY_AUDIT.md) - security
+  review, adversarial rounds and residual risk, including the engine backends
+  and the `browser_evaluate` gate.
+- [`docs/DESIGN_BLUEPRINT.md`](docs/DESIGN_BLUEPRINT.md) - architecture and
+  delivery stages, including the WebLens-owned engine backends.
+- [`docs/PRODUCTION.md`](docs/PRODUCTION.md) - validation evidence and known
+  limits.
+- [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md) - measured results, including
+  the per-engine benchmark (`benchmarks/engine_benchmark.py`).
+- [`docs/COMPARISON.md`](docs/COMPARISON.md) - category comparison and the
+  Blood Browser comparison that motivated the `devtools`/`native` engine work.
+- [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) - honest boundaries and
+  non-claims.
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) - post-comparison engine breadth and
+  deferred work.
 
 ## License
 

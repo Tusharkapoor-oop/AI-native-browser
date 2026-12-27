@@ -158,9 +158,34 @@ def collect_browser_readiness(
     handoff_enabled = bool(getattr(settings, "browser_handoff_enabled", True))
     visible = bool(getattr(settings, "browser_visible", False))
     background_jobs = bool(getattr(settings, "browser_background_jobs", True))
+    backend = str(getattr(settings, "browser_backend", "chromium") or "chromium").strip().lower()
+    if backend not in {"chromium", "native", "cdp", "devtools"}:
+        backend = "chromium"
+    evaluate_enabled = bool(getattr(settings, "browser_evaluate_enabled", False))
+    cdp_url = str(getattr(settings, "browser_cdp_url", "") or "").strip()
+    cdp_error = ""
+    if backend == "cdp":
+        from .cdp import cdp_endpoint_error
+
+        cdp_error = cdp_endpoint_error(cdp_url)
+    browser_executable = ""
+    browser_executable_found: bool | None = None
+    if backend == "devtools":
+        from .devtools import find_browser
+
+        located = find_browser(str(getattr(settings, "browser_executable", "") or ""))
+        browser_executable = str(located) if located is not None else ""
+        browser_executable_found = located is not None
 
     has_playwright = playwright_installed() if playwright_available is None else bool(playwright_available)
     has_chromium = chromium_available() if chromium_ready is None else bool(chromium_ready)
+    # The native engine needs neither Playwright nor a local Chromium build; the
+    # CDP engine needs Playwright (to speak the protocol) but not the local
+    # browser download (the browser is whatever the endpoint serves); the
+    # devtools engine needs no Playwright at all, only a local Chrome/Chromium/
+    # Edge binary that it launches and drives over a stdlib WebSocket.
+    needs_playwright = backend in {"chromium", "cdp"}
+    needs_chromium = backend == "chromium"
     roots = playwright_browser_roots()
     resolved_browsers_path = (
         browsers_path if browsers_path is not None else (os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or "")
@@ -199,13 +224,22 @@ def collect_browser_readiness(
     issues: list[str] = []
     hints: list[str] = []
     if enabled:
-        if not has_playwright:
+        if needs_playwright and not has_playwright:
             issues.append("playwright_not_installed")
             hints.append("install with: pip install 'ai-native-browser[browser]'")
-        if not has_chromium:
+        if needs_chromium and not has_chromium:
             issues.append("chromium_not_installed")
             hints.append(
                 "run: playwright install chromium (or point PLAYWRIGHT_BROWSERS_PATH at an existing browser cache)"
+            )
+        if backend == "cdp" and cdp_error:
+            issues.append("cdp_endpoint_invalid")
+            hints.append(f"WEBLENS_BROWSER_CDP_URL: {cdp_error}")
+        if backend == "devtools" and not browser_executable_found:
+            issues.append("browser_executable_not_found")
+            hints.append(
+                "install Chrome, Chromium or Edge, or set WEBLENS_BROWSER_EXECUTABLE, or use "
+                "browser_backend='chromium' (Playwright) or 'native'"
             )
         if journal_enabled and not journal_writable:
             issues.append("journal_not_writable")
@@ -258,6 +292,17 @@ def collect_browser_readiness(
             "auth_configured": auth_configured,
         },
         "handoff": {"enabled": handoff_enabled},
+        "engine": {
+            "backend": backend,
+            "needs_playwright": needs_playwright,
+            "needs_chromium": needs_chromium,
+            "cdp_url_configured": bool(cdp_url),
+            "cdp_url_valid": (not cdp_error) if backend == "cdp" else None,
+            "cdp_error": cdp_error or None,
+            "browser_executable": browser_executable or None,
+            "browser_executable_found": browser_executable_found,
+            "evaluate_enabled": evaluate_enabled,
+        },
         "visible": visible,
         "background_jobs": background_jobs,
     }

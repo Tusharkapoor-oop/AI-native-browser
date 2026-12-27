@@ -32,6 +32,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import inspect
+import json
 import re
 import secrets
 import threading
@@ -61,15 +63,23 @@ from .engine import (
     READ_ONLY_ACTIONS,
     ActionKind,
     BrowserAdapter,
-    BrowserEngine,
     FakeBrowserEngine,
     PageObservation,
     VerificationPredicate,
+    build_browser_adapter,
     is_mutating,
 )
 from .extract import ExtractionSchemaError, parse_schema, schema_summary
 from .journal import TaskJournal
-from .redaction import is_secret_element, redact_url
+from .pagemeta import (
+    extract_forms,
+    extract_jsonld,
+    extract_links,
+    extract_metadata,
+    extract_tables,
+    page_tree,
+)
+from .redaction import REDACTED, is_secret_element, redact_url
 
 __all__ = [
     "ActionResult",
@@ -135,9 +145,12 @@ class ActionResult:
     # itself may have succeeded (`ok`) while the page it landed on is trying to
     # hijack the agent reading the result - two different facts, both reported.
     injection: list[str] = field(default_factory=list)
+    # Return value of an approved ``evaluate`` action, bounded to JSON-safe
+    # data. Omitted from ``to_dict`` for every other kind.
+    eval_result: Any = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "dispatched": self.dispatched,
             "verified": self.verified,
             "semantic_status": self.semantic_status,
@@ -149,6 +162,9 @@ class ActionResult:
             "warnings": list(self.warnings),
             "injection": list(self.injection),
         }
+        if self.eval_result is not None:
+            payload["eval_result"] = self.eval_result
+        return payload
 
 
 # --- session -------------------------------------------------------------------
@@ -311,6 +327,31 @@ def _origin_of(url: str) -> str:
     return f"{parts.scheme}://{host}"
 
 
+def _bounded_eval_result(page: Any, *, max_chars: int = 8000) -> Any:
+    """Return the value produced by an approved ``evaluate`` action, safely.
+
+    Playwright and the fake adapter stash the return value on the page object.
+    Only JSON-safe data with bounded size is handed back; a value that cannot
+    be serialised is described rather than embedded (it may be a live handle to
+    the page).
+    """
+    raw = getattr(page, "_weblens_last_eval", None)
+    if raw is None:
+        raw = getattr(page, "last_eval", None)
+    if raw is None:
+        return None
+    try:
+        encoded = json.dumps(raw, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return {"_unserialisable": type(raw).__name__}
+    if len(encoded) > max_chars:
+        return {"_truncated": True, "preview": encoded[:max_chars]}
+    try:
+        return json.loads(encoded)
+    except ValueError:
+        return {"_unserialisable": type(raw).__name__}
+
+
 def _verification_hash(predicate: VerificationPredicate | None) -> str:
     """Hash of the expected post-condition.
 
@@ -412,7 +453,7 @@ class BrowserRuntime:
         clock: Callable[[], float] | None = None,
     ):
         self.s = settings
-        self.adapter = adapter if adapter is not None else BrowserEngine(settings)
+        self.adapter = adapter if adapter is not None else build_browser_adapter(settings)
         self._clock = clock or time.time
         # Every navigation passes this gate in the runtime itself. An adapter is
         # allowed to be naive; the runtime is not.
@@ -745,6 +786,33 @@ class BrowserRuntime:
         except Exception:
             return None
 
+    async def _engine_call(self, name: str, page: Any, *args: Any) -> Any:
+        """Invoke an optional adapter capability (sync or async), else ``None``.
+
+        Only the core read/act methods are part of the required adapter
+        protocol; richer capabilities (html source, cookies, screenshot, pdf)
+        are optional so a minimal adapter keeps working and the runtime reports
+        "unsupported" instead of crashing.
+        """
+        fn = getattr(self.adapter, name, None)
+        if not callable(fn):
+            return None
+        value = fn(page, *args)
+        if inspect.isawaitable(value):
+            value = await value
+        return value
+
+    def _adapter_capabilities(self) -> dict[str, Any]:
+        caps_fn = getattr(self.adapter, "capabilities", None)
+        if callable(caps_fn):
+            try:
+                caps = caps_fn()
+            except Exception:
+                caps = None
+            if isinstance(caps, dict):
+                return {str(key): value for key, value in caps.items()}
+        return {"name": str(getattr(self.adapter, "name", "unknown"))}
+
     async def _purge_idle(self, tenant: str) -> None:
         now = self._clock()
         stale: list[_Session] = []
@@ -897,6 +965,8 @@ class BrowserRuntime:
             "max_typed_bytes": self._max_typed(),
             "action_ttl_s": self._ttl(),
             "adapter": getattr(self.adapter, "name", "unknown"),
+            "engine": getattr(self.adapter, "name", "unknown"),
+            "capabilities": self._adapter_capabilities(),
         }
 
     async def list_sessions(self, tenant: str) -> list[dict[str, Any]]:
@@ -1635,6 +1705,251 @@ class BrowserRuntime:
                 )
             return image
 
+    async def pdf(self, tenant: str, session_id: str, lease: str) -> bytes | None:
+        """PDF render of the current document, under the screenshot guardrails."""
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(f"browser session {session_id!r} is no longer open", code=None)
+            self._check_not_handed_off(session, "rendering PDFs")
+            session.last_used = self._clock()
+            snap = await self._snapshot(session)
+            if snap is None:
+                raise BrowserActionRejected(
+                    "PDF export is not available because the page could not be inspected for secret fields",
+                    code=None,
+                )
+            if any(is_secret_element(el) for el in snap.elements):
+                raise BrowserActionRejected(
+                    "PDF export is not available for pages containing secret fields", code=None
+                )
+            now = self._clock()
+            if any(
+                prepared.sensitive and (prepared.expiry is None or now <= prepared.expiry)
+                for prepared in session.pending.values()
+            ):
+                raise BrowserActionRejected(
+                    "PDF export is not available while a sensitive action is pending approval",
+                    code=None,
+                )
+            maker = getattr(self.adapter, "pdf", None)
+            if maker is None:
+                return None
+            data = await maker(session.page)
+            if data is not None:
+                self._record_activity(
+                    tenant,
+                    "pdf",
+                    session_id=session.session_id,
+                    url=str(getattr(session.page, "url", "") or ""),
+                    summary="pdf rendered",
+                    bytes=len(data),
+                )
+            return data
+
+    async def _read_document(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        *,
+        max_chars: int,
+        summary: str,
+        record: bool = True,
+    ) -> tuple[_Session, str, PageObservation, dict[str, Any]]:
+        """Resolve a session and return (session, html, observation, info).
+
+        Shared by the read-only document views (html, links, metadata, tables,
+        forms, tree, structured data). Every one of them gets the same landing
+        and challenge checks as ``observe``: a bot wall yields ``blocked`` and
+        never hands back its HTML as if it were the page the caller asked for.
+        """
+        if not isinstance(max_chars, int) or isinstance(max_chars, bool) or not (200 <= max_chars <= 200_000):
+            raise BrowserActionRejected("max_chars must be an integer in 200..200000", code=None)
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(f"browser session {session_id!r} is no longer open", code=None)
+            session.last_used = self._clock()
+            observation = await self.adapter.observe(session.page, max_chars=self._max_text())
+            self._verify_landing(session, observation)
+            annotated = self._annotate(observation)
+            if annotated.challenge:
+                self._record_activity(
+                    tenant,
+                    "challenge",
+                    session_id=session.session_id,
+                    url=str(annotated.url or ""),
+                    summary=f"challenge detected before {summary}",
+                    challenge=True,
+                    challenge_vendor=str(getattr(annotated, "challenge_vendor", "") or ""),
+                )
+                return (
+                    session,
+                    "",
+                    annotated,
+                    {
+                        "status": "blocked",
+                        "challenge_vendor": annotated.challenge_vendor,
+                        "url": annotated.url,
+                        "title": annotated.title,
+                    },
+                )
+            html = await self._page_html(session)
+            if record:
+                self._record_activity(
+                    tenant,
+                    summary,
+                    session_id=session.session_id,
+                    url=str(annotated.url or ""),
+                    summary=f"{summary} {len(html)} chars from {annotated.title or annotated.url or '(untitled)'}",
+                    chars=len(html),
+                )
+            if len(html) > max_chars:
+                info = {
+                    "status": "ok",
+                    "url": annotated.url,
+                    "title": annotated.title,
+                    "truncated": True,
+                    "chars": max_chars,
+                    "total_chars": len(html),
+                }
+                html = html[:max_chars]
+            else:
+                info = {
+                    "status": "ok",
+                    "url": annotated.url,
+                    "title": annotated.title,
+                    "truncated": False,
+                    "chars": len(html),
+                    "total_chars": len(html),
+                }
+            return session, html, annotated, info
+
+    async def _page_html(self, session: _Session) -> str:
+        raw = await self._engine_call("content", session.page)
+        if isinstance(raw, str) and raw:
+            return raw
+        fallback = getattr(session.page, "html", "")
+        return fallback if isinstance(fallback, str) else ""
+
+    async def html(self, tenant: str, session_id: str, lease: str, *, max_chars: int = 20000) -> dict[str, Any]:
+        """Sanitised HTML source of the live document (bounded, challenge-checked)."""
+        _session, html, _annotated, info = await self._read_document(
+            tenant, session_id, lease, max_chars=max_chars, summary="html"
+        )
+        if info.get("status") == "blocked":
+            return {**info, "html": ""}
+        return {**info, "html": html}
+
+    async def links(
+        self, tenant: str, session_id: str, lease: str, *, limit: int = 100, max_chars: int = 200_000
+    ) -> dict[str, Any]:
+        """Outbound/inbound http(s) links in document order."""
+        _session, html, annotated, info = await self._read_document(
+            tenant, session_id, lease, max_chars=max_chars, summary="links"
+        )
+        if info.get("status") == "blocked":
+            return {**info, "links": [], "count": 0, "truncated": False}
+        result = extract_links(html, str(annotated.url or ""), limit=limit)
+        return {**info, **result}
+
+    async def metadata(self, tenant: str, session_id: str, lease: str) -> dict[str, Any]:
+        """Title, description, canonical URL, social tags, headings and counts."""
+        _session, html, annotated, info = await self._read_document(
+            tenant, session_id, lease, max_chars=200_000, summary="metadata"
+        )
+        if info.get("status") == "blocked":
+            return {**info, "headings": [], "og": {}, "twitter": {}, "counts": {}}
+        result = extract_metadata(html, str(annotated.url or ""))
+        return {**info, **result}
+
+    async def tables(
+        self, tenant: str, session_id: str, lease: str, *, max_tables: int = 20, max_rows: int = 200
+    ) -> dict[str, Any]:
+        """HTML tables as headers and rows of text cells, bounded."""
+        _session, html, annotated, info = await self._read_document(
+            tenant, session_id, lease, max_chars=200_000, summary="tables"
+        )
+        if info.get("status") == "blocked":
+            return {**info, "tables": [], "count": 0, "truncated": False}
+        cap_tables = max(1, min(int(max_tables or 20), 50))
+        cap_rows = max(1, min(int(max_rows or 200), 1000))
+        result = extract_tables(html, max_tables=cap_tables, max_rows=cap_rows)
+        return {**info, **result}
+
+    async def forms(self, tenant: str, session_id: str, lease: str) -> dict[str, Any]:
+        """Form structure: action, method, field names/types/options; never values."""
+        _session, html, annotated, info = await self._read_document(
+            tenant, session_id, lease, max_chars=200_000, summary="forms"
+        )
+        if info.get("status") == "blocked":
+            return {**info, "forms": [], "count": 0, "truncated": False}
+        result = extract_forms(html, str(annotated.url or ""))
+        return {**info, **result}
+
+    async def tree(self, tenant: str, session_id: str, lease: str, *, max_chars: int = 6000) -> dict[str, Any]:
+        """Document outline: heading hierarchy, landmarks, structural counts."""
+        _session, html, annotated, info = await self._read_document(
+            tenant, session_id, lease, max_chars=200_000, summary="tree"
+        )
+        if info.get("status") == "blocked":
+            return {**info, "outline": [], "headings": [], "landmarks": [], "counts": {}}
+        result = page_tree(html, str(annotated.url or ""), max_chars=max_chars)
+        return {**info, **result}
+
+    async def structured_data(self, tenant: str, session_id: str, lease: str) -> dict[str, Any]:
+        """JSON-LD blocks embedded in the document, parsed and bounded."""
+        _session, html, annotated, info = await self._read_document(
+            tenant, session_id, lease, max_chars=200_000, summary="structured_data"
+        )
+        if info.get("status") == "blocked":
+            return {**info, "items": [], "count": 0, "invalid": 0, "truncated": False}
+        result = extract_jsonld(html)
+        return {**info, **result}
+
+    async def cookies(self, tenant: str, session_id: str, lease: str) -> dict[str, Any]:
+        """Cookie names/domains/flags for this session; values are redacted."""
+        session = await self._resolve(tenant, session_id, lease)
+        async with session.lock:
+            if session.closed:
+                raise BrowserSessionClosed(f"browser session {session_id!r} is no longer open", code=None)
+            self._check_not_handed_off(session, "reading cookies")
+            session.last_used = self._clock()
+            raw = await self._engine_call("cookies", session.page)
+            items: list[dict[str, Any]] = []
+            for cookie in raw if isinstance(raw, list) else []:
+                if not isinstance(cookie, dict):
+                    continue
+                items.append(
+                    {
+                        "name": str(cookie.get("name") or "")[:200],
+                        "domain": str(cookie.get("domain") or "")[:200],
+                        "path": str(cookie.get("path") or "")[:200],
+                        "httpOnly": bool(cookie.get("httpOnly", cookie.get("httponly", False))),
+                        "secure": bool(cookie.get("secure", False)),
+                        "sameSite": str(cookie.get("sameSite", "") or "")[:20],
+                        "expires": cookie.get("expires"),
+                        "value": REDACTED,
+                    }
+                )
+                if len(items) >= 500:
+                    break
+            self._record_activity(
+                tenant,
+                "cookies",
+                session_id=session.session_id,
+                url=str(getattr(session.page, "url", "") or ""),
+                summary=f"cookies listed: {len(items)}",
+            )
+            return {
+                "status": "ok",
+                "url": redact_url(str(getattr(session.page, "url", "") or "")),
+                "cookies": items,
+                "count": len(items),
+                "values_redacted": True,
+            }
+
     async def prepare_action(
         self,
         tenant: str,
@@ -1697,6 +2012,21 @@ class BrowserRuntime:
                     "use browser_session_close to end a session",
                     code=None,
                 )
+            if action is ActionKind.EVALUATE:
+                # Page-context JavaScript is the most powerful action in the
+                # vocabulary: opt-in at the deployment level, bounded in size,
+                # and still always approval-gated below so a person reads the
+                # exact expression before it runs.
+                if not bool(getattr(self.s, "browser_evaluate_enabled", False)):
+                    raise BrowserActionRejected(
+                        "JavaScript evaluation is disabled; set WEBLENS_BROWSER_EVALUATE_ENABLED=true "
+                        "to opt in (approval is still required for every call)",
+                        code=None,
+                    )
+                if not str(value or "").strip():
+                    raise BrowserActionRejected("evaluate requires a JavaScript expression in value", code=None)
+                if len(value) > 4000:
+                    raise BrowserActionRejected("evaluate expression must be at most 4000 characters", code=None)
             # Reject unencodable text before it reaches a digest or adapter. A
             # lone surrogate would otherwise escape as a raw UnicodeEncodeError
             # instead of the typed rejection callers know how to handle.
@@ -2027,6 +2357,9 @@ class BrowserRuntime:
 
             try:
                 await self.adapter.act(session.page, prepared.kind, node=prepared.node, value=prepared.value)
+                eval_value = (
+                    _bounded_eval_result(session.page) if prepared.kind is ActionKind.EVALUATE else None
+                )
                 session.last_used = self._clock()
                 if effect_id is not None and self.journal is not None:
                     try:
@@ -2085,6 +2418,7 @@ class BrowserRuntime:
                         warnings=["a bot wall or challenge was detected; the action did not prove success"]
                         + list(observation.warnings),
                         injection=list(observation.injection),
+                        eval_result=eval_value,
                     )
                 else:
                     verified, reason = self._verify(prepared.verification, observation)
@@ -2105,6 +2439,7 @@ class BrowserRuntime:
                         evidence=evidence + ([f"verified={reason}"] if verified else []),
                         warnings=warnings + list(observation.warnings),
                         injection=list(observation.injection),
+                        eval_result=eval_value,
                     )
             except asyncio.CancelledError:
                 # Cancellation between dispatch and observation is exactly the

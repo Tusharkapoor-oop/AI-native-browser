@@ -733,11 +733,13 @@ class WebLens:
             "chromium_available": chromium_ready,
             "handoff_enabled": self.s.browser_handoff_enabled,
         }
-        if self.s.browser_agent_enabled and not (has_playwright and chromium_ready):
+        backend_hint_wanted = str(getattr(self.s, "browser_backend", "chromium") or "chromium").lower() == "chromium"
+        if self.s.browser_agent_enabled and backend_hint_wanted and not (has_playwright and chromium_ready):
             browser_agent["hint"] = (
                 "run `weblens setup` to install Playwright + Chromium in one step (or: "
                 "pip install 'ai-native-browser[browser]' then: playwright install chromium; or point "
-                "PLAYWRIGHT_BROWSERS_PATH at an existing browser cache)"
+                "PLAYWRIGHT_BROWSERS_PATH at an existing browser cache; or use "
+                "WEBLENS_BROWSER_BACKEND=devtools with an installed Chrome/Edge, or 'native' for static pages)"
             )
         from .browser.agent import provider_environment
         from .browser.readiness import collect_browser_readiness
@@ -753,9 +755,23 @@ class WebLens:
             playwright_available=has_playwright,
             chromium_ready=chromium_ready,
         )
-        browser_available = bool(has_playwright and chromium_ready and self.s.allow_browser)
-        browser_agent_ok = not self.s.browser_agent_enabled or bool(has_playwright and chromium_ready)
-        browser_ok = not self.s.allow_browser or bool(has_playwright and chromium_ready)
+        engine_info = browser_readiness.get("engine", {})
+        backend = str(engine_info.get("backend", "chromium"))
+        if backend == "native":
+            engine_ready = True
+        elif backend == "cdp":
+            engine_ready = bool(has_playwright and engine_info.get("cdp_url_valid"))
+        elif backend == "devtools":
+            engine_ready = bool(engine_info.get("browser_executable_found"))
+        else:
+            engine_ready = bool(has_playwright and chromium_ready)
+        browser_available = bool(engine_ready and self.s.allow_browser)
+        browser_agent_ok = not self.s.browser_agent_enabled or engine_ready
+        browser_ok = not self.s.allow_browser or engine_ready
+        browser_agent["backend"] = backend
+        browser_agent["engine_ready"] = engine_ready
+        if engine_ready:
+            browser_agent.pop("hint", None)
         info: dict[str, Any] = {
             "ok": (
                 bool(self.router.provider_names)

@@ -1376,6 +1376,155 @@ async def _run_agent(args: argparse.Namespace) -> int:
     return 1
 
 
+async def _run_page(args: argparse.Namespace) -> int:
+    """One-shot ``weblens page URL`` read through the governed browser runtime."""
+    from pathlib import Path
+
+    from .browser.runtime import BrowserRuntime
+    from .errors import WebLensError
+
+    updates: dict[str, Any] = {"browser_agent_enabled": True}
+    if getattr(args, "backend", None):
+        updates["browser_backend"] = args.backend
+    if getattr(args, "cdp_url", None):
+        updates["browser_cdp_url"] = args.cdp_url
+    try:
+        settings = Settings().model_copy(update=updates)
+    except ValidationError as exc:
+        print(f"invalid configuration: {_format_validation_error(exc)}", file=sys.stderr)
+        return 2
+    if not settings.allow_browser:
+        print("browsing is disabled: set WEBLENS_ALLOW_BROWSER=true to use 'weblens page'", file=sys.stderr)
+        return 2
+    expression = getattr(args, "expression", None)
+    if expression is not None:
+        if not settings.browser_evaluate_enabled:
+            print(
+                "evaluate is disabled: set WEBLENS_BROWSER_EVALUATE_ENABLED=true to allow --eval",
+                file=sys.stderr,
+            )
+            return 2
+        if not expression.strip():
+            print("--eval needs a non-empty JavaScript expression", file=sys.stderr)
+            return 2
+        if len(expression) > 4000:
+            print("--eval expression is limited to 4000 characters", file=sys.stderr)
+            return 2
+
+    tenant = "cli"
+    runtime = BrowserRuntime(settings)
+    try:
+        try:
+            created = await runtime.create_session(tenant, args.domain)
+        except WebLensError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        sid = str(created["session_id"])
+        lease = str(created["lease"])
+        try:
+            obs = await runtime.navigate(tenant, sid, lease, args.url)
+            max_chars = getattr(args, "max_chars", None)
+            view = str(getattr(args, "view", "text") or "text")
+            payload: dict[str, Any] = {
+                "status": "blocked" if obs.challenge else "ok",
+                "url": obs.url,
+                "title": obs.title,
+                "challenge": bool(obs.challenge),
+                "challenge_vendor": str(getattr(obs, "challenge_vendor", "") or ""),
+                "rendered": bool(getattr(obs, "rendered", True)),
+                "warnings": list(getattr(obs, "warnings", ()) or ()),
+                "engine": str(created.get("engine", "")),
+                "backend": settings.browser_backend,
+                "view": view,
+            }
+            if obs.challenge:
+                payload["detail"] = (
+                    "the site returned a bot challenge; WebLens reports it and never solves or bypasses it"
+                )
+            elif view == "text":
+                payload["text"] = obs.text
+                payload["next_offset"] = getattr(obs, "next_offset", None)
+            elif view == "observe":
+                payload.update(obs.to_dict())
+            elif view == "html":
+                payload["document"] = await runtime.html(tenant, sid, lease, max_chars=max_chars or 20000)
+            elif view == "links":
+                limit = getattr(args, "limit", None) or 100
+                payload["document"] = await runtime.links(tenant, sid, lease, limit=max(1, min(int(limit), 500)))
+            elif view == "metadata":
+                payload["document"] = await runtime.metadata(tenant, sid, lease)
+            elif view == "tables":
+                payload["document"] = await runtime.tables(tenant, sid, lease)
+            elif view == "forms":
+                payload["document"] = await runtime.forms(tenant, sid, lease)
+            elif view == "tree":
+                payload["document"] = await runtime.tree(tenant, sid, lease, max_chars=max_chars or 6000)
+            elif view == "structured-data":
+                payload["document"] = await runtime.structured_data(tenant, sid, lease)
+            elif view == "cookies":
+                payload["document"] = await runtime.cookies(tenant, sid, lease)
+            if expression is not None and not obs.challenge:
+                outcome = await runtime.act(
+                    tenant, sid, lease, "evaluate", value=expression, allow_mutation=True
+                )
+                if outcome.get("status") == "waiting_approval":
+                    prepared = outcome.get("prepared") or {}
+                    result = await runtime.execute_action(
+                        tenant,
+                        sid,
+                        lease,
+                        approval_id=prepared.get("approval_id"),
+                        action_hash=str(prepared.get("action_hash", "")),
+                    )
+                    payload["eval"] = result.to_dict()
+                else:
+                    payload["eval"] = outcome.get("result") or outcome
+            if getattr(args, "screenshot", None) and not obs.challenge:
+                data = await runtime.screenshot(tenant, sid, lease)
+                if data is None:
+                    payload.setdefault("warnings", []).append(
+                        "screenshot unsupported: the active engine has no renderer"
+                    )
+                    payload["screenshot"] = {"status": "unsupported"}
+                else:
+                    target = Path(args.screenshot)
+                    await asyncio.to_thread(target.write_bytes, data)
+                    payload["screenshot"] = {
+                        "status": "ok",
+                        "path": str(target),
+                        "bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                    }
+            if getattr(args, "pdf", None) and not obs.challenge:
+                data = await runtime.pdf(tenant, sid, lease)
+                if data is None:
+                    payload.setdefault("warnings", []).append(
+                        "pdf unsupported: the active engine has no PDF renderer"
+                    )
+                    payload["pdf"] = {"status": "unsupported"}
+                else:
+                    target = Path(args.pdf)
+                    target.write_bytes(data)
+                    payload["pdf"] = {
+                        "status": "ok",
+                        "path": str(target),
+                        "bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                    }
+        except WebLensError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        finally:
+            try:
+                await runtime.close(tenant, sid, lease)
+            except Exception:
+                pass
+    finally:
+        await runtime.shutdown()
+    _emit(payload, bool(getattr(args, "pretty", False)))
+    return 0 if payload.get("status") == "ok" else 1
+
+
 def _serve_tray_quickstart(args: argparse.Namespace) -> int:
     """Translate ``weblens tray`` into the serve HTTP + tray path."""
     serve_args = argparse.Namespace(
@@ -1605,6 +1754,75 @@ def _build_parser() -> argparse.ArgumentParser:
     a_tut.add_argument("--step", default="all", help="step to run")
     a_tut.add_argument("--pretty", action="store_true")
 
+    pg = sub.add_parser(
+        "page",
+        help="fetch one URL with the governed browser and print a bounded view",
+        description=(
+            "One-shot page read: opens the URL in an isolated governed session (same allowlist, SSRF, "
+            "adblock and challenge rules as the MCP tools), prints one view and exits. "
+            "Never solves or bypasses bot challenges."
+        ),
+    )
+    pg.add_argument("url", help="http(s) URL to open")
+    pg.add_argument(
+        "--view",
+        choices=[
+            "text",
+            "observe",
+            "html",
+            "links",
+            "metadata",
+            "tables",
+            "forms",
+            "tree",
+            "structured-data",
+            "cookies",
+        ],
+        default="text",
+        help="which bounded view to print (default: text)",
+    )
+    pg.add_argument(
+        "--backend",
+        choices=["chromium", "native", "cdp", "devtools"],
+        default=None,
+        help="browser engine (default: WEBLENS_BROWSER_BACKEND or chromium)",
+    )
+    pg.add_argument(
+        "--cdp-url",
+        default=None,
+        help="loopback CDP endpoint used with --backend cdp (default: WEBLENS_BROWSER_CDP_URL)",
+    )
+    pg.add_argument(
+        "--domain",
+        action="append",
+        default=None,
+        help="allowed domain for the session (repeatable; default any public host)",
+    )
+    pg.add_argument("--max-chars", type=int, default=None, help="character budget for text/html/tree views")
+    pg.add_argument("--limit", type=int, default=None, help="maximum links returned by --view links (1-500)")
+    pg.add_argument(
+        "--eval",
+        dest="expression",
+        default=None,
+        help=(
+            "evaluate a JavaScript expression after load; needs WEBLENS_BROWSER_EVALUATE_ENABLED=true and "
+            "a JS-capable engine. Passing the flag is the explicit approval for this run"
+        ),
+    )
+    pg.add_argument(
+        "--screenshot",
+        default=None,
+        metavar="PATH",
+        help="save a PNG screenshot to PATH (chromium/cdp/devtools engines only)",
+    )
+    pg.add_argument(
+        "--pdf",
+        default=None,
+        metavar="PATH",
+        help="save a PDF of the page to PATH (chromium/cdp/devtools engines only)",
+    )
+    pg.add_argument("--pretty", action="store_true")
+
     return p
 
 
@@ -1712,6 +1930,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_skills_command(args)
         if args.command == "agent":
             return asyncio.run(_run_agent(args))
+        if args.command == "page":
+            return asyncio.run(_run_page(args))
         if args.command == "setup":
             return _run_setup(args)
         if args.command == "cache":

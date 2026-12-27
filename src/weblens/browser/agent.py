@@ -31,8 +31,9 @@ __all__ = [
 _ENV_PREFIX = "WEBLENS_LLM_"
 _NOT_CONFIGURED_MESSAGE = (
     "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL "
-    "(for example http://127.0.0.1:11434/v1 for Ollama) and WEBLENS_LLM_MODEL; "
-    "set WEBLENS_LLM_API_KEY only for hosted endpoints"
+    "(for example http://127.0.0.1:11434/v1 for Ollama) and WEBLENS_LLM_MODEL, "
+    "optionally WEBLENS_LLM_PROVIDER (openai, ollama, anthropic, gemini, azure, cohere, "
+    "openrouter, groq, mistral, local); set WEBLENS_LLM_API_KEY only for hosted endpoints"
 )
 # Statuses in which the loop deliberately leaves the session open so a person
 # or the calling client can continue it (approval ticket, manual takeover or a
@@ -79,12 +80,21 @@ def provider_environment() -> dict[str, Any]:
     model = (os.environ.get(_ENV_PREFIX + "MODEL") or "").strip()
     api_key_set = bool((os.environ.get(_ENV_PREFIX + "API_KEY") or "").strip())
     prompt_format = ((os.environ.get(_ENV_PREFIX + "PROMPT_FORMAT") or "").strip().lower()) or "text"
+    provider = (
+        (os.environ.get(_ENV_PREFIX + "PROVIDER") or os.environ.get(_ENV_PREFIX + "FORMAT") or "").strip().lower()
+    ) or "openai"
+    from .providers import PROVIDER_PRESETS, WIRE_FORMATS
+
+    preset = PROVIDER_PRESETS.get(provider)
+    wire_format = preset[0] if preset else (provider if provider in WIRE_FORMATS else "openai")
     return {
         "configured": bool(base_url or model),
         "base_url": _safe_base_url(base_url),
         "model": model,
         "api_key_set": api_key_set,
         "prompt_format": prompt_format,
+        "provider": provider,
+        "wire_format": wire_format,
     }
 
 

@@ -1,0 +1,432 @@
+{
+  "measured_at": "2026-12-27T09:38:34.628014+00:00",
+  "status": "ok",
+  "environment": {
+    "python": "3.14.0",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "playwright": "1.65.3",
+    "devtools_executable": "C:\\Users\\ACER\\AppData\\Local\\ms-playwright\\chromium-1259\\chrome-win64\\chrome.exe"
+  },
+  "method": {
+    "runs": 10,
+    "origin": "http://127.0.0.1:59031",
+    "adblock": "disabled",
+    "tokens": 0,
+    "fixtures": {
+      "js_app_marker": "Rendered by JavaScript",
+      "large_paragraphs": 200
+    }
+  },
+  "arms": {
+    "native": {
+      "status": "ok",
+      "backend": "native",
+      "engine_name": "weblens-native",
+      "capabilities": {
+        "name": "weblens-native",
+        "engine": "native",
+        "javascript": false,
+        "rendered": false,
+        "interactive": false,
+        "screenshot": false,
+        "pdf": false,
+        "cookies": false,
+        "evaluate": false,
+        "network_isolation": "DestinationPolicy + SafeNetworkBackend"
+      },
+      "runtime_init_ms": 0.1,
+      "cold_first_navigate_ms": 945.3,
+      "cold_launch_included": false,
+      "scenarios": {
+        "static": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 0.1,
+            "p95": 0.1,
+            "min": 0.1,
+            "max": 0.1
+          },
+          "navigate_ms": {
+            "p50": 17.3,
+            "p95": 22.3,
+            "min": 14.3,
+            "max": 22.3
+          },
+          "observe_ms": {
+            "p50": 6.4,
+            "p95": 10.4,
+            "min": 5.6,
+            "max": 10.4
+          },
+          "text_chars_median": 402,
+          "elements_median": 6,
+          "rendered": false,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        },
+        "redirect": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 0.1,
+            "p95": 0.2,
+            "min": 0.1,
+            "max": 0.2
+          },
+          "navigate_ms": {
+            "p50": 40.4,
+            "p95": 47.5,
+            "min": 28.5,
+            "max": 47.5
+          },
+          "observe_ms": {
+            "p50": 8.0,
+            "p95": 12.3,
+            "min": 5.5,
+            "max": 12.3
+          },
+          "text_chars_median": 402,
+          "elements_median": 6,
+          "rendered": false,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        },
+        "js_app": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 0.1,
+            "p95": 0.2,
+            "min": 0.1,
+            "max": 0.2
+          },
+          "navigate_ms": {
+            "p50": 14.1,
+            "p95": 17.1,
+            "min": 10.3,
+            "max": 17.1
+          },
+          "observe_ms": {
+            "p50": 2.8,
+            "p95": 4.3,
+            "min": 1.8,
+            "max": 4.3
+          },
+          "text_chars_median": 7,
+          "elements_median": 0,
+          "rendered": false,
+          "js_rendered_visible": false,
+          "warnings": [
+            "static_shell: little text without JavaScript; a rendering backend may be needed"
+          ],
+          "errors": []
+        },
+        "large": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 0.1,
+            "p95": 0.2,
+            "min": 0.1,
+            "max": 0.2
+          },
+          "navigate_ms": {
+            "p50": 107.2,
+            "p95": 119.9,
+            "min": 100.2,
+            "max": 119.9
+          },
+          "observe_ms": {
+            "p50": 58.9,
+            "p95": 78.7,
+            "min": 47.5,
+            "max": 78.7
+          },
+          "text_chars_median": 8000,
+          "elements_median": 0,
+          "rendered": false,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        }
+      }
+    },
+    "devtools": {
+      "status": "ok",
+      "backend": "devtools",
+      "engine_name": "devtools",
+      "capabilities": {
+        "name": "devtools",
+        "engine": "devtools",
+        "javascript": true,
+        "rendered": true,
+        "interactive": true,
+        "screenshot": true,
+        "pdf": true,
+        "cookies": true,
+        "evaluate": true,
+        "playwright": false,
+        "executable": "",
+        "network_isolation": "loopback egress proxy + Fetch policy interception + adblock"
+      },
+      "runtime_init_ms": 0.0,
+      "cold_first_navigate_ms": 424.8,
+      "cold_launch_included": true,
+      "scenarios": {
+        "static": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 242.5,
+            "p95": 295.3,
+            "min": 205.1,
+            "max": 295.3
+          },
+          "navigate_ms": {
+            "p50": 380.2,
+            "p95": 392.8,
+            "min": 362.1,
+            "max": 392.8
+          },
+          "observe_ms": {
+            "p50": 10.4,
+            "p95": 16.3,
+            "min": 8.4,
+            "max": 16.3
+          },
+          "text_chars_median": 402,
+          "elements_median": 6,
+          "rendered": true,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        },
+        "redirect": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 264.3,
+            "p95": 403.3,
+            "min": 216.5,
+            "max": 403.3
+          },
+          "navigate_ms": {
+            "p50": 404.6,
+            "p95": 577.5,
+            "min": 378.1,
+            "max": 577.5
+          },
+          "observe_ms": {
+            "p50": 12.6,
+            "p95": 17.2,
+            "min": 9.3,
+            "max": 17.2
+          },
+          "text_chars_median": 402,
+          "elements_median": 6,
+          "rendered": true,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        },
+        "js_app": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 273.2,
+            "p95": 429.5,
+            "min": 240.3,
+            "max": 429.5
+          },
+          "navigate_ms": {
+            "p50": 357.4,
+            "p95": 397.5,
+            "min": 336.9,
+            "max": 397.5
+          },
+          "observe_ms": {
+            "p50": 8.3,
+            "p95": 32.1,
+            "min": 6.5,
+            "max": 32.1
+          },
+          "text_chars_median": 95,
+          "elements_median": 0,
+          "rendered": true,
+          "js_rendered_visible": true,
+          "warnings": [],
+          "errors": []
+        },
+        "large": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 263.2,
+            "p95": 287.5,
+            "min": 230.6,
+            "max": 287.5
+          },
+          "navigate_ms": {
+            "p50": 428.5,
+            "p95": 6770.4,
+            "min": 403.5,
+            "max": 6770.4
+          },
+          "observe_ms": {
+            "p50": 64.7,
+            "p95": 78.2,
+            "min": 58.7,
+            "max": 78.2
+          },
+          "text_chars_median": 8000,
+          "elements_median": 0,
+          "rendered": true,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        }
+      }
+    },
+    "chromium": {
+      "status": "ok",
+      "backend": "chromium",
+      "engine_name": "chromium",
+      "capabilities": {
+        "name": "chromium",
+        "engine": "chromium",
+        "javascript": true,
+        "rendered": true,
+        "interactive": true,
+        "screenshot": true,
+        "pdf": true,
+        "cookies": true,
+        "evaluate": true,
+        "network_isolation": "loopback egress proxy + route policy + adblock"
+      },
+      "runtime_init_ms": 0.0,
+      "cold_first_navigate_ms": 1507.9,
+      "cold_launch_included": true,
+      "scenarios": {
+        "static": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 122.7,
+            "p95": 429.4,
+            "min": 113.3,
+            "max": 429.4
+          },
+          "navigate_ms": {
+            "p50": 879.4,
+            "p95": 923.3,
+            "min": 855.6,
+            "max": 923.3
+          },
+          "observe_ms": {
+            "p50": 13.6,
+            "p95": 23.9,
+            "min": 9.1,
+            "max": 23.9
+          },
+          "text_chars_median": 402,
+          "elements_median": 6,
+          "rendered": true,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        },
+        "redirect": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 118.5,
+            "p95": 194.2,
+            "min": 104.1,
+            "max": 194.2
+          },
+          "navigate_ms": {
+            "p50": 878.1,
+            "p95": 922.4,
+            "min": 856.4,
+            "max": 922.4
+          },
+          "observe_ms": {
+            "p50": 12.1,
+            "p95": 25.8,
+            "min": 8.5,
+            "max": 25.8
+          },
+          "text_chars_median": 402,
+          "elements_median": 6,
+          "rendered": true,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        },
+        "js_app": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 107.2,
+            "p95": 135.3,
+            "min": 99.3,
+            "max": 135.3
+          },
+          "navigate_ms": {
+            "p50": 852.0,
+            "p95": 884.0,
+            "min": 832.9,
+            "max": 884.0
+          },
+          "observe_ms": {
+            "p50": 7.4,
+            "p95": 43.1,
+            "min": 4.8,
+            "max": 43.1
+          },
+          "text_chars_median": 95,
+          "elements_median": 0,
+          "rendered": true,
+          "js_rendered_visible": true,
+          "warnings": [],
+          "errors": []
+        },
+        "large": {
+          "runs": 10,
+          "ok_runs": 10,
+          "session_open_ms": {
+            "p50": 107.2,
+            "p95": 139.1,
+            "min": 97.6,
+            "max": 139.1
+          },
+          "navigate_ms": {
+            "p50": 891.2,
+            "p95": 923.1,
+            "min": 871.2,
+            "max": 923.1
+          },
+          "observe_ms": {
+            "p50": 59.0,
+            "p95": 70.5,
+            "min": 53.2,
+            "max": 70.5
+          },
+          "text_chars_median": 8000,
+          "elements_median": 0,
+          "rendered": true,
+          "js_rendered_visible": null,
+          "warnings": [],
+          "errors": []
+        }
+      }
+    },
+    "cdp": {
+      "status": "skipped",
+      "reason": "pass --cdp-url to bench an attached browser"
+    }
+  }
+}

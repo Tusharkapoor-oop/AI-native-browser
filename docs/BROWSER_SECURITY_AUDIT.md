@@ -300,6 +300,53 @@ BrowserGym/WebArena/OSWorld evaluation, no real-LLM end-to-end run, and no
 leadership claim. The drift and crash-recovery rows are mechanism checks; the
 naive arm is deliberately written without a drift check or a journal.
 
+## Later engine backends, document getters and the evaluate gate
+
+No new privileged route was added: sessions, leases/epochs, allowlists,
+`DestinationPolicy` (SSRF), approvals, budgets and challenge stops stay in
+`browser/runtime.py` and apply identically to all four `WEBLENS_BROWSER_BACKEND`
+values. What changed at the engine boundary:
+
+- **`devtools` (WebLens' own live engine).** `browser/devtools.py` is a stdlib
+  RFC 6455 WebSocket client plus a Chrome/Chromium/Edge launcher (throwaway
+  profile, loopback-only DevTools endpoint, process killed on close/failure);
+  `browser/devtools_engine.py` intercepts every request with CDP `Fetch` and
+  applies the same session allowlist, `DestinationPolicy`, adblock filter and
+  challenge detection as the Chromium engine, closes popups opened by a
+  session, fails closed on interception errors, maps cross-origin navigations
+  to domain violations and keeps the same snapshot/generation rules so stale
+  refs are refused. `browser_executable` is operator-configurable
+  (`WEBLENS_BROWSER_EXECUTABLE`); `browser_executable_not_found` is reported by
+  `weblens doctor`, and a missing binary fails the session with a typed error
+  rather than a fake success. Unit tests script the connection; live tests use
+  a loopback fixture and skip (not pass) when no browser binary exists.
+- **`cdp`.** Attaches only to a loopback endpoint (`127.0.0.1`, `localhost`,
+  `[::1]`) with an explicit port and no credentials; non-loopback, malformed
+  or credential-bearing URLs are refused at construction and reported by
+  `weblens doctor` as `cdp_endpoint_invalid`. WebLens does not ship or expose
+  a CDP/WebDriver/BiDi server.
+- **`native`.** Static `httpx` fetch checked by `DestinationPolicy` on the
+  initial URL and every redirect hop (max 5), adblock, challenge detection and
+  lxml extraction. No JavaScript executes; `observe` sets `rendered=false` and
+  warns `static_shell` on script-only pages; `type`/`submit`/`select`/`check`/
+  `evaluate` raise `browser_action_rejected` instead of pretending.
+- **Document getters.** `browser_html`, `browser_links`, `browser_metadata`,
+  `browser_tables`, `browser_forms`, `browser_tree`, `browser_structured_data`
+  and `browser_cookies` are read-only and parse the current HTML through one
+  shared lxml module (`browser/pagemeta.py`) so every engine returns the same
+  shape; form getters return names/types/labels and never field values, and
+  cookie values are redacted. `browser_screenshot` / `browser_pdf` return
+  `unsupported` on engines that do not render (`native`), and PDF stays
+  refused on visible or sensitive pages.
+- **`browser_evaluate` (opt-in).** Off unless
+  `WEBLENS_BROWSER_EVALUATE_ENABLED=true`; goes through the same prepare /
+  approval / consume-before-dispatch path as a click (no self-approval, no
+  free-form execution from the dashboard), expression capped at 4,000
+  characters, result returned as bounded JSON, never available on `native`
+  and never verified without a deterministic post-condition. `weblens page
+  --eval` treats the explicit flag as the operator's one approval and closes
+  its isolated session on exit.
+
 ## Residual risk after later rounds
 
 1. **External evaluations are unrun.** No BrowserGym/WebArena-style benchmark,
@@ -317,3 +364,16 @@ naive arm is deliberately written without a drift check or a journal.
 5. **Dashboard is loopback-oriented.** It is authenticated and CSRF/Host/Origin
    gated, but it is not a multi-user internet-facing console; bind it to
    loopback.
+6. **Engine coverage is uneven.** The live hostile-fixture suite drives only the
+   default `chromium` engine; `devtools` has scripted-connection unit tests plus
+   live loopback tests that skip without a local browser binary; `cdp` has only
+   the loopback-endpoint guard tested offline; `native` has no JavaScript and
+   says so. No engine bypasses challenges, and the engine benchmark
+   (`benchmarks/results/2026-12-27_engine_benchmark.*`) is one loopback origin
+   on one shared machine (devtools `large` had one 6.8 s outlier in 10 runs).
+7. **`browser_evaluate` runs page JavaScript by design when opted in.** It is
+   off by default, approval-gated, bounded and refused on `native`, but an
+   operator who enables it and approves an expression is trusting model-authored
+   JavaScript inside the same isolated, egress-proxied page the browser already
+   runs — it is not a sandbox escape and does not widen network access beyond
+   the session's allowlist and `DestinationPolicy`.

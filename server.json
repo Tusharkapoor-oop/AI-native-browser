@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.Tusharkapoor-oop/ai-native-browser",
+  "title": "WebLens Browser",
+  "description": "Governed, evidence-first headless browser for AI agents: browse, extract, and verify with approvals.",
+  "version": "0.3.0",
+  "repository": {
+    "url": "https://github.com/Tusharkapoor-oop/AI-native-browser",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "ai-native-browser",
+      "version": "0.3.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "WEBLENS_MCP_PROFILE",
+          "description": "Tool profile: core (default), research, or full (all browser tools).",
+          "isRequired": false,
+          "default": "full"
+        },
+        {
+          "name": "WEBLENS_BROWSER_AGENT_ENABLED",
+          "description": "Turn the browser agent on (off by default).",
+          "isRequired": false,
+          "default": "true"
+        }
+      ]
+    }
+  ]
+}

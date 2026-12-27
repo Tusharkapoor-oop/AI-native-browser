@@ -1,0 +1,42 @@
+# Local Docker run of the WebLens browser engine.
+#
+#   export WEBLENS_API_KEYS='{"me":"replace-with-a-long-random-key"}'
+#   docker compose up --build
+#
+#   -> MCP endpoint : http://127.0.0.1:8765/mcp
+#   -> Dashboard    : http://127.0.0.1:8765/browser
+#   -> Health       : http://127.0.0.1:8765/healthz
+#
+# WEBLENS_API_KEYS is mandatory: the container binds 0.0.0.0 internally and
+# `weblens serve` refuses an unauthenticated non-loopback listener. The host
+# port is published on loopback only. The generated API key is never baked
+# into the image; pass it at run time.
+services:
+  weblens:
+    build: .
+    image: ai-native-browser:local
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      WEBLENS_API_KEYS: ${WEBLENS_API_KEYS:?set WEBLENS_API_KEYS to a JSON object of tenant API keys}
+    volumes:
+      - weblens-data:/data
+    shm_size: "512mb"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=4).status == 200 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  weblens-data:

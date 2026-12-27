@@ -444,6 +444,8 @@ async def test_doctor_reports_llm_config_without_credentials(monkeypatch, tmp_pa
         "model": "qwen-test",
         "api_key_set": True,
         "prompt_format": "json",
+        "provider": "openai",
+        "wire_format": "openai",
     }
     assert "sk-test-secret" not in str(configured)
 

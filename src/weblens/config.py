@@ -159,6 +159,30 @@ class Settings(BaseSettings):
     allowed_origins: str = ""
     allow_browser: bool = False
     browser_timeout_s: float = 20.0
+    # Which engine drives governed browser sessions:
+    #   "chromium" - Playwright-launched headless Chromium (default; full JS).
+    #   "native"   - WebLens' own static engine (SSRF-safe HTTP + lxml; no
+    #                JavaScript, no Playwright dependency; fastest, read-only).
+    #   "cdp"      - attach to an already-running Chromium-compatible browser
+    #                over CDP at browser_cdp_url (loopback endpoints only, so a
+    #                debug port is never exposed to the network).
+    #   "devtools" - WebLens' own live engine: launches an installed Chrome /
+    #                Chromium / Edge and speaks the DevTools Protocol directly
+    #                over a stdlib WebSocket. Full JavaScript, no Playwright or
+    #                Node dependency; falls back to nothing if no browser exists.
+    browser_backend: Literal["chromium", "native", "cdp", "devtools"] = "chromium"
+    # CDP endpoint used by browser_backend="cdp", for example
+    # http://127.0.0.1:9222 (Chrome --remote-debugging-port) or the WS endpoint
+    # printed by a `serve --cdp`-style browser server. Loopback only.
+    browser_cdp_url: str = ""
+    # Browser binary for browser_backend="devtools" (Chrome/Chromium/Edge).
+    # Empty means auto-discover: WEBLENS_BROWSER_EXECUTABLE, then a Chromium
+    # build Playwright already downloaded, then system Chrome/Chromium/Edge.
+    browser_executable: str = ""
+    # Page-context JavaScript evaluation (`kind="evaluate"` / browser_evaluate).
+    # Off by default: arbitrary JS can read storage and perform same-origin
+    # writes, so it is opt-in and every evaluation still needs approval.
+    browser_evaluate_enabled: bool = False
     # Upper bound for the post-navigation settle probe (network idle then DOM
     # stability). 0 disables the probe and returns as soon as domcontentloaded
     # fires. Kept short so endless beacons/spinners cannot stall a run.

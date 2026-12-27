@@ -317,6 +317,61 @@ async def test_doctor_includes_browser_readiness_and_keeps_legacy_fields(
     assert "lease" not in str(report).lower()
 
 
+async def test_doctor_engine_ready_is_backend_aware(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from weblens.service import WebLens
+
+    monkeypatch.setattr(readiness, "playwright_installed", lambda: False)
+    native = Settings(
+        cache_dir=tmp_path / "cache",
+        cache_enabled=False,
+        allow_browser=True,
+        browser_agent_enabled=True,
+        browser_dashboard_enabled=False,
+        browser_temp_dir=str(tmp_path),
+        browser_backend="native",
+    )
+    svc = WebLens(native)
+    try:
+        info = await svc.doctor()
+    finally:
+        await svc.close()
+    assert info["browser_agent"]["backend"] == "native"
+    assert info["browser_agent"]["engine_ready"] is True
+    assert info["browser"] is True
+    assert "hint" not in info["browser_agent"]
+    assert "playwright_not_installed" not in info["browser_readiness"]["issues"]
+
+    monkeypatch.setattr("weblens.browser.devtools.find_browser", lambda *_a, **_k: tmp_path / "chrome.exe")
+    owned = Settings(
+        cache_dir=tmp_path / "cache",
+        cache_enabled=False,
+        allow_browser=True,
+        browser_agent_enabled=True,
+        browser_dashboard_enabled=False,
+        browser_temp_dir=str(tmp_path),
+        browser_backend="devtools",
+    )
+    svc = WebLens(owned)
+    try:
+        info = await svc.doctor()
+    finally:
+        await svc.close()
+    assert info["browser_agent"]["backend"] == "devtools"
+    assert info["browser_agent"]["engine_ready"] is True
+    assert info["browser"] is True
+    assert "hint" not in info["browser_agent"]
+
+    monkeypatch.setattr("weblens.browser.devtools.find_browser", lambda *_a, **_k: None)
+    svc = WebLens(owned)
+    try:
+        missing = await svc.doctor()
+    finally:
+        await svc.close()
+    assert missing["browser_agent"]["backend"] == "devtools"
+    assert missing["browser_agent"]["engine_ready"] is False
+    assert "browser_executable_not_found" in missing["browser_readiness"]["issues"]
+
+
 def _setup_patches(monkeypatch: pytest.MonkeyPatch, *, present: bool, versions_ok: bool, install_ok: bool):
     import importlib.util
     import subprocess

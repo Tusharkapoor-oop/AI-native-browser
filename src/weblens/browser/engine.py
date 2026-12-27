@@ -54,6 +54,8 @@ class ActionKind(StrEnum):
     READ = "read"
     EXTRACT = "extract"
     SCREENSHOT = "screenshot"
+    CHECK = "check"
+    EVALUATE = "evaluate"
     CLOSE = "close"
 
 
@@ -83,6 +85,8 @@ ALWAYS_APPROVAL_ACTIONS = frozenset(
     {
         ActionKind.CLICK,
         ActionKind.SUBMIT,
+        ActionKind.CHECK,
+        ActionKind.EVALUATE,
     }
 )
 
@@ -902,6 +906,7 @@ class FakePage:
     dom_hash: str = ""
     allowed_domains: list[str] = field(default_factory=list)
     html: str = ""
+    last_eval: Any = None
 
 
 class FakeBrowserEngine:
@@ -915,6 +920,19 @@ class FakeBrowserEngine:
         self.dispatched: list[tuple[str, str, str]] = []
         self.revealed: list[FakePage] = []
         self._seq = 0
+
+    def capabilities(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "engine": "fake",
+            "javascript": True,
+            "rendered": True,
+            "interactive": True,
+            "screenshot": False,
+            "pdf": False,
+            "cookies": False,
+            "evaluate": True,
+        }
 
     async def reveal(self, page: FakePage) -> bool:
         self.revealed.append(page)
@@ -962,10 +980,16 @@ class FakeBrowserEngine:
 
     async def act(self, page: FakePage, kind: ActionKind, *, node: str = "", value: str = "") -> None:
         self.dispatched.append((kind.value, node, value))
-        if kind is ActionKind.CLICK or kind is ActionKind.SUBMIT:
+        if kind is ActionKind.EVALUATE:
+            page.last_eval = {"expression": value, "value": None}
+            return
+        if kind in {ActionKind.CLICK, ActionKind.SUBMIT, ActionKind.CHECK}:
             page.generation += 1
             page.document_id = f"{page.document_id}-{page.generation}"
             page.dom_hash = _digest(page.document_id)
+
+    def content(self, page: FakePage) -> str:
+        return page.html or f"<html><body><p>{page.text}</p></body></html>"
 
     async def close(self) -> None:
         self.pages.clear()
@@ -1000,6 +1024,20 @@ class BrowserEngine:
         self._browser: Any = None
         self._proxy: BrowserEgressProxy | None = None
         self._lock = asyncio.Lock()
+
+    def capabilities(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "engine": "chromium",
+            "javascript": True,
+            "rendered": True,
+            "interactive": True,
+            "screenshot": True,
+            "pdf": True,
+            "cookies": True,
+            "evaluate": True,
+            "network_isolation": "loopback egress proxy + route policy + adblock",
+        }
 
     def _configure_temp(self) -> None:
         """Point Playwright's driver at a writable temp directory.
@@ -1316,6 +1354,51 @@ class BrowserEngine:
             with contextlib.suppress(Exception):
                 await page.wait_for_timeout(120)
 
+    async def screenshot(self, page: Any) -> bytes | None:
+        """PNG of the current viewport, or ``None`` when the driver has no renderer."""
+        shot = getattr(page, "screenshot", None)
+        if not callable(shot):
+            return None
+        try:
+            image = await shot(type="png")
+        except Exception:
+            return None
+        return bytes(image) if isinstance(image, (bytes, bytearray)) else None
+
+    async def pdf(self, page: Any) -> bytes | None:
+        """PDF of the current document (headless Chromium only)."""
+        maker = getattr(page, "pdf", None)
+        if not callable(maker) or bool(getattr(self, "_visible", False)):
+            return None
+        try:
+            data = await maker(format="A4", print_background=False)
+        except Exception:
+            return None
+        return bytes(data) if isinstance(data, (bytes, bytearray)) else None
+
+    async def content(self, page: Any) -> str:
+        """Full HTML source of the current document (bounded by the runtime)."""
+        getter = getattr(page, "content", None)
+        if not callable(getter):
+            return ""
+        try:
+            html_text = await getter()
+        except Exception:
+            return ""
+        return html_text if isinstance(html_text, str) else ""
+
+    async def cookies(self, page: Any) -> list[dict[str, Any]]:
+        """Cookies visible to this session's isolated browser context."""
+        context = getattr(page, "context", None)
+        getter = getattr(context, "cookies", None)
+        if not callable(getter):
+            return []
+        try:
+            raw = await getter()
+        except Exception:
+            return []
+        return [dict(item) for item in raw or [] if isinstance(item, dict)] if isinstance(raw, list) else []
+
     async def navigate(self, page: Any, url: str) -> None:
         self.policy.check_url(url)
         await page.goto(url, wait_until="domcontentloaded", timeout=self.s.browser_timeout_s * 1000)
@@ -1386,6 +1469,14 @@ class BrowserEngine:
             return
         if kind in {ActionKind.READ, ActionKind.EXTRACT, ActionKind.SCREENSHOT}:
             return
+        if kind is ActionKind.EVALUATE:
+            # Page-context JS. The runtime gates this behind an explicit opt-in
+            # setting *and* an approval ticket before the call reaches here; the
+            # result is kept on the page for the runtime to read back.
+            result = await page.evaluate(value or "undefined")
+            with contextlib.suppress(Exception):
+                page._weblens_last_eval = result
+            return
         if kind is ActionKind.WAIT:
             await page.wait_for_timeout(min(int(value or 1000), 10000))
             return
@@ -1416,13 +1507,18 @@ class BrowserEngine:
             await locator.press("Enter")
         elif kind is ActionKind.SELECT:
             await locator.select_option(label=value)
+        elif kind is ActionKind.CHECK:
+            if str(value or "").strip().lower() in {"false", "0", "no", "off", "uncheck"}:
+                await locator.uncheck(timeout=self.s.browser_timeout_s * 1000)
+            else:
+                await locator.check(timeout=self.s.browser_timeout_s * 1000)
         elif kind is ActionKind.HOVER:
             await locator.hover()
         else:
             raise ValueError(f"unsupported action: {kind}")  # pragma: no cover - ActionKind is exhaustive
         with contextlib.suppress(Exception):
             await page.wait_for_load_state("domcontentloaded", timeout=self.s.browser_timeout_s * 1000)
-        if kind in {ActionKind.CLICK, ActionKind.SUBMIT, ActionKind.PRESS}:
+        if kind in {ActionKind.CLICK, ActionKind.SUBMIT, ActionKind.PRESS, ActionKind.CHECK}:
             self._enforce_landing(page)
 
     @staticmethod
@@ -1497,7 +1593,7 @@ def is_mutating(
     "Buy now" button through as a read-only click. That gap is the whole reason
     this function takes the element list.
     """
-    if kind in {ActionKind.SUBMIT, ActionKind.SELECT}:
+    if kind in {ActionKind.SUBMIT, ActionKind.SELECT, ActionKind.CHECK, ActionKind.EVALUATE}:
         return True
     probes: list[str] = [node_name, node_href]
 
@@ -1522,6 +1618,32 @@ def epoch_now() -> float:
     return time.time()
 
 
+def build_browser_adapter(settings: Any) -> Any:
+    """Construct the engine selected by ``settings.browser_backend``.
+
+    ``chromium`` (default) keeps the existing Playwright-launched engine;
+    ``native`` selects WebLens' own static reader; ``cdp`` attaches to an
+    external browser at ``browser_cdp_url``; ``devtools`` selects WebLens' own
+    stdlib DevTools-protocol engine, which launches a local Chrome/Chromium/Edge
+    without Playwright or Node. Imports are lazy so a native or fake deployment
+    never loads Playwright.
+    """
+    backend = str(getattr(settings, "browser_backend", "chromium") or "chromium").strip().lower()
+    if backend == "native":
+        from .native import NativeEngine
+
+        return NativeEngine(settings)
+    if backend == "cdp":
+        from .cdp import CDPEngine
+
+        return CDPEngine(settings)
+    if backend == "devtools":
+        from .devtools_engine import DevToolsEngine
+
+        return DevToolsEngine(settings)
+    return BrowserEngine(settings)
+
+
 __all__ = [
     "ALWAYS_APPROVAL_ACTIONS",
     "ActionKind",
@@ -1533,6 +1655,7 @@ __all__ = [
     "PageObservation",
     "READ_ONLY_ACTIONS",
     "VerificationPredicate",
+    "build_browser_adapter",
     "classify_challenge_vendor",
     "detect_challenge",
     "is_mutating",
