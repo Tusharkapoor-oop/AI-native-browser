@@ -286,6 +286,74 @@ Honest reading:
   absolute numbers are indicative only; this is not comparable to a dedicated
   browser engine's conformance numbers and makes no such claim.
 
+## Scraping-view benchmark: native vs devtools vs Chromium
+
+`benchmarks/scraping_benchmark.py` times the read-only scraping views on three
+loopback fixtures through the same governed `BrowserRuntime` and the same
+engine arms as the engine benchmark (`native`, `devtools`, `chromium`). Each
+view is timed on its own after a separate navigation, every view has
+deterministic fixture assertions (hidden nodes skipped, `rowspan` repeated,
+`role=presentation` tables skipped, relative links resolved, external links
+flagged, 200 extraction records, bounded Markdown) and all checks passed
+10/10 in every arm. Adblock is disabled and no model is called (tokens = 0).
+
+```powershell
+python benchmarks/scraping_benchmark.py --runs 10 --out benchmarks/results/2026-12-27_scraping_benchmark.json
+```
+
+Result: [`benchmarks/results/2026-12-27_scraping_benchmark.json`](../benchmarks/results/2026-12-27_scraping_benchmark.json)
+(Windows 11, CPython 3.14.0, Playwright 1.65.3; 10 runs per scenario per
+engine, one warm-up session discarded; the machine was shared with other local
+runs). Fixtures: a 2045 B article, a 200-card catalog, and a 41,365 B
+200-paragraph page.
+
+| engine | scenario | view | p50 ms | p95 ms | nav p50 ms | checks |
+| --- | --- | --- | --- | --- | --- | --- |
+| native | article | markdown | 19.1 | 25.7 | 36.8 | 10/10 |
+| native | article | markdown (main_only) | 18.2 | 26.9 | 36.8 | 10/10 |
+| native | article | markdown (selector) | 17.1 | 24.1 | 36.8 | 10/10 |
+| native | article | tables JSON | 18.5 | 21.6 | 36.8 | 10/10 |
+| native | article | tables CSV | 17.8 | 25.2 | 36.8 | 10/10 |
+| native | article | links | 16.9 | 27.6 | 36.8 | 10/10 |
+| native | article | metadata | 18.4 | 28.7 | 36.8 | 10/10 |
+| native | article | structured_data | 17.9 | 27.9 | 36.8 | 10/10 |
+| native | article | tree | 17.4 | 38.2 | 36.8 | 10/10 |
+| native | article | forms | 16.1 | 21.3 | 36.8 | 10/10 |
+| native | article | html (selector) | 15.2 | 19.7 | 36.8 | 10/10 |
+| native | catalog | extract (200 cards) | 216.5 | 235.8 | 298.2 | 10/10 |
+| native | large | markdown (capped 20k) | 223.4 | 256.1 | 345.2 | 10/10 |
+| devtools | article | markdown | 22.6 | 27.2 | 475.8 | 10/10 |
+| devtools | article | tables JSON | 22.6 | 24.7 | 475.8 | 10/10 |
+| devtools | article | links | 21.5 | 24.1 | 475.8 | 10/10 |
+| devtools | article | metadata | 23.1 | 27.2 | 475.8 | 10/10 |
+| devtools | catalog | extract (200 cards) | 249.7 | 264.2 | 624.0 | 10/10 |
+| devtools | large | markdown (capped 20k) | 219.3 | 248.9 | 647.9 | 10/10 |
+| chromium | article | markdown | 24.5 | 36.6 | 930.2 | 10/10 |
+| chromium | article | tables JSON | 23.6 | 26.0 | 930.2 | 10/10 |
+| chromium | article | links | 23.3 | 27.1 | 930.2 | 10/10 |
+| chromium | article | metadata | 24.5 | 26.4 | 930.2 | 10/10 |
+| chromium | catalog | extract (200 cards) | 202.4 | 247.5 | 1032.0 | 10/10 |
+| chromium | large | markdown (capped 20k) | 212.8 | 259.6 | 1064.0 | 10/10 |
+
+Cold first navigate (launch included where applicable): native 1651.2 ms,
+devtools 448.6 ms, chromium 1059.4 ms. The full 39-row table is in the result
+file.
+
+Honest reading:
+
+- View cost is nearly engine-independent (about 15-25 ms on the article,
+  210-250 ms for 200-card extraction and for the capped large Markdown): the
+  same lxml helpers run on the captured HTML. The engine mostly changes the
+  cost of getting that HTML: 36.8 ms navigation on native vs 475.8 ms devtools
+  and 930.2 ms Chromium for the article.
+- `native` reads server HTML only; `devtools` (WebLens' own CDP client) and
+  Chromium produced identical outputs and passed the same checks, so script-
+  built DOM is handled by the two browser-backed arms.
+- These are fixture assertions on one machine, not an HTML5/CSS conformance
+  score and not a comparison against any other product (no other product was
+  run). The 20,000-character Markdown cap means the large-page row measures
+  bounded rendering, not full-document throughput.
+
 ## MCP conformance run
 
 `@modelcontextprotocol/conformance` 0.1.16 (active suite) was run against

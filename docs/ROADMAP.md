@@ -103,7 +103,10 @@ Blood's views is implemented too: `browser_markdown` (`weblens page --view
 markdown`), CSV tables with span expansion, selector-scoped links/HTML/tables,
 richer metadata (icons, feeds, dates, JSON-LD, schema.org microdata) and a
 nested/mapping extraction schema with `all`/`list`, regex substitution and
-Markdown fields. Remaining items, in priority order:
+Markdown fields. The scraping views are timed per engine on local fixtures in
+`benchmarks/results/2026-12-27_scraping_benchmark.json` (all fixture checks
+pass 10/10 on native, devtools and Chromium; view cost is 15-25 ms on the
+article and navigation dominates). Remaining items, in priority order:
 
 - **Multi-tab / iframe / upload / download tools.** Sessions own one page and
   one isolated context today. Add only with the same lease/approval/allowlist

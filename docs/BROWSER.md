@@ -1086,6 +1086,26 @@ and the naive script was faster there. Governance adds per-task latency and, in
 these fixtures, refuses the replaced target and surfaces an interrupted effect
 without replaying it. No comparative leadership claim is made.
 
+## Scraping-view benchmark
+
+`weblens/benchmarks/scraping_benchmark.py` times the read-only scraping views
+(`markdown`, tables JSON/CSV, links, metadata, structured_data, tree, forms,
+scoped HTML, nested extraction) per engine on loopback fixtures, with fixture
+assertions for every view. All checks passed 10/10 in every arm (10 runs,
+one warm-up discarded, adblock disabled, tokens = 0):
+
+| engine | article navigate p50 ms | article markdown p50 ms | 200-card extract p50 ms | large markdown p50 ms |
+| --- | --- | --- | --- | --- |
+| native | 36.8 | 19.1 | 216.5 | 223.4 |
+| devtools | 475.8 | 22.6 | 249.7 | 219.3 |
+| chromium | 930.2 | 24.5 | 202.4 | 212.8 |
+
+Results: `weblens/benchmarks/results/2026-12-27_scraping_benchmark.{json,md}`;
+full table and limits in `docs/MEASUREMENTS.md`. View cost is almost
+engine-independent because the same lxml helpers run on the captured HTML;
+navigation dominates. Fixture assertions only, not a conformance score and not
+a comparison against another product.
+
 ## Code map
 
 | File | Role |

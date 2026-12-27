@@ -1,0 +1,734 @@
+{
+  "measured_at": "2026-12-27T13:48:19.599259+00:00",
+  "status": "ok",
+  "environment": {
+    "python": "3.14.0",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "playwright": "1.65.3",
+    "devtools_executable": "C:\\Users\\ACER\\AppData\\Local\\ms-playwright\\chromium-1259\\chrome-win64\\chrome.exe"
+  },
+  "method": {
+    "runs": 10,
+    "origin": "http://127.0.0.1:56913",
+    "adblock": "disabled",
+    "tokens": 0,
+    "fixtures": {
+      "article_bytes": 2045,
+      "catalog_items": 200,
+      "large_bytes": 41365,
+      "large_paragraphs": 200
+    }
+  },
+  "arms": {
+    "native": {
+      "status": "ok",
+      "backend": "native",
+      "engine_name": "weblens-native",
+      "capabilities": {
+        "name": "weblens-native",
+        "engine": "native",
+        "javascript": false,
+        "rendered": false,
+        "interactive": false,
+        "screenshot": false,
+        "pdf": false,
+        "cookies": false,
+        "evaluate": false,
+        "network_isolation": "DestinationPolicy + SafeNetworkBackend"
+      },
+      "runtime_init_ms": 0.0,
+      "cold_first_navigate_ms": 1651.2,
+      "scenarios": {
+        "article": {
+          "path": "/article",
+          "navigate_ms": {
+            "p50": 36.8,
+            "p95": 59.0,
+            "min": 32.8,
+            "max": 59.0
+          },
+          "views": {
+            "markdown": {
+              "ms": {
+                "p50": 19.1,
+                "p95": 25.7,
+                "min": 8.2,
+                "max": 25.7
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 7,
+              "failed_checks": [],
+              "output_chars_median": 503,
+              "errors": []
+            },
+            "markdown_main_only": {
+              "ms": {
+                "p50": 18.2,
+                "p95": 26.9,
+                "min": 11.2,
+                "max": 26.9
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 404,
+              "errors": []
+            },
+            "markdown_selector": {
+              "ms": {
+                "p50": 17.1,
+                "p95": 24.1,
+                "min": 11.2,
+                "max": 24.1
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 404,
+              "errors": []
+            },
+            "tables_json": {
+              "ms": {
+                "p50": 18.5,
+                "p95": 21.6,
+                "min": 14.6,
+                "max": 21.6
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 165,
+              "errors": []
+            },
+            "tables_csv": {
+              "ms": {
+                "p50": 17.8,
+                "p95": 25.2,
+                "min": 13.9,
+                "max": 25.2
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 68,
+              "errors": []
+            },
+            "links": {
+              "ms": {
+                "p50": 16.9,
+                "p95": 27.6,
+                "min": 14.4,
+                "max": 27.6
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 376,
+              "errors": []
+            },
+            "metadata": {
+              "ms": {
+                "p50": 18.4,
+                "p95": 28.7,
+                "min": 14.6,
+                "max": 28.7
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 12,
+              "failed_checks": [],
+              "output_chars_median": 1377,
+              "errors": []
+            },
+            "structured_data": {
+              "ms": {
+                "p50": 17.9,
+                "p95": 27.9,
+                "min": 7.8,
+                "max": 27.9
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 350,
+              "errors": []
+            },
+            "tree": {
+              "ms": {
+                "p50": 17.4,
+                "p95": 38.2,
+                "min": 9.1,
+                "max": 38.2
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 2,
+              "failed_checks": [],
+              "output_chars_median": 806,
+              "errors": []
+            },
+            "forms": {
+              "ms": {
+                "p50": 16.1,
+                "p95": 21.3,
+                "min": 12.3,
+                "max": 21.3
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 4,
+              "failed_checks": [],
+              "output_chars_median": 886,
+              "errors": []
+            },
+            "html_selector": {
+              "ms": {
+                "p50": 15.2,
+                "p95": 19.7,
+                "min": 13.4,
+                "max": 19.7
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 864,
+              "errors": []
+            }
+          }
+        },
+        "catalog": {
+          "path": "/catalog",
+          "navigate_ms": {
+            "p50": 298.2,
+            "p95": 333.8,
+            "min": 272.3,
+            "max": 333.8
+          },
+          "views": {
+            "extract_catalog": {
+              "ms": {
+                "p50": 216.5,
+                "p95": 235.8,
+                "min": 200.4,
+                "max": 235.8
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 16276,
+              "errors": []
+            }
+          }
+        },
+        "large": {
+          "path": "/large",
+          "navigate_ms": {
+            "p50": 345.2,
+            "p95": 367.2,
+            "min": 297.2,
+            "max": 367.2
+          },
+          "views": {
+            "large_markdown": {
+              "ms": {
+                "p50": 223.4,
+                "p95": 256.1,
+                "min": 174.5,
+                "max": 256.1
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 4,
+              "failed_checks": [],
+              "output_chars_median": 19980,
+              "errors": []
+            }
+          }
+        }
+      }
+    },
+    "devtools": {
+      "status": "ok",
+      "backend": "devtools",
+      "engine_name": "devtools",
+      "capabilities": {
+        "name": "devtools",
+        "engine": "devtools",
+        "javascript": true,
+        "rendered": true,
+        "interactive": true,
+        "screenshot": true,
+        "pdf": true,
+        "cookies": true,
+        "evaluate": true,
+        "playwright": false,
+        "executable": "",
+        "network_isolation": "loopback egress proxy + Fetch policy interception + adblock"
+      },
+      "runtime_init_ms": 0.0,
+      "cold_first_navigate_ms": 448.6,
+      "scenarios": {
+        "article": {
+          "path": "/article",
+          "navigate_ms": {
+            "p50": 475.8,
+            "p95": 554.9,
+            "min": 412.8,
+            "max": 554.9
+          },
+          "views": {
+            "markdown": {
+              "ms": {
+                "p50": 22.6,
+                "p95": 27.2,
+                "min": 20.2,
+                "max": 27.2
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 7,
+              "failed_checks": [],
+              "output_chars_median": 503,
+              "errors": []
+            },
+            "markdown_main_only": {
+              "ms": {
+                "p50": 24.1,
+                "p95": 26.6,
+                "min": 21.5,
+                "max": 26.6
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 404,
+              "errors": []
+            },
+            "markdown_selector": {
+              "ms": {
+                "p50": 22.4,
+                "p95": 31.7,
+                "min": 20.9,
+                "max": 31.7
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 404,
+              "errors": []
+            },
+            "tables_json": {
+              "ms": {
+                "p50": 22.6,
+                "p95": 24.7,
+                "min": 20.0,
+                "max": 24.7
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 165,
+              "errors": []
+            },
+            "tables_csv": {
+              "ms": {
+                "p50": 22.3,
+                "p95": 25.1,
+                "min": 19.7,
+                "max": 25.1
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 68,
+              "errors": []
+            },
+            "links": {
+              "ms": {
+                "p50": 21.5,
+                "p95": 24.1,
+                "min": 19.7,
+                "max": 24.1
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 376,
+              "errors": []
+            },
+            "metadata": {
+              "ms": {
+                "p50": 23.1,
+                "p95": 27.2,
+                "min": 19.8,
+                "max": 27.2
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 12,
+              "failed_checks": [],
+              "output_chars_median": 1377,
+              "errors": []
+            },
+            "structured_data": {
+              "ms": {
+                "p50": 21.5,
+                "p95": 26.1,
+                "min": 19.0,
+                "max": 26.1
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 350,
+              "errors": []
+            },
+            "tree": {
+              "ms": {
+                "p50": 22.2,
+                "p95": 28.2,
+                "min": 19.4,
+                "max": 28.2
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 2,
+              "failed_checks": [],
+              "output_chars_median": 806,
+              "errors": []
+            },
+            "forms": {
+              "ms": {
+                "p50": 21.9,
+                "p95": 24.0,
+                "min": 18.8,
+                "max": 24.0
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 4,
+              "failed_checks": [],
+              "output_chars_median": 886,
+              "errors": []
+            },
+            "html_selector": {
+              "ms": {
+                "p50": 22.2,
+                "p95": 34.1,
+                "min": 19.7,
+                "max": 34.1
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 900,
+              "errors": []
+            }
+          }
+        },
+        "catalog": {
+          "path": "/catalog",
+          "navigate_ms": {
+            "p50": 624.0,
+            "p95": 697.3,
+            "min": 579.2,
+            "max": 697.3
+          },
+          "views": {
+            "extract_catalog": {
+              "ms": {
+                "p50": 249.7,
+                "p95": 264.2,
+                "min": 220.0,
+                "max": 264.2
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 16276,
+              "errors": []
+            }
+          }
+        },
+        "large": {
+          "path": "/large",
+          "navigate_ms": {
+            "p50": 647.9,
+            "p95": 740.5,
+            "min": 609.4,
+            "max": 740.5
+          },
+          "views": {
+            "large_markdown": {
+              "ms": {
+                "p50": 219.3,
+                "p95": 248.9,
+                "min": 142.4,
+                "max": 248.9
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 4,
+              "failed_checks": [],
+              "output_chars_median": 19980,
+              "errors": []
+            }
+          }
+        }
+      }
+    },
+    "chromium": {
+      "status": "ok",
+      "backend": "chromium",
+      "engine_name": "chromium",
+      "capabilities": {
+        "name": "chromium",
+        "engine": "chromium",
+        "javascript": true,
+        "rendered": true,
+        "interactive": true,
+        "screenshot": true,
+        "pdf": true,
+        "cookies": true,
+        "evaluate": true,
+        "network_isolation": "loopback egress proxy + route policy + adblock"
+      },
+      "runtime_init_ms": 0.0,
+      "cold_first_navigate_ms": 1059.4,
+      "scenarios": {
+        "article": {
+          "path": "/article",
+          "navigate_ms": {
+            "p50": 930.2,
+            "p95": 1000.6,
+            "min": 923.6,
+            "max": 1000.6
+          },
+          "views": {
+            "markdown": {
+              "ms": {
+                "p50": 24.5,
+                "p95": 36.6,
+                "min": 21.8,
+                "max": 36.6
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 7,
+              "failed_checks": [],
+              "output_chars_median": 503,
+              "errors": []
+            },
+            "markdown_main_only": {
+              "ms": {
+                "p50": 25.0,
+                "p95": 33.9,
+                "min": 19.0,
+                "max": 33.9
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 404,
+              "errors": []
+            },
+            "markdown_selector": {
+              "ms": {
+                "p50": 24.5,
+                "p95": 27.4,
+                "min": 20.9,
+                "max": 27.4
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 404,
+              "errors": []
+            },
+            "tables_json": {
+              "ms": {
+                "p50": 23.6,
+                "p95": 26.0,
+                "min": 19.6,
+                "max": 26.0
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 165,
+              "errors": []
+            },
+            "tables_csv": {
+              "ms": {
+                "p50": 23.9,
+                "p95": 27.2,
+                "min": 17.3,
+                "max": 27.2
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 68,
+              "errors": []
+            },
+            "links": {
+              "ms": {
+                "p50": 23.3,
+                "p95": 27.1,
+                "min": 16.2,
+                "max": 27.1
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 376,
+              "errors": []
+            },
+            "metadata": {
+              "ms": {
+                "p50": 24.5,
+                "p95": 26.4,
+                "min": 20.1,
+                "max": 26.4
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 12,
+              "failed_checks": [],
+              "output_chars_median": 1377,
+              "errors": []
+            },
+            "structured_data": {
+              "ms": {
+                "p50": 23.6,
+                "p95": 25.7,
+                "min": 20.7,
+                "max": 25.7
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 350,
+              "errors": []
+            },
+            "tree": {
+              "ms": {
+                "p50": 24.3,
+                "p95": 94.5,
+                "min": 16.2,
+                "max": 94.5
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 2,
+              "failed_checks": [],
+              "output_chars_median": 806,
+              "errors": []
+            },
+            "forms": {
+              "ms": {
+                "p50": 23.1,
+                "p95": 38.6,
+                "min": 20.3,
+                "max": 38.6
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 4,
+              "failed_checks": [],
+              "output_chars_median": 886,
+              "errors": []
+            },
+            "html_selector": {
+              "ms": {
+                "p50": 22.6,
+                "p95": 30.9,
+                "min": 17.0,
+                "max": 30.9
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 3,
+              "failed_checks": [],
+              "output_chars_median": 900,
+              "errors": []
+            }
+          }
+        },
+        "catalog": {
+          "path": "/catalog",
+          "navigate_ms": {
+            "p50": 1032.0,
+            "p95": 1147.4,
+            "min": 1003.0,
+            "max": 1147.4
+          },
+          "views": {
+            "extract_catalog": {
+              "ms": {
+                "p50": 202.4,
+                "p95": 247.5,
+                "min": 182.8,
+                "max": 247.5
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 5,
+              "failed_checks": [],
+              "output_chars_median": 16276,
+              "errors": []
+            }
+          }
+        },
+        "large": {
+          "path": "/large",
+          "navigate_ms": {
+            "p50": 1064.0,
+            "p95": 1112.0,
+            "min": 1032.7,
+            "max": 1112.0
+          },
+          "views": {
+            "large_markdown": {
+              "ms": {
+                "p50": 212.8,
+                "p95": 259.6,
+                "min": 197.0,
+                "max": 259.6
+              },
+              "runs": 10,
+              "ok_runs": 10,
+              "checks_total": 4,
+              "failed_checks": [],
+              "output_chars_median": 19980,
+              "errors": []
+            }
+          }
+        }
+      }
+    }
+  }
+}
