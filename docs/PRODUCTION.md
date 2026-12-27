@@ -19,12 +19,12 @@ fresh-install smoke job.
 |---|---|---|
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings (re-run at this revision) |
 | Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 92 source files; pyright 0 errors, 0 warnings (re-run at this revision) |
-| Static security | `py -3.13 -m bandit -r src/weblens -ll -q` (Python 3.13.15, Bandit 1.9.4, writable `LOCALAPPDATA`; the project's Python 3.14 venv hangs at Bandit import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) - *carried over* from the prior revision; not re-run after `browser/extract.py`, the settle probe, `browser_act`/`browser_find`/`browser_wait`/`browser_extract`, `weblens setup`, the text prompt format/answer capture and the resumed-loop `last_action` context were added |
-| Offline tests | `pytest tests -o addopts="" --no-header --timeout=120 -p no:cacheprovider` | 2180 collected: in a writable copy of the export on Python 3.14 → 2158 passed, 22 skipped, 149 warnings in 149.21s, exit 0 (warnings are mostly sqlite `ResourceWarning`s raised inside third-party/pydantic code; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
-| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term --cov-fail-under=90 --no-header -p no:cacheprovider` | pass on Python 3.14 in a writable copy of the export: **91.94%** (17,345 statements, 1,398 missing); 2158 passed, 22 skipped in 149.21s; exit 0 |
-| Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py tests/test_browser_dashboard_live.py -o addopts=""` | 20 passed, 2 warnings in 65.71s in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), re-run at this revision with the settle probe active, including all six adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting, `$generichide` and `$specifichide` toggles, popup abort + close) and the real-dashboard UI flow |
+| Static security | `py -3.13 -m bandit -r src/weblens -ll -q` (Python 3.13.15, Bandit 1.9.4; the project's Python 3.14 venv hangs at Bandit import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) - re-run at this revision |
+| Offline tests | `pytest tests -o addopts="" --no-header --timeout=120 -p no:cacheprovider` | 2180 collected: in a writable copy of the export on Python 3.14 → 2158 passed, 22 skipped, 149 warnings in 149.21s, exit 0; a second clean run of the same copy also exited 0 (warnings are mostly sqlite `ResourceWarning`s raised inside third-party/pydantic code; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
+| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term --cov-fail-under=90 --no-header -p no:cacheprovider` | pass on Python 3.14 in a writable copy of the export: **91.96%** (17,345 statements, 1,394 missing) on the second clean run; 91.94% (1,398 missing) on the first; exit 0 both times |
+| Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py tests/test_browser_dashboard_live.py -o addopts=""` | 20 passed, 2 warnings in 65.71s in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), re-run at this revision with the settle probe active, including all six adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting, `$generichide` and `$specifichide` toggles, popup abort + close) and the real-dashboard UI flow. A clean rerun with no leftover browser processes passed all 20 as well (19 + `test_browser_optional.py`, exit 0; one earlier run had a timing failure in `test_expired_approval_is_refused_in_the_real_browser` that passed in isolation and in this clean rerun) |
 | Packaging | `uv build` (hatchling) in a clean writable copy of the export | `ai_native_browser-0.3.0.tar.gz` (248 files, 1,775,219 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (103 entries, 1,423,705 bytes) |
-| Fresh install | `uv venv --python 3.13` + `uv pip install <wheel>` in a writable temp dir | import ok, `weblens --version` → `weblens 0.3.0`; `weblens setup --help` documents the one-command setup; `weblens skills` lists 19 skills (`--category browser --json` → 15); `weblens skills browser_extract_structured_data` names `browser_find`, `browser_wait`, `browser_extract`, `browser_act` and `[REDACTED]`; `browser_agent_goal` names the model `answer` and `WEBLENS_LLM_PROMPT_FORMAT`; `OpenAICompatibleProvider().prompt_format` defaults to `text` and `from_env` reads `WEBLENS_LLM_PROMPT_FORMAT=json`; `parse_final_answer('{"done": true, "answer": "$45"}')` → `$45`; `weblens agent "<goal>"` without `WEBLENS_LLM_*` exits 2 with the "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL ... and WEBLENS_LLM_MODEL" message, and with `WEBLENS_LLM_PROMPT_FORMAT=xml` exits 1 with `status=failed` and `invalid LLM configuration: prompt_format must be 'json' or 'text'`; `weblens doctor` reports `ok=true`/exit 0 with the browser agent off (fresh default) and `ok=false`/exit 1 with `WEBLENS_BROWSER_AGENT_ENABLED=true` because Playwright/Chromium are absent from that venv; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` requests, allows `example.com/app.js`. The installed-wheel `weblens tray` runs (21/21 quickstart smoke, 28/28 Explorer-launched real desktop) were recorded on the prior wheel and not re-run after these changes; `tray.py`, `dashboard.py` and `scripts/` are unchanged in this revision |
+| Fresh install | `uv venv --python 3.13` + `uv pip install <wheel>` in a writable temp dir | import ok, `weblens --version` → `weblens 0.3.0`; `weblens setup --help` documents the one-command setup; `weblens skills` lists 19 skills (`--category browser --json` → 15); `weblens skills browser_extract_structured_data` names `browser_find`, `browser_wait`, `browser_extract`, `browser_act` and `[REDACTED]`; `browser_agent_goal` names the model `answer` and `WEBLENS_LLM_PROMPT_FORMAT`; `OpenAICompatibleProvider().prompt_format` defaults to `text` and `from_env` reads `WEBLENS_LLM_PROMPT_FORMAT=json`; `parse_final_answer('{"done": true, "answer": "$45"}')` → `$45`; `weblens agent "<goal>"` without `WEBLENS_LLM_*` exits 2 with the "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL ... and WEBLENS_LLM_MODEL" message, and with `WEBLENS_LLM_PROMPT_FORMAT=xml` exits 1 with `status=failed` and `invalid LLM configuration: prompt_format must be 'json' or 'text'`; `weblens doctor` reports `ok=true`/exit 0 with the browser agent off (fresh default) and `ok=false`/exit 1 with `WEBLENS_BROWSER_AGENT_ENABLED=true` because Playwright/Chromium are absent from that venv; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` requests, allows `example.com/app.js`. On the rebuilt wheel, the installed-wheel `weblens tray` quickstart smoke was re-run and passed 21/21; the Explorer-launched real-desktop run passed 26/28, with only the two UI-Automation DOM assertions failing because Edge 159 exposed browser chrome but not page content over UIA (the app window itself rendered the dashboard; see the tray section) |
 | Installed MCP surface | `build_server(WebLens(Settings(browser_agent_enabled=True)), profile="full", allow_stateful=True)` + `list_tools()` / `list_prompts()` from the fresh venv | 32 tools total, 18 `browser_*` tools (including `browser_agent_run`, `browser_act`, `browser_find`, `browser_wait`, `browser_extract`); 19 skill prompts via `prompts/list` (including `browser_agent_goal`), `prompts/get local_llm_quickstart` returns 1,959 characters, `prompts/get browser_agent_goal` returns 2,235 characters and `prompts/get browser_extract_structured_data` returns 2,589 characters |
 | Installed doctor | `weblens doctor` from the fresh venv | `version=0.3.0`; `ok=true`/exit 0 with the browser agent off; with `WEBLENS_BROWSER_AGENT_ENABLED=true` it reports `ok=false`/exit 1 because `browser_readiness.status=degraded` with issues `playwright_not_installed,chromium_not_installed` |
 | Wheel contents | zip/tar inspection | wheel 103 entries, sdist 248 files (no `.bench_cache`, `.pytest_cache`, `__pycache__`, `.pytest_tmp`, `.hypothesis`, logs or real `.env` entries; the sdist carries 89 top-level `tests/test_*.py` modules — 109 `.py` files under `tests/` including fixtures — plus `scripts/install-windows.ps1`, `scripts/weblens-tray.cmd`, `docs/{BROWSER,BROWSER_SECURITY_AUDIT,DESIGN_BLUEPRINT,PRODUCTION,SKILLS}.md`, `examples/clients/*` and the `.env.example` template); no `.env*`, journals, tests or secret files in the wheel; includes `skills.py`, `browser/agent.py`, `browser/extract.py`, `browser/providers.py`, `browser/readiness.py`, `browser/adblock.py`, `browser/dashboard.py`, `tray.py`, and both archives contain `data/adblock/{hosts.txt.gz,cosmetic_generic.txt.gz,cosmetic_domain.txt.gz,snapshot.json,NOTICE.md}` |
@@ -143,22 +143,32 @@ fresh-install smoke job.
   `ctypes.windll`, so they run on every OS without a desktop), 16 in
   `tests/test_tray_desktop.py` (local-access guard, CSRF/Origin, tray
   preconditions, tooltip, lens pixels, icon bitmaps, `TaskbarCreated` re-add) and
-  19 in `tests/test_browser_activity.py`. **Real desktop verification:** the
-  installed-wheel `weblens tray` quickstart was launched through `explorer.exe`
-  in the interactive Medium-integrity desktop session and passed a 28-check
-  end-to-end run: `Shell_NotifyIconGetRect` returned the icon's real
-  notification-area rectangle (`hr=0`); a posted left click opened an Edge
-  `--app=` window titled `WebLens browser`; the window's UI Automation tree
-  contained `Live AI activity`, the `navigate`/`scroll`/`email`/`approvals`
+  19 in `tests/test_browser_activity.py`. **Real desktop verification:** on the
+  prior revision the installed-wheel `weblens tray` quickstart was launched
+  through `explorer.exe` in the interactive Medium-integrity desktop session
+  and passed a 28-check end-to-end run: `Shell_NotifyIconGetRect` returned the
+  icon's real notification-area rectangle (`hr=0`); a posted left click opened
+  an Edge `--app=` window titled `WebLens browser`; the window's UI Automation
+  tree contained `Live AI activity`, the `navigate`/`scroll`/`email`/`approvals`
   filter chips and no sign-in form; the tray menu's Copy link put
   `http://127.0.0.1:<port>/browser` (no key) on the clipboard; Quit stopped the
-  server and closed the port. A separate installed-wheel smoke run passed 21/21
-  checks (banner, one-time key never in a URL, keyless loopback dashboard and
-  activity API, cross-site/foreign-Host/Origin/CSRF refusals, sign-in cookie
-  flags, MCP accept/refuse, honest tray status). Chromium exposes its
-  accessibility tree a few seconds after the app window appears, so the UIA
-  check polls; two early harness attempts that sampled too soon saw only window
-  chrome and were rerun to green with the polling harness.
+  server and closed the port. On the rebuilt wheel the quickstart smoke was
+  re-run and again passed 21/21 checks (banner, one-time key never in a URL,
+  keyless loopback dashboard and activity API, cross-site/foreign-Host/Origin/
+  CSRF refusals, sign-in cookie flags, MCP accept/refuse, honest tray status),
+  and the Explorer-launched 28-check tray run passed 26/28. The two failures
+  were the UI Automation assertions for `Live AI activity` and the filter
+  chips: on this host Edge 159.0.4402.78 exposed only its browser chrome over
+  UIA (`WebLens browser`, Minimize/Maximize/Close, Address and search bar), the
+  same result seen for a plain Edge or Chrome window. The app window itself
+  did load the dashboard: the window title was `WebLens browser`, the server's
+  loopback HTML and activity API contained the panel and chips, a `PrintWindow`
+  capture of an app-mode Chromium window on the same local-access mode showed
+  the rendered `Live AI activity` panel, the `all`/`navigate`/`read`/`scroll`/
+  `actions`/`email`/`approvals`/`alerts` chips, the empty-state text and the
+  adblock/approvals/sessions panels, and the real-Chromium dashboard UI flow
+  passes. No dashboard regression was observed; those two checks are a UIA
+  automation-host limitation.
 - **Skills for local LLMs** — `src/weblens/skills.py` ships a 19-skill catalog:
   15 browser playbooks (listed only when the browser surface exists) and 4
   research playbooks in every profile (`local_llm_quickstart`, `web_research`,
@@ -207,9 +217,33 @@ fresh-install smoke job.
   in `tests/test_browser_agent.py` (provider env without key, not-configured
   without a session, empty goal, scripted run, approval pause, blocked start
   URL, provider ownership, invalid config, surfaced model answer, CLI
-  parser/exit codes, MCP gating). Validated with scripted/fake providers, a
-  mock HTTP transport and CLI paths; no live model endpoint was called (see
-  known limits).
+  parser/exit codes, MCP gating). Validated at the unit level with scripted/fake
+  providers, a mock HTTP transport and CLI paths; live local-model runs are
+  described next.
+- **Live local-model loop validation (llama.cpp, Qwen2.5 1.5B/0.5B)** — in
+  addition to the mock tests, the real `run_agent_goal` loop was driven against
+  a local `llama-server` OpenAI-compatible endpoint
+  (`qwen2.5-1.5b-instruct-q4_k_m` on `127.0.0.1:11435`,
+  `qwen2.5-0.5b-instruct-q4_k_m` on `127.0.0.1:11434`) with real headless
+  Chromium and a local fixture page (two books, `$29` and `$45`, plus a
+  `Next page` link). On the 1.5B model: the read goal returned `status: ok`
+  with `answer: "45"` (7.7 s); the click goal paused at `awaiting_approval` for
+  ticket `click`/`e1`, the operator executed it (`dispatched: true`,
+  `/next.html`) and resuming the same session finished `status: ok` (6.2 s);
+  the scroll goal executed a read-only `scroll` without approval but the model
+  emitted a second scroll and hit `budget_exhausted` after 2 decisions (6.7 s).
+  The text-prompt continuation layout was adjusted so the prior-step status
+  and goal reminder sit above the observation; in the follow-up prompt-shape
+  probe the 1.5B model returned `{"done": true, "answer": "45"}` for the read
+  case, chose `e1` for `Next page` and `e2` for `About us`, asked for a `scroll`
+  with value `down`, and returned `done` for resume-after-click; the
+  after-scroll continuation was nondeterministic across samples (scroll once,
+  then `done`). The 0.5B model answered the read question (`$45`) and returned
+  `done` on resume probes but picked `e1` (wrong link) for `About us`. All
+  llama servers were stopped after the runs. This is evidence that the real
+  provider/loop/approval/resume path works with a weak local model, not a
+  benchmark: the 1.5B can still repeat a scroll action and the 0.5B is
+  unreliable at link choice.
 - **Ad/tracker content filter** — default-on request-level filter: curated host
   suffix list (label-boundary matching, extra/allow overrides) plus a bundled
   point-in-time EasyList/EasyPrivacy-derived snapshot
@@ -377,11 +411,11 @@ fresh-install smoke job.
   `scripts/weblens-tray.cmd`,
   `docs/{BROWSER,BROWSER_SECURITY_AUDIT,DESIGN_BLUEPRINT,PRODUCTION,SKILLS}.md`,
   `examples/clients/*` and the `.env.example` template, with no real `.env`,
-  logs or caches. The installed-wheel one-command `weblens tray` quickstart
-  smoke (21/21 checks) and the Explorer-launched real-desktop tray run (28/28
-  checks) were recorded on the prior wheel and were not re-run after these
-  changes; `tray.py`, `dashboard.py` and `scripts/` are unchanged in this
-  revision.
+  logs or caches. On the rebuilt wheel the installed-wheel one-command
+  `weblens tray` quickstart smoke was re-run and passed 21/21 checks; the
+  Explorer-launched real-desktop tray run passed 26/28 (the two UIA-only DOM
+  assertions are discussed in the tray section). `tray.py`, `dashboard.py` and
+  `scripts/` are unchanged in this revision.
 
 ## Latent defects found and fixed during validation
 
@@ -404,18 +438,29 @@ Three older, unexercised bugs surfaced while raising coverage and were fixed:
 
 ## Known limits and deferred work
 
-- **No external benchmark.** BrowserGym/WebArena-style evaluations, a real
-  hosted or local LLM end-to-end run, and OSWorld-style desktop tasks have not
-  been run. The published benchmark is a 30-seed deterministic local-fixture
-  comparison against a deliberately naive Playwright script; drift and crash
-  recovery rows are mechanism checks. No leadership claim is made.
-- **No live model validation.** `OpenAICompatibleProvider` is covered by unit
-  and mock-transport tests only; no live Ollama/vLLM/hosted endpoint was called
-  by the provider in validation. (The model-executed receipts above are
-  separate: independent agent sessions ran the pytest suite under 17 `fasfas`
-  provider model workspaces; they do not exercise the provider loop. That 17/17
-  receipt is historical: it is hash-bound to the pre-settle `browser/engine.py`
-  and `tests/test_browser_engine.py` and was not re-run after the extraction and
+- **No external benchmark.** BrowserGym/WebArena-style evaluations and
+  OSWorld-style desktop tasks have not been run, and no hosted model was
+  called. The live model evidence is limited to two small quantized local
+  Qwen2.5 models on tiny local fixtures (described above); it shows the loop
+  works end-to-end, not that a small model is reliable on arbitrary sites. The
+  published benchmark is a 30-seed deterministic local-fixture comparison
+  against a deliberately naive Playwright script; drift and crash recovery rows
+  are mechanism checks. No leadership claim is made.
+- **Small local-model evidence is not a benchmark.** `OpenAICompatibleProvider`
+  is covered by unit and mock-transport tests, and was additionally exercised
+  against a real local llama.cpp OpenAI-compatible endpoint with
+  `qwen2.5-1.5b-instruct-q4_k_m` and `qwen2.5-0.5b-instruct-q4_k_m`. The 1.5B
+  model answered a page question (`45`), requested an approval-gated click on
+  the right link, and stopped after the resumed step; the 0.5B model answered
+  the read question (`$45`) but picked the wrong link among three in the
+  prompt-shape probe. The 1.5B model also repeated a scroll in one live run
+  until the budget was exhausted, and its post-scroll continuation reply was
+  nondeterministic across samples. No Ollama, vLLM or hosted endpoint was
+  called during validation. (The model-executed receipts above are separate:
+  independent agent sessions ran the pytest suite under 17 `fasfas` provider
+  model workspaces; they do not exercise the provider loop. That 17/17 receipt
+  is historical: it is hash-bound to the pre-settle `browser/engine.py` and
+  `tests/test_browser_engine.py` and was not re-run after the extraction and
   settle changes; the adblock module and its dedicated tests it also hashed are
   unchanged and still pass.)
 - **Anti-detection is detection/reporting only, not bypass.** Challenge pages
@@ -458,13 +503,16 @@ Three older, unexercised bugs surfaced while raising coverage and were fixed:
   at a lower integrity level than the desktop shell — the project's automated
   `.venv` runs at low integrity, so automated in-venv tests cannot register the
   icon. A real medium-integrity interactive desktop run (installed wheel,
-  launched through `explorer.exe`) did verify it end-to-end: the icon registered
-  with the shell (`Shell_NotifyIconGetRect` → `hr=0` with a real notification-
-  area rectangle), a left click opened the `WebLens browser` Edge app window
+  launched through `explorer.exe`) verified the icon path end-to-end on the
+  prior revision (`Shell_NotifyIconGetRect` → `hr=0` with a real notification-
+  area rectangle; a left click opened an app window titled `WebLens browser`
   whose UI Automation tree showed the `Live AI activity` panel and
-  `navigate`/`scroll`/`email`/`approvals` chips with no sign-in form, Copy link
-  put the keyless dashboard URL on the clipboard, and Quit stopped the server
-  and closed the port. The drawn lens bitmap, tooltip text, balloon flags,
+  `navigate`/`scroll`/`email`/`approvals` chips; Copy link put the keyless
+  dashboard URL on the clipboard; Quit stopped the server and closed the
+  port). On the rebuilt wheel the same run passed 26/28 because Edge 159
+  exposed only browser chrome over UIA on this host; the app window rendered
+  the dashboard (see the tray section above) and the quickstart smoke passed
+  21/21. The drawn lens bitmap, tooltip text, balloon flags,
   `TaskbarCreated` re-add and graceful fallback are pinned by the fake-`ctypes`
   tests in `tests/test_tray.py`/`tests/test_tray_desktop.py`. Windows 11 hides
   new icons in the `^` notification-area overflow until pinned, and the exact
@@ -483,9 +531,10 @@ Three older, unexercised bugs surfaced while raising coverage and were fixed:
   stall on endless beacons or animations.
 - **Goal runner needs a live LLM endpoint.** `weblens agent` /
   `browser_agent_run` are validated with scripted/fake providers, a mock HTTP
-  transport and the CLI paths (including `not_configured`, which exits 2 without
-  creating a session); no real hosted or local model endpoint was called during
-  validation. The runner forwards the goal and the observation text (compact
+  transport, the CLI paths (including `not_configured`, which exits 2 without
+  creating a session) and the small local llama.cpp runs above; no hosted
+  endpoint or Ollama/vLLM server was called. The runner forwards the goal and
+  the observation text (compact
   `text` lines by default; `WEBLENS_LLM_PROMPT_FORMAT=json` for the JSON
   observation) to whatever OpenAI-compatible
   `WEBLENS_LLM_BASE_URL`/`WEBLENS_LLM_MODEL` you configure, so a local
