@@ -697,6 +697,34 @@ class DevToolsEngine:
 
     # --- observation / extraction -------------------------------------------
 
+    async def _wait_document_ready(self, page: DevToolsPage) -> None:
+        """Wait until the current document is parsed enough to read.
+
+        Click, form submit and script redirects navigate without going through
+        ``navigate``, so ``observe``/``extract`` can run while Chrome is still
+        committing or parsing the new document. On slower machines that read a
+        half-built DOM (empty title and text). Wait for ``interactive`` or
+        ``complete`` (bounded by the navigation timeout) while the execution
+        context is being replaced.
+        """
+        conn = self._conn
+        if conn is None or conn.closed:
+            return
+        timeout_s = min(max(float(getattr(self.s, "browser_timeout_s", 20.0) or 20.0), 1.0), 10.0)
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            try:
+                state = await self._evaluate(page, "document.readyState")
+            except Exception:
+                # The old context was destroyed or the new one is not ready yet.
+                if conn.closed:
+                    return
+                await asyncio.sleep(0.05)
+                continue
+            if not isinstance(state, str) or state in ("interactive", "complete"):
+                return
+            await asyncio.sleep(0.05)
+
     async def content(self, page: DevToolsPage) -> str:
         try:
             html = await self._evaluate(page, "document.documentElement ? document.documentElement.outerHTML : ''")
@@ -710,6 +738,7 @@ class DevToolsEngine:
     async def observe(self, page: DevToolsPage, *, max_chars: int = 8000) -> PageObservation:
         from ..agent_browser.snapshot import build_snapshot
 
+        await self._wait_document_ready(page)
         current_url = await self._current_url(page)
         if current_url and current_url != (page.accounted_url or page.url):
             # A click, form post or script redirect moved the document without
@@ -719,7 +748,10 @@ class DevToolsEngine:
             page.accounted_url = current_url
             page.generation += 1
             page.document_id = f"doc-{page.generation}"
+            await self._wait_document_ready(page)
             await self._apply_site_cosmetic(page, current_url)
+            await self._settle(page)
+            await self._wait_document_ready(page)
         html = ""
         with contextlib.suppress(Exception):
             html = await self.content(page)
@@ -761,6 +793,7 @@ class DevToolsEngine:
         )
 
     async def extract(self, page: DevToolsPage, schema: dict[str, Any], *, base_url: str = "") -> dict[str, Any]:
+        await self._wait_document_ready(page)
         html_text = await self.content(page)
         return extract_from_html(html_text, schema, base_url=base_url or page.url)
 
@@ -966,41 +999,102 @@ class DevToolsEngine:
             session_id=session_id,
         )
 
+    def _arm_navigation_start(self, page: DevToolsPage) -> tuple[asyncio.Future[None], Callable[[], None]]:
+        """Resolve when the renderer requests or starts a main-frame navigation.
+
+        Link clicks, form submits and script redirects navigate without going
+        through ``navigate``. Watching the request event lets ``_after_action``
+        wait for the new document instead of guessing with a fixed sleep.
+        """
+        conn = self._require_conn()
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+        def _on_start(params: dict[str, Any], sid: str) -> None:
+            if sid != page.session_id or future.done():
+                return
+            frame_id = str(params.get("frameId") or "")
+            if frame_id and frame_id != page.target_id:
+                return
+            future.set_result(None)
+
+        removers = [
+            conn.add_handler("Page.frameRequestedNavigation", _on_start),
+            conn.add_handler("Page.frameStartedLoading", _on_start),
+        ]
+
+        def _remove() -> None:
+            for remove in removers:
+                with contextlib.suppress(Exception):
+                    remove()
+
+        return future, _remove
+
     async def _after_action(self, page: DevToolsPage, action: Callable[[], Awaitable[Any]]) -> None:
-        """Run one input action, then wait briefly if it started a navigation."""
+        """Run one input action, then wait for any navigation it starts.
+
+        An in-page action (most clicks) costs only a short grace window that
+        wakes immediately when the renderer requests a navigation. Once a
+        navigation starts, wait for Chromium's load event (bounded by the
+        browser timeout) so the next ``observe`` never reads a half-committed
+        document.
+        """
         self._require_conn()
         timeout_s = min(max(float(getattr(self.s, "browser_timeout_s", 20.0) or 20.0), 1.0), 10.0)
-        future, remove = self._arm_load(page)
+        load_future, remove_load = self._arm_load(page)
+        start_future, remove_start = self._arm_navigation_start(page)
         previous_url = page.url
         try:
             await action()
             deadline = time.monotonic() + timeout_s
             started = False
+            commit_deadline = 0.0
             while time.monotonic() < deadline:
-                if future.done():
+                if load_future.done():
+                    break
+                if not started:
+                    state: Any = None
+                    if not start_future.done():
+                        try:
+                            state = await self._evaluate(page, "document.readyState")
+                        except Exception:
+                            state = "loading"
+                    if start_future.done() or state == "loading":
+                        started = True
+                        # Give a requested navigation time to commit before
+                        # treating a still-complete document as the landing.
+                        commit_deadline = time.monotonic() + 2.0
+                    else:
+                        # Nothing in flight: give a script-initiated navigation
+                        # a short grace window that wakes on the event.
+                        await asyncio.wait(
+                            {load_future, start_future},
+                            timeout=0.12,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if load_future.done():
+                            break
+                        if start_future.done() or await self._current_url(page) != previous_url:
+                            started = True
+                            commit_deadline = time.monotonic() + 2.0
+                            continue
+                        break
+                # A navigation is under way: wait for its load event, or stop
+                # once the new document is complete and the commit window passed.
+                await asyncio.wait({load_future}, timeout=0.1)
+                if load_future.done():
                     break
                 try:
                     state = await self._evaluate(page, "document.readyState")
                 except Exception:
                     state = "loading"
-                if state == "loading":
-                    started = True
-                    await asyncio.sleep(0.05)
-                    continue
-                if started:
-                    await asyncio.sleep(0.2)
+                if state == "complete" and time.monotonic() >= commit_deadline:
+                    # Same-document or refused navigation: no load event is
+                    # coming. Let a late one land, then stop waiting.
+                    await asyncio.wait({load_future}, timeout=0.2)
                     break
-                # Complete and nothing in flight: give a script-initiated
-                # navigation a short grace window, then stop waiting.
-                await asyncio.sleep(0.12)
-                if future.done():
-                    break
-                if await self._current_url(page) != previous_url:
-                    started = True
-                    continue
-                break
         finally:
-            remove()
+            remove_load()
+            remove_start()
 
     async def _enforce_landing(self, page: DevToolsPage) -> None:
         current = await self._current_url(page)

@@ -12,6 +12,7 @@ from weblens.cache import Cache
 from weblens.config import Settings
 from weblens.errors import CaptchaError, ErrCode, FetchError
 from weblens.net import SafeFetcher
+from weblens.net import client as client_module
 from weblens.net.captcha import BotBlockDetector
 from weblens.net.headers import HeaderRotator
 from weblens.net.proxy import ProxyChain, ProxyDescriptor
@@ -208,6 +209,34 @@ async def test_fetch_respects_retry_after(tmp_path):
         assert elapsed >= 0.1
     finally:
         await fetcher.close()
+
+
+@pytest.mark.asyncio
+async def test_backoff_delay_re_sleeps_when_the_timer_fires_early(tmp_path, monkeypatch):
+    settings = _settings(tmp_path)
+    cache = Cache(settings)
+    fetcher = SafeFetcher(settings, cache)
+    requested: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def early_sleep(delay, result=None):
+        # Simulate an event-loop timer (Windows especially) that fires before
+        # the requested delay has actually elapsed.
+        requested.append(float(delay))
+        return await real_sleep(min(float(delay), 0.005), result)
+
+    # ``weblens.net.client`` imports the ``asyncio`` module itself, so patching
+    # its ``sleep`` touches the module attribute; restore it before cleanup.
+    monkeypatch.setattr(client_module.asyncio, "sleep", early_sleep)
+    try:
+        started = time.monotonic()
+        await fetcher._backoff_delay(1, 0.05, None)
+        elapsed = time.monotonic() - started
+    finally:
+        monkeypatch.setattr(client_module.asyncio, "sleep", real_sleep)
+        await fetcher.close()
+    assert elapsed >= 0.05
+    assert len(requested) >= 2
 
 
 @pytest.mark.asyncio

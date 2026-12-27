@@ -18,6 +18,7 @@ import base64
 import http.server
 import socket
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -918,6 +919,170 @@ def test_settle_returns_immediately_for_zero_timeout_or_unreadable_probe(
 
         monkeypatch.setattr(engine, "_evaluate", bad_probe)
         await asyncio.wait_for(engine._settle(page), 2.0)
+        await engine.close()
+
+    _run(scenario())
+
+
+class _EventConn(_FakeConn):
+    """Fake connection that keeps event handlers so tests can emit CDP events."""
+
+    def __init__(self, ready_state: str = "complete", url: str = "https://example.com/") -> None:
+        super().__init__()
+        self.handlers: dict[str, list[Any]] = {}
+        self.ready_state = ready_state
+        self.url = url
+
+    def add_handler(self, method: str, handler: Any) -> Callable[[], None]:
+        bucket = self.handlers.setdefault(method, [])
+        bucket.append(handler)
+
+        def _remove() -> None:
+            if handler in bucket:
+                bucket.remove(handler)
+
+        return _remove
+
+    def emit(self, method: str, params: dict[str, Any] | None = None, session_id: str = "") -> None:
+        for handler in list(self.handlers.get(method, [])):
+            handler(params or {}, session_id)
+
+    async def send(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        await super().send(method, params, session_id=session_id, timeout=timeout)
+        if method == "Runtime.evaluate":
+            expression = str((params or {}).get("expression") or "")
+            if expression == "location.href":
+                return {"result": {"type": "string", "value": self.url}}
+            if expression == "document.readyState":
+                return {"result": {"type": "string", "value": self.ready_state}}
+        return {}
+
+
+def test_arm_navigation_start_ignores_subframes_and_other_sessions(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        engine = _unit_engine(tmp_path)
+        page = _page(engine)
+        conn = _EventConn()
+        engine._conn = conn  # type: ignore[assignment]
+        future, remove = engine._arm_navigation_start(page)
+        # Sub-frame loads and other sessions' events are not this page's navigation.
+        conn.emit("Page.frameRequestedNavigation", {"frameId": "child-frame"}, page.session_id)
+        conn.emit("Page.frameStartedLoading", {"frameId": page.target_id}, "other-session")
+        assert not future.done()
+        conn.emit("Page.frameStartedLoading", {"frameId": page.target_id}, page.session_id)
+        assert future.done()
+        # A late request for the same page cannot resolve the future twice.
+        conn.emit("Page.frameRequestedNavigation", {"frameId": page.target_id}, page.session_id)
+        remove()
+        assert conn.handlers["Page.frameStartedLoading"] == []
+        assert conn.handlers["Page.frameRequestedNavigation"] == []
+        engine._conn = None
+        with pytest.raises(BrowserError, match="not open"):
+            engine._arm_navigation_start(page)
+        await engine.close()
+
+    _run(scenario())
+
+
+def test_after_action_waits_for_a_navigation_requested_by_the_click(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        engine = _unit_engine(tmp_path, browser_timeout_s=5.0)
+        page = _page(engine)
+        conn = _EventConn()
+        engine._conn = conn  # type: ignore[assignment]
+
+        async def click() -> None:
+            conn.emit(
+                "Page.frameRequestedNavigation",
+                {"frameId": page.target_id, "url": "https://example.com/next"},
+                page.session_id,
+            )
+
+        task = asyncio.create_task(engine._after_action(page, click))
+        await asyncio.sleep(0.05)
+        # The click opened a navigation: the action must not return until the
+        # document has committed and loaded.
+        assert not task.done()
+        conn.emit("Page.loadEventFired", {}, page.session_id)
+        await asyncio.wait_for(task, 2.0)
+        assert conn.handlers["Page.loadEventFired"] == []
+        assert conn.handlers["Page.frameRequestedNavigation"] == []
+        assert conn.handlers["Page.frameStartedLoading"] == []
+        await engine.close()
+
+    _run(scenario())
+
+
+def test_after_action_returns_after_a_short_grace_without_a_navigation(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        engine = _unit_engine(tmp_path, browser_timeout_s=5.0)
+        page = _page(engine)
+        conn = _EventConn()
+        engine._conn = conn  # type: ignore[assignment]
+        clicks = 0
+
+        async def click() -> None:
+            nonlocal clicks
+            clicks += 1
+
+        started = time.monotonic()
+        await asyncio.wait_for(engine._after_action(page, click), 2.0)
+        elapsed = time.monotonic() - started
+        assert clicks == 1
+        assert elapsed < 1.0
+        assert conn.handlers["Page.loadEventFired"] == []
+        assert conn.handlers["Page.frameRequestedNavigation"] == []
+        await engine.close()
+
+    _run(scenario())
+
+
+def test_wait_document_ready_polls_through_a_context_swap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        engine = _unit_engine(tmp_path)
+        page = _page(engine)
+        conn = _EventConn()
+        engine._conn = conn  # type: ignore[assignment]
+        calls: list[str] = []
+        original_send = conn.send
+
+        async def send(
+            method: str,
+            params: dict[str, Any] | None = None,
+            *,
+            session_id: str | None = None,
+            timeout: float | None = None,
+        ) -> dict[str, Any]:
+            expression = str((params or {}).get("expression") or "")
+            if method == "Runtime.evaluate" and expression == "document.readyState":
+                calls.append(expression)
+                if len(calls) == 1:
+                    # The old execution context is being replaced.
+                    raise BrowserError("Execution context was destroyed", code=None)
+                if len(calls) == 2:
+                    return {"result": {"type": "string", "value": "loading"}}
+                return {"result": {"type": "string", "value": "interactive"}}
+            return await original_send(method, params, session_id=session_id, timeout=timeout)
+
+        monkeypatch.setattr(conn, "send", send)
+        await asyncio.wait_for(engine._wait_document_ready(page), 2.0)
+        assert len(calls) == 3
+
+        # A browser that cannot report a string state does not stall observe.
+        async def no_state(_method: str, _params: dict[str, Any] | None = None, **_kwargs: Any) -> dict[str, Any]:
+            return {"result": {"value": None}}
+
+        monkeypatch.setattr(conn, "send", no_state)
+        started = time.monotonic()
+        await asyncio.wait_for(engine._wait_document_ready(page), 2.0)
+        assert time.monotonic() - started < 1.0
         await engine.close()
 
     _run(scenario())

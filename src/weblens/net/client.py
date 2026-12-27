@@ -684,7 +684,15 @@ class SafeFetcher:
             delay_s = min(delay_s, max(0.0, deadline - time.monotonic() - 0.1))
         delay_s = max(0.0, delay_s)
         if delay_s > 0:
-            await asyncio.sleep(delay_s)
+            # The event-loop timer can fire a few milliseconds early (notably on
+            # Windows), which would cut a Retry-After delay short. Sleep against
+            # a monotonic deadline until the full delay has actually elapsed.
+            until = time.monotonic() + delay_s
+            while True:
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(remaining)
 
     def _emit(
         self,
