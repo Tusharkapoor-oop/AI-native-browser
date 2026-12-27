@@ -21,7 +21,8 @@ engine additions plus a third fix pass (CI green: search-deadline cut
 classification, mypy/pyright fixes, Bandit B324 SHA-1 handshake fix) and its
 follow-up CI fixes (POSIX browser TMPDIR inside the UNIX-socket path limit,
 click-navigation wait and document-ready poll in the DevTools engine,
-monotonic Retry-After backoff). CI (`.github/workflows/ci.yml`) runs the same gates
+monotonic Retry-After backoff, atomic document snapshot and longer
+click-navigation grace). CI (`.github/workflows/ci.yml`) runs the same gates
 on ubuntu/windows × Python 3.11/3.13, plus a real-Chromium job and a wheel build +
 fresh-install smoke job.
 
@@ -32,8 +33,8 @@ fresh-install smoke job.
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings (re-run at this revision) |
 | Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 97 source files; pyright 0 errors, 0 warnings (re-run at this revision on the Python 3.11.18 venv with `lxml` 6.2.1 and `pymupdf` 1.28.2, the CI matrix toolchain) |
 | Static security | `py -3.13 -m bandit -r src/weblens -ll -q` (Python 3.13.15, Bandit 1.9.4; the project's Python 3.14 venv hangs at Bandit import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) - re-run at this revision |
-| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider --cov=weblens --cov-report=term-missing` | in a writable copy of the export on Python 3.11.18 (uv CPython 3.11.18, the CI matrix version; `pyright` 1.1.414, `mypy` 2.5.0, `lxml` 6.2.1, `pymupdf` 1.28.2 installed) → **2309 passed, 24 skipped, 1 warning in 343.22s** (includes coverage instrumentation), exit 0, re-run at this revision after the own-DevTools/CDP/native engine additions, the third fix pass and the follow-up CI fixes (previous revision: 2304 passed, 24 skipped, 1 warning in 343.84s with coverage 90.79%; earlier revision: 2300 passed, 24 skipped, 1 warning in 416.42s with coverage 90.79%; earlier revision: 2189 collected on Python 3.14 → 2167 passed, 22 skipped, 149 warnings in 182.01s; earlier: 2182 collected → 2160 passed, 22 skipped, 145 warnings in 131.86s without coverage) (the one warning is the urllib3 SOCKS `DependencyWarning` in this Windows venv; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
-| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term-missing --cov-fail-under=90 -p no:cacheprovider` | pass on Python 3.11.18 in a writable copy of the export at this revision: **90.81%** (19,937 statements, 1,832 missing), exit 0, gate 90% reached (previous revision: 90.79%, 19,881 statements, 1,831 missing; earlier: 90.79%, 19,845 statements, 1,828 missing; earlier: 91.94%, 17,473 statements, 1,409 missing; earlier: 91.93%, 17,383 statements, 1,402 missing) |
+| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider --cov=weblens --cov-report=term-missing` | in a writable copy of the export on Python 3.11.18 (uv CPython 3.11.18, the CI matrix version; `pyright` 1.1.414, `mypy` 2.5.0, `lxml` 6.2.1, `pymupdf` 1.28.2 installed) → **2311 passed, 24 skipped, 1 warning in 474.66s** (includes coverage instrumentation), exit 0, re-run at this revision after the own-DevTools/CDP/native engine additions, the third fix pass and the follow-up CI fixes (previous revision: 2309 passed, 24 skipped, 1 warning in 343.22s with coverage 90.81%; earlier revision: 2304 passed, 24 skipped, 1 warning in 343.84s with coverage 90.79%; earlier revision: 2300 passed, 24 skipped, 1 warning in 416.42s with coverage 90.79%; earlier revision: 2189 collected on Python 3.14 → 2167 passed, 22 skipped, 149 warnings in 182.01s; earlier: 2182 collected → 2160 passed, 22 skipped, 145 warnings in 131.86s without coverage) (the one warning is the urllib3 SOCKS `DependencyWarning` in this Windows venv; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
+| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term-missing --cov-fail-under=90 -p no:cacheprovider` | pass on Python 3.11.18 in a writable copy of the export at this revision: **90.80%** (19,997 statements, 1,840 missing), exit 0, gate 90% reached (previous revision: 90.81%, 19,937 statements, 1,832 missing; earlier: 90.79%, 19,881 statements, 1,831 missing; earlier: 90.79%, 19,845 statements, 1,828 missing; earlier: 91.94%, 17,473 statements, 1,409 missing; earlier: 91.93%, 17,383 statements, 1,402 missing) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py tests/test_browser_dashboard_live.py -o addopts=""` | 20 passed, 2 warnings in 65.71s in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), re-run at this revision with the settle probe active, including all six adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting, `$generichide` and `$specifichide` toggles, popup abort + close) and the real-dashboard UI flow. A clean rerun with no leftover browser processes passed all 20 as well (19 + `test_browser_optional.py`, exit 0; one earlier run had a timing failure in `test_expired_approval_is_refused_in_the_real_browser` that passed in isolation and in this clean rerun) |
 | Packaging | `uv build` (hatchling) in a clean writable copy of the export | `ai_native_browser-0.3.0.tar.gz` (248 files, 1,775,219 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (103 entries, 1,423,705 bytes) |
 | Fresh install | `uv venv --python 3.13` + `uv pip install <wheel>` in a writable temp dir | import ok, `weblens --version` → `weblens 0.3.0`; `weblens setup --help` documents the one-command setup; `weblens skills` lists 19 skills (`--category browser --json` → 15); `weblens skills browser_extract_structured_data` names `browser_find`, `browser_wait`, `browser_extract`, `browser_act` and `[REDACTED]`; `browser_agent_goal` names the model `answer` and `WEBLENS_LLM_PROMPT_FORMAT`; `OpenAICompatibleProvider().prompt_format` defaults to `text` and `from_env` reads `WEBLENS_LLM_PROMPT_FORMAT=json`; `parse_final_answer('{"done": true, "answer": "$45"}')` → `$45`; `weblens agent "<goal>"` without `WEBLENS_LLM_*` exits 2 with the "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL ... and WEBLENS_LLM_MODEL" message, and with `WEBLENS_LLM_PROMPT_FORMAT=xml` exits 1 with `status=failed` and `invalid LLM configuration: prompt_format must be 'json' or 'text'`; `weblens doctor` reports `ok=true`/exit 0 with the browser agent off (fresh default) and `ok=false`/exit 1 with `WEBLENS_BROWSER_AGENT_ENABLED=true` because Playwright/Chromium are absent from that venv; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` requests, allows `example.com/app.js`. On the rebuilt wheel, the installed-wheel `weblens tray` quickstart smoke was re-run and passed 21/21; the Explorer-launched real-desktop run passed 26/28, with only the two UI-Automation DOM assertions failing because Edge 159 exposed browser chrome but not page content over UIA (the app window itself rendered the dashboard; see the tray section) |
@@ -617,7 +618,7 @@ also passed locally on Windows in the Python 3.11.18 snapshot (40 passed in
 `tests/test_browser_devtools_engine.py`), and `tests/test_browser_devtools_transport.py`
 passed 31/31.
 
-### Fourth fix pass (CI green: click-navigation race and Retry-After timer)
+### Fourth fix pass (click-navigation race and Retry-After timer)
 
 CI run `52109724770` on `044df93` (the POSIX TMPDIR fix above) cleared the
 `Socket path too long` failure and kept the coverage gate met on every job
@@ -676,6 +677,63 @@ pass (97 source files, 0 issues), `pyright src` 0 errors/0 warnings,
 live Chromium tests on Windows, plus 24 managed-fetch tests); full offline suite
 + coverage on the writable copy: **2309 passed, 24 skipped, 1 warning in
 343.22s**, coverage **90.81%** (19,937 statements, 1,832 missing), exit 0.
+
+### Fifth fix pass (atomic document snapshot and longer click-navigation grace)
+
+CI run `52112685012` on `6e7a9d7` (the fourth fix pass above) passed
+`windows-latest` (Python 3.11 and 3.13), the real-Chromium job and the wheel
+build, and kept the coverage gate met on both ubuntu jobs (90.68% on 3.13,
+90.69% on 3.11), but both `ubuntu-latest` jobs still failed
+`tests/test_browser_devtools_engine.py::test_devtools_engine_drives_a_real_browser_end_to_end`
+at `assert second.title == "Second page"` (`'' == 'Second page'`) after
+clicking `#next`, with `second.url` already `/second`:
+
+- **A click navigation could still commit after `act` returned**
+  (`browser/devtools_engine.py`): `_after_action`'s 0.12 s grace window could
+  expire before a loaded Linux runner's renderer processed the synthetic click
+  and requested the navigation, so the action returned with `started` false and
+  the next `observe` raced the commit. The grace window is now
+  `_ACTION_NAV_GRACE_S = 0.5` (it still wakes immediately on
+  `Page.frameRequestedNavigation`, `Page.frameStartedLoading` or
+  `Page.loadEventFired`).
+- **`observe`/`extract` read the document atomically**
+  (`browser/devtools_engine.py`): `_capture_document` runs one
+  `Runtime.evaluate` returning `[location.href, document.readyState,
+  document.documentElement.outerHTML, document.title]` from the same instant,
+  and polls while `readyState` is `loading`, the execution context is being
+  swapped, or the HTML is empty (bounded by the browser timeout). Empty or
+  half-parsed documents are never returned: the URL, title and body in one
+  `PageObservation` always come from the same parsed snapshot. When the URL
+  drifted (click, form post, script redirect) `observe` still bumps the
+  generation, applies cosmetic rules, settles and re-reads, now following a
+  second navigation that commits while it is settling; if `Page.frameNavigated`
+  already points at a newer unaccounted URL than the snapshot, it waits for
+  that document instead of returning the old HTML under the new URL. `extract`
+  uses the same atomic read (and updates `page.html`). When there is no live
+  connection (fake transports in unit tests) the previous
+  `page.html`/`_current_url` path is kept unchanged. Unit tests
+  (`tests/test_browser_devtools_engine.py`): `_ReadConn`,
+  `test_observe_retries_until_the_committed_document_is_parsed`,
+  `test_observe_follows_a_second_navigation_that_commits_while_settling`.
+  Two live Windows probes were also run: a race probe delaying the `/second`
+  response body (0-1.2 s) with the grace at 0 and 0.5 s returned
+  `/second` / `Second page` from two immediate `observe` calls after `act` (no
+  sleep) in every variant, and a probe calling `observe` 0.05-0.9 s after a
+  raw click (across the commit window) returned matching URL/title 13/13
+  times.
+
+Gates re-run on the full export working tree at this revision (Python 3.11.18
+venv, `lxml` 6.2.1, `pymupdf` 1.28.2): `ruff check src tests benchmarks` pass
+(0 findings), `ruff format --check` on the changed files pass, `mypy src/weblens`
+pass (97 source files, 0 issues), `pyright src` 0 errors/0 warnings,
+`py -3.13 -m bandit -r src/weblens -ll -q` exit 0 (Bandit 1.9.4, warnings only),
+`git diff --check` clean; focused run on the writable copy:
+`tests/test_browser_devtools_engine.py tests/test_browser_devtools_transport.py tests/net/test_managed_fetch.py`
+→ **101 passed, 1 warning in 92.12s** (46 DevTools-engine tests including the
+six live Chromium tests on Windows, 31 transport tests, 24 managed-fetch
+tests); full offline suite + coverage on the writable copy: **2311 passed, 24
+skipped, 1 warning in 474.66s**, coverage **90.80%** (19,997 statements, 1,840
+missing), exit 0.
 
 ## Known limits and deferred work
 
