@@ -77,6 +77,24 @@ _SETTLE_PROBE_JS = (
     "(() => [document.readyState, document.querySelectorAll('*').length,"
     " document.querySelectorAll('[aria-busy=\"true\"]').length])()"
 )
+# One evaluation returns the URL, readyState, HTML and title from the same
+# instant, so a navigation that commits mid-read cannot be stitched together
+# from an old URL and a half-parsed new document.
+_READ_DOCUMENT_JS = """
+(() => {
+  const root = document.documentElement;
+  return [
+    location.href,
+    document.readyState,
+    root ? root.outerHTML : '',
+    document.title || '',
+  ];
+})()
+"""
+# A synthetic click takes a renderer turn to become a navigation request; on a
+# loaded CI runner that can be a few hundred milliseconds, so the in-page grace
+# window is generous (it wakes immediately when either navigation event fires).
+_ACTION_NAV_GRACE_S = 0.5
 _ELEMENT_BOX_JS = """
 (sel) => {
   const el = document.querySelector(sel);
@@ -735,29 +753,101 @@ class DevToolsEngine:
             page.html = text
         return text
 
+    async def _capture_document(self, page: DevToolsPage) -> tuple[str, str, str] | None:
+        """Read ``(url, html, title)`` from one in-page evaluation.
+
+        Polls while the document is still loading or its execution context is
+        being swapped, so a navigation that commits between two CDP calls can
+        never be observed as an empty page. Returns ``None`` when the transport
+        cannot answer the combined probe (no connection, or a fake connection
+        in unit tests) so callers keep the ``page.html`` fallback.
+        """
+        conn = self._conn
+        if conn is None or conn.closed:
+            return None
+        timeout_s = min(max(float(getattr(self.s, "browser_timeout_s", 20.0) or 20.0), 1.0), 10.0)
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                value = await self._evaluate(page, _READ_DOCUMENT_JS)
+            except Exception:
+                if conn.closed:
+                    return None
+            else:
+                if not isinstance(value, (list, tuple)) or len(value) < 4:
+                    return None
+                url = str(value[0] or "")
+                state = value[1]
+                html = str(value[2] or "")
+                title = str(value[3] or "")
+                if state in ("interactive", "complete") and html:
+                    return url, html, title
+            if time.monotonic() >= deadline:
+                return None
+            await asyncio.sleep(0.05)
+
     async def observe(self, page: DevToolsPage, *, max_chars: int = 8000) -> PageObservation:
         from ..agent_browser.snapshot import build_snapshot
 
-        await self._wait_document_ready(page)
-        current_url = await self._current_url(page)
-        if current_url and current_url != (page.accounted_url or page.url):
-            # A click, form post or script redirect moved the document without
-            # going through ``navigate``. Advance the generation so every
-            # action prepared against the previous page is rejected as stale.
-            page.url = current_url
-            page.accounted_url = current_url
-            page.generation += 1
-            page.document_id = f"doc-{page.generation}"
-            await self._wait_document_ready(page)
-            await self._apply_site_cosmetic(page, current_url)
-            await self._settle(page)
-            await self._wait_document_ready(page)
         html = ""
-        with contextlib.suppress(Exception):
-            html = await self.content(page)
+        live_title = ""
+        read = await self._capture_document(page)
+        if read is None:
+            # No live document read (no connection, or a fake transport in unit
+            # tests): keep the rules driven by ``page.html`` and ``_current_url``.
+            await self._wait_document_ready(page)
+            current_url = await self._current_url(page)
+            if current_url and current_url != (page.accounted_url or page.url):
+                page.url = current_url
+                page.accounted_url = current_url
+                page.generation += 1
+                page.document_id = f"doc-{page.generation}"
+                await self._wait_document_ready(page)
+                await self._apply_site_cosmetic(page, current_url)
+                await self._settle(page)
+                await self._wait_document_ready(page)
+            with contextlib.suppress(Exception):
+                html = await self.content(page)
+        else:
+            deadline = time.monotonic() + min(max(float(getattr(self.s, "browser_timeout_s", 20.0) or 20.0), 1.0), 10.0)
+            live_url, html, live_title = read
+            while True:
+                target = live_url or page.url
+                if live_url and page.url and page.url != live_url and page.url != page.accounted_url:
+                    # A navigation committed right after the snapshot was taken:
+                    # the live frame already points at an unaccounted newer
+                    # document, so wait for it and read that one instead of
+                    # returning the old page under the new URL.
+                    target = page.url
+                if not target or target == (page.accounted_url or page.url):
+                    break
+                # A click, form post or script redirect moved the document
+                # without going through ``navigate``. Advance the generation so
+                # every action prepared against the previous page is rejected
+                # as stale, settle the document we actually landed on, and read
+                # it again in case yet another navigation committed meanwhile.
+                page.url = target
+                page.accounted_url = target
+                page.generation += 1
+                page.document_id = f"doc-{page.generation}"
+                await self._apply_site_cosmetic(page, target)
+                await self._settle(page)
+                fresh = await self._capture_document(page)
+                if fresh is None:
+                    break
+                fresh_url, html, live_title = fresh
+                if not fresh_url or fresh_url == target:
+                    if fresh_url:
+                        page.url = fresh_url
+                    break
+                if time.monotonic() >= deadline:
+                    page.url = fresh_url
+                    page.accounted_url = fresh_url
+                    break
+                live_url = fresh_url
         snap = build_snapshot(html, page.url, max_tokens=max(200, max_chars // 4), rendered=True)
-        title = str(snap.title or "")
-        if not title:
+        title = str(snap.title or "") or live_title
+        if not title and read is None:
             with contextlib.suppress(Exception):
                 raw_title = await self._evaluate(page, "document.title")
                 title = str(raw_title or "")
@@ -793,8 +883,14 @@ class DevToolsEngine:
         )
 
     async def extract(self, page: DevToolsPage, schema: dict[str, Any], *, base_url: str = "") -> dict[str, Any]:
-        await self._wait_document_ready(page)
-        html_text = await self.content(page)
+        read = await self._capture_document(page)
+        if read is not None and read[1]:
+            live_url, html_text, _title = read
+            page.html = html_text
+            base_url = base_url or live_url
+        else:
+            await self._wait_document_ready(page)
+            html_text = await self.content(page)
         return extract_from_html(html_text, schema, base_url=base_url or page.url)
 
     # --- optional capabilities ------------------------------------------------
@@ -1032,11 +1128,11 @@ class DevToolsEngine:
     async def _after_action(self, page: DevToolsPage, action: Callable[[], Awaitable[Any]]) -> None:
         """Run one input action, then wait for any navigation it starts.
 
-        An in-page action (most clicks) costs only a short grace window that
-        wakes immediately when the renderer requests a navigation. Once a
-        navigation starts, wait for Chromium's load event (bounded by the
-        browser timeout) so the next ``observe`` never reads a half-committed
-        document.
+        An in-page action (most clicks) costs only a grace window
+        (``_ACTION_NAV_GRACE_S``) that wakes immediately when the renderer
+        requests a navigation. Once a navigation starts, wait for Chromium's
+        load event (bounded by the browser timeout) so the next ``observe``
+        never reads a half-committed document.
         """
         self._require_conn()
         timeout_s = min(max(float(getattr(self.s, "browser_timeout_s", 20.0) or 20.0), 1.0), 10.0)
@@ -1064,11 +1160,11 @@ class DevToolsEngine:
                         # treating a still-complete document as the landing.
                         commit_deadline = time.monotonic() + 2.0
                     else:
-                        # Nothing in flight: give a script-initiated navigation
-                        # a short grace window that wakes on the event.
+                        # Nothing in flight yet: give a click/form/script
+                        # navigation time to request itself, waking on the event.
                         await asyncio.wait(
                             {load_future, start_future},
-                            timeout=0.12,
+                            timeout=_ACTION_NAV_GRACE_S,
                             return_when=asyncio.FIRST_COMPLETED,
                         )
                         if load_future.done():

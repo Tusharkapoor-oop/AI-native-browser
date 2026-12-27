@@ -26,7 +26,7 @@ from typing import Any
 import pytest
 
 from weblens.browser.devtools import CDPError, find_browser
-from weblens.browser.devtools_engine import DevToolsEngine, DevToolsPage, _key_payload
+from weblens.browser.devtools_engine import _READ_DOCUMENT_JS, DevToolsEngine, DevToolsPage, _key_payload
 from weblens.browser.engine import ActionKind, PageObservation
 from weblens.config import Settings
 from weblens.errors import BlockedURLError, BrowserDomainBlocked, BrowserError, BrowserStaleElement
@@ -1088,6 +1088,90 @@ def test_wait_document_ready_polls_through_a_context_swap(tmp_path: Path, monkey
     _run(scenario())
 
 
+class _ReadConn(_FakeConn):
+    """Fake connection that scripts the combined document probe in order."""
+
+    def __init__(self, reads: list[Any]) -> None:
+        super().__init__()
+        self.reads = list(reads)
+
+    async def send(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        await super().send(method, params, session_id=session_id, timeout=timeout)
+        expression = str((params or {}).get("expression") or "")
+        if method == "Runtime.evaluate" and expression == _READ_DOCUMENT_JS:
+            item = self.reads.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return {"result": {"type": "object", "value": item}}
+        return {}
+
+
+def test_observe_retries_until_the_committed_document_is_parsed(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        engine = _unit_engine(tmp_path)
+        page = _page(engine, url="https://example.com/start")
+        page.accounted_url = "https://example.com/start"
+        second_html = (
+            "<html><head><title>Second page</title></head><body><h1>Second page</h1><p>Landed body</p></body></html>"
+        )
+        conn = _ReadConn(
+            [
+                # The click committed /second between the previous page's
+                # readiness check and the read: nothing is parsed yet.
+                ["https://example.com/second", "loading", "", ""],
+                BrowserError("Execution context was destroyed", code=None),
+                ["https://example.com/second", "interactive", second_html, "Second page"],
+                ["https://example.com/second", "complete", second_html, "Second page"],
+            ]
+        )
+        engine._conn = conn  # type: ignore[assignment]
+        observation = await asyncio.wait_for(engine.observe(page, max_chars=2000), 5.0)
+        assert observation.url == "https://example.com/second"
+        assert observation.title == "Second page"
+        assert "landed body" in observation.text.lower()
+        assert observation.generation == 2
+        assert conn.reads == []
+        engine._conn = None
+        await engine.close()
+
+    _run(scenario())
+
+
+def test_observe_follows_a_second_navigation_that_commits_while_settling(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        engine = _unit_engine(tmp_path)
+        page = _page(engine, url="https://example.com/start")
+        page.accounted_url = "https://example.com/start"
+        second_html = "<html><head><title>Second page</title></head><body><p>Second</p></body></html>"
+        third_html = "<html><head><title>Third page</title></head><body><p>Third</p></body></html>"
+        conn = _ReadConn(
+            [
+                ["https://example.com/second", "complete", second_html, "Second page"],
+                # A script redirect committed while /second was settling.
+                ["https://example.com/third", "complete", third_html, "Third page"],
+                ["https://example.com/third", "complete", third_html, "Third page"],
+            ]
+        )
+        engine._conn = conn  # type: ignore[assignment]
+        observation = await asyncio.wait_for(engine.observe(page, max_chars=2000), 5.0)
+        assert observation.url == "https://example.com/third"
+        assert observation.title == "Third page"
+        assert "third" in observation.text.lower()
+        assert observation.generation == 3
+        assert conn.reads == []
+        engine._conn = None
+        await engine.close()
+
+    _run(scenario())
+
+
 # --- live fixtures -----------------------------------------------------------
 
 _BROWSER = find_browser()
@@ -1333,8 +1417,10 @@ def test_devtools_engine_drives_a_real_browser_end_to_end(origin: tuple[str, typ
     assert back.generation == 3
 
     second: PageObservation = out["second"]
-    assert second.url == base + "/second"
-    assert second.title == "Second page"
+    assert second.url == base + "/second", f"second observation url={second.url!r} back={out['back'].url!r}"
+    assert second.title == "Second page", (
+        f"url={second.url!r} title={second.title!r} generation={second.generation} text={second.text[:120]!r}"
+    )
     assert second.generation == 4
     assert "Second page" in second.text
 
