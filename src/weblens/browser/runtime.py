@@ -1868,7 +1868,7 @@ class BrowserRuntime:
                 scoped = select_html(html, scoped_selector, max_chars=max_chars)
             except ValueError as exc:
                 raise BrowserActionRejected(str(exc), code=None) from exc
-            warnings = list(scoped.get("warnings") or ())
+            warnings: list[str] = list(scoped.get("warnings") or ())
             source_truncated = bool(info.get("truncated"))
             if source_truncated:
                 warnings.append("source_truncated")
@@ -1991,7 +1991,7 @@ class BrowserRuntime:
         except MarkdownError as exc:
             raise BrowserActionRejected(str(exc), code=None) from exc
         source_truncated = bool(info.get("truncated"))
-        warnings = list(result.get("warnings") or ())
+        warnings: list[str] = list(result.get("warnings") or ())
         if source_truncated:
             warnings.append("source_truncated")
         return {
