@@ -78,19 +78,23 @@ isolated governed session, prints a single bounded view and exits:
 
 ```powershell
 weblens page https://example.com --view text
-weblens page https://example.com --view tables --pretty
+weblens page https://example.com --view markdown --main-only --pretty
+weblens page https://example.com --view tables --table-format csv --pretty
 weblens page https://example.com --backend native --view metadata
 weblens page https://example.com --view links --limit 50 --domain example.com
 weblens page https://example.com --screenshot shot.png   # chromium/cdp/devtools only
 weblens page https://example.com --eval "document.title" # needs WEBLENS_BROWSER_EVALUATE_ENABLED=true
 ```
 
-`--view` is one of `text` (default), `observe`, `html`, `links`, `metadata`,
-`tables`, `forms`, `tree`, `structured-data` or `cookies`. `--backend`
-(`chromium`/`native`/`cdp`/`devtools`), `--cdp-url`, `--domain`, `--max-chars`, `--limit`,
-`--eval`, `--screenshot PATH` and `--pdf PATH` map to the same runtime rules as
-the MCP tools; passing `--eval` is the explicit approval for that one
-expression. Exit codes: `0` for `ok`, `1` for `blocked` or a runtime refusal
+`--view` is one of `text` (default), `observe`, `markdown`, `html`, `links`,
+`metadata`, `tables`, `forms`, `tree`, `structured-data` or `cookies`.
+`--backend` (`chromium`/`native`/`cdp`/`devtools`), `--cdp-url`, `--domain`,
+`--max-chars`, `--limit`, `--eval`, `--screenshot PATH` and `--pdf PATH` map to
+the same runtime rules as the MCP tools; passing `--eval` is the explicit
+approval for that one expression. `--selector CSS` scopes the
+`html`/`links`/`tables`/`markdown` views to one subtree, `--main-only`,
+`--no-links` and `--no-images` tune the `markdown` view, and `--table-format
+json|csv` adds CSV text to the `tables` view. Exit codes: `0` for `ok`, `1` for `blocked` or a runtime refusal
 (the message is printed on stderr), `2` for invalid configuration, browsing
 disabled, or `--eval` while evaluate is disabled or the expression is empty or
 over 4,000 characters.
@@ -413,10 +417,11 @@ artefact shape.
 
 | Tool | Returns |
 |---|---|
-| `browser_html` | Bounded page HTML source (`max_chars` 200-200,000). |
-| `browser_links` | http(s) links with text, resolved href, rel and internal/external flag (`limit` 1-500). |
-| `browser_metadata` | Title, description, canonical URL, OpenGraph/Twitter tags, headings and element counts. |
-| `browser_tables` | Every HTML table as headers plus rows of text cells (`max_tables`, `max_rows`). |
+| `browser_html` | Bounded page HTML source (`max_chars` 200-200,000); with `selector`, only the outer HTML of the first CSS match. |
+| `browser_links` | http(s) links with text, resolved href, rel and internal/external flag (`limit` 1-500), de-duplicated by URL; `selector` scopes the search. |
+| `browser_markdown` | Deterministic Markdown for the page or a CSS subtree (`selector`, `main_only`, `links`/`images` toggles, `max_chars` 100-200,000). Hidden nodes are skipped; relative links/images resolve against the page URL and non-http(s) targets are dropped. |
+| `browser_metadata` | Title, description, canonical URL, favicon/icons, feeds, author, published/modified dates, language, robots, OpenGraph/Twitter tags, alternates, JSON-LD, schema.org microdata, headings and element counts. |
+| `browser_tables` | Every non-layout HTML table as headers plus rows of text cells (`max_tables`, `max_rows`); `colspan` pads with empty cells and `rowspan` repeats the cell value; `format="csv"` adds CSV text (`csv`, `csv_truncated`); `selector` scopes extraction. |
 | `browser_forms` | Each form's action, method and fields with name, type, label and options. Field values are never returned; secret fields are flagged. |
 | `browser_tree` | Document outline: heading hierarchy, landmarks and structural counts. |
 | `browser_structured_data` | Parsed JSON-LD (`application/ld+json`) blocks, including `@graph` items. |
@@ -447,14 +452,61 @@ deterministic schema:
 
 Field options: `selector` (relative to the container; omit it to read the
 container itself), `attr` with `absolute: true` to resolve links against the
-page URL, `all` to return every match, `type` (`text`, `html`, `outer_html`,
-`markdown`, `number`), `regex`/`group`, `replace`, and `limit`. The schema is
-validated before the page is touched; malformed selectors or regexes fail with
-`browser_action_rejected`. Extraction is read-only and runs the same landing
-(allowlist) and challenge checks as `browser_observe`: a challenge page returns
-`status: "blocked"` without evaluating the schema, secret fields come back as
-`[REDACTED]`, and output is bounded (max 40 fields, 200 records, 20,000
+page URL, `all` (alias `list`) to return every match, `type` (`text`, `html`,
+`outer_html`, `markdown`, `number`), `regex`/`group`, `replace`, and `limit`.
+With `regex` and a string `replace`, every match is substituted (supporting
+`$1`-style capture references) before an optional numeric conversion; without
+a string `replace`, the first match (or `group`) is taken. `type: "markdown"`
+uses the same renderer as `browser_markdown`.
+
+`fields` may also be a name-to-spec mapping, and a field may carry nested
+`fields` to return a record, or an array of records with `all: true` (its
+`selector` then picks the repeated item):
+
+```jsonc
+{
+  "container": "main",
+  "title": "h1",
+  "products": {
+    "selector": ".product",
+    "all": true,
+    "fields": {
+      "name": "h2",
+      "url": {"selector": "a", "attr": "href", "absolute": true},
+      "price": {"selector": ".price", "regex": "[^0-9.]+", "replace": "", "type": "number"}
+    }
+  }
+}
+```
+
+The schema is validated before the page is touched; malformed selectors or
+regexes fail with `browser_action_rejected`. Extraction is read-only and runs
+the same landing (allowlist) and challenge checks as `browser_observe`: a
+challenge page returns `status: "blocked"` without evaluating the schema,
+secret fields come back as `[REDACTED]`, and output is bounded (max 40 fields
+per level, 24 nesting levels, 100,000 field/match visits, 200 records, 20,000
 characters per value). It never fetches, executes script or follows links.
+
+### Scraping behaviour and limits
+
+The Markdown, table, metadata and link views are deterministic lxml-based
+conversions of whatever HTML the active engine returns. `chromium`, `cdp` and
+`devtools` return the rendered DOM; `native` returns the server HTML and warns
+via the normal `static_shell` observation route, so script-built content is
+absent there. These helpers are best-effort structural extraction, not a
+layout engine:
+
+- hidden-node detection covers `hidden`, `aria-hidden="true"` and inline
+  `display:none`/`visibility:hidden`; stylesheet- or script-applied hiding is
+  not evaluated statically;
+- `main_only` is a prose-weight/link-density heuristic and can pick the wrong
+  block; pass `selector` when the site's structure is known;
+- no shadow DOM traversal, and iframes are skipped;
+- CSV cells are written verbatim apart from RFC-style quoting; formulas
+  (`=`, `+`, `-`, `@`) are not neutralised, so treat exported cells as
+  untrusted data;
+- a page that is a bot challenge stays `blocked`; nothing here solves or
+  bypasses it.
 
 ### Whole tasks in the background
 

@@ -174,11 +174,25 @@ or blocked, not as wins.
   and PDFs are refused on pages with secret fields or a pending sensitive
   approval, and return `unsupported` on engines without a renderer.
 - Read-only document getters (`browser_metadata`, `browser_links`,
-  `browser_tables`, `browser_forms`, `browser_tree`, `browser_structured_data`,
-  `browser_html`, `browser_cookies`) parse HTML with lxml so all engines return
-  the same artefact shape. They are best-effort structural extraction: no
-  layout awareness, no shadow DOM traversal, and `browser_forms` never returns
-  field values. `browser_cookies` always redacts values.
+  `browser_markdown`, `browser_tables`, `browser_forms`, `browser_tree`,
+  `browser_structured_data`, `browser_html`, `browser_cookies`) parse HTML with
+  lxml so all engines return the same artefact shape. They are best-effort
+  structural extraction: no layout awareness, no shadow DOM traversal, and
+  `browser_forms` never returns field values. `browser_cookies` always redacts
+  values. `browser_markdown` skips nodes hidden by `hidden`,
+  `aria-hidden="true"` or inline `display:none`/`visibility:hidden` only
+  (stylesheet- or script-applied hiding is not evaluated statically), its
+  `main_only` mode is a prose-weight/link-density heuristic that can pick the
+  wrong block, and relative links/images resolve to http(s) only. Table export
+  expands `colspan`/`rowspan` and skips `role="presentation"`/`none` layout
+  tables, but CSV cells are written verbatim apart from RFC-style quoting
+  (spreadsheet formulas are not neutralised). None of these views render
+  layout, traverse shadow DOM or read inside iframes; `native` sees server HTML
+  only, so script-built content needs `chromium`, `cdp` or `devtools`.
+  `browser_extract` supports nested/mapping schemas with `all`/`list` and
+  regex replacement, bounded to 24 nesting levels, 100,000 field/match visits
+  and 40 fields per level; `type: "text"` extraction does not apply the
+  Markdown view's hidden-node filter.
 - `weblens page` is a one-shot read (one session, one view, then exit), not a
   REPL and not a script-replay runner; there is no `--save`/`run` command.
 - The multi-provider decision loop (`WEBLENS_LLM_PROVIDER`: openai, ollama,

@@ -98,8 +98,12 @@ The `native` static engine, `devtools` owned live engine, `cdp` attach backend,
 document getter tools, opt-in `evaluate`, one-shot `weblens page` and
 multi-provider LLM wires are implemented and covered by tests; the raw
 native-vs-devtools-vs-Chromium comparison is in
-`benchmarks/results/2026-12-27_engine_benchmark.json`. Remaining items, in
-priority order:
+`benchmarks/results/2026-12-27_engine_benchmark.json`. Scraping parity with
+Blood's views is implemented too: `browser_markdown` (`weblens page --view
+markdown`), CSV tables with span expansion, selector-scoped links/HTML/tables,
+richer metadata (icons, feeds, dates, JSON-LD, schema.org microdata) and a
+nested/mapping extraction schema with `all`/`list`, regex substitution and
+Markdown fields. Remaining items, in priority order:
 
 - **Multi-tab / iframe / upload / download tools.** Sessions own one page and
   one isolated context today. Add only with the same lease/approval/allowlist
@@ -115,6 +119,11 @@ priority order:
   and the same approval/verification gates.
 - **Browser process isolation and an independent audit** (item 13 above)
   remains the top browser security item.
+- **Raw parser and speed parity (Blood gap).** WebLens still parses HTML with
+  lxml and needs a real browser for script-built DOM; Blood's own HTML5 parser,
+  JS/layout engine and self-reported ~2.1x rendered-page speed (its claim, not
+  reproduced here) are not matched and are not planned (see below). Scraping
+  helpers are best-effort structural conversions, not layout-aware rendering.
 
 ## Explicitly not planned
 

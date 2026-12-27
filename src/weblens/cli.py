@@ -1447,14 +1447,38 @@ async def _run_page(args: argparse.Namespace) -> int:
             elif view == "observe":
                 payload.update(obs.to_dict())
             elif view == "html":
-                payload["document"] = await runtime.html(tenant, sid, lease, max_chars=max_chars or 20000)
+                selector = getattr(args, "selector", None)
+                payload["document"] = await runtime.html(
+                    tenant, sid, lease, max_chars=max_chars or 20000, selector=selector
+                )
             elif view == "links":
                 limit = getattr(args, "limit", None) or 100
-                payload["document"] = await runtime.links(tenant, sid, lease, limit=max(1, min(int(limit), 500)))
+                selector = getattr(args, "selector", None)
+                payload["document"] = await runtime.links(
+                    tenant, sid, lease, limit=max(1, min(int(limit), 500)), selector=selector
+                )
             elif view == "metadata":
                 payload["document"] = await runtime.metadata(tenant, sid, lease)
             elif view == "tables":
-                payload["document"] = await runtime.tables(tenant, sid, lease)
+                selector = getattr(args, "selector", None)
+                table_format = str(getattr(args, "table_format", None) or "json")
+                payload["document"] = await runtime.tables(
+                    tenant, sid, lease, selector=selector, format=table_format
+                )
+            elif view == "markdown":
+                from .browser.markdown import MAX_OUTPUT_CHARS
+
+                budget = max_chars or 20000
+                payload["document"] = await runtime.markdown(
+                    tenant,
+                    sid,
+                    lease,
+                    selector=getattr(args, "selector", None),
+                    main_only=bool(getattr(args, "main_only", False)),
+                    links=not bool(getattr(args, "no_links", False)),
+                    images=not bool(getattr(args, "no_images", False)),
+                    max_chars=max(100, min(int(budget), MAX_OUTPUT_CHARS)),
+                )
             elif view == "forms":
                 payload["document"] = await runtime.forms(tenant, sid, lease)
             elif view == "tree":
@@ -1769,6 +1793,7 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=[
             "text",
             "observe",
+            "markdown",
             "html",
             "links",
             "metadata",
@@ -1780,6 +1805,24 @@ def _build_parser() -> argparse.ArgumentParser:
         ],
         default="text",
         help="which bounded view to print (default: text)",
+    )
+    pg.add_argument(
+        "--selector",
+        default=None,
+        help="CSS selector scoping html/links/tables/markdown views to one subtree (max 300 chars)",
+    )
+    pg.add_argument(
+        "--main-only",
+        action="store_true",
+        help="markdown view: heuristically keep the main content block when one stands out",
+    )
+    pg.add_argument("--no-links", action="store_true", help="markdown view: omit Markdown links")
+    pg.add_argument("--no-images", action="store_true", help="markdown view: omit Markdown images")
+    pg.add_argument(
+        "--table-format",
+        choices=["json", "csv"],
+        default="json",
+        help="tables view: json (default) or csv (adds CSV text)",
     )
     pg.add_argument(
         "--backend",
@@ -1798,7 +1841,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="allowed domain for the session (repeatable; default any public host)",
     )
-    pg.add_argument("--max-chars", type=int, default=None, help="character budget for text/html/tree views")
+    pg.add_argument(
+        "--max-chars", type=int, default=None, help="character budget for text/markdown/html/tree views"
+    )
     pg.add_argument("--limit", type=int, default=None, help="maximum links returned by --view links (1-500)")
     pg.add_argument(
         "--eval",

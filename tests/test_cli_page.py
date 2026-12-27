@@ -100,6 +100,7 @@ def test_page_text_view(page_env, capsys) -> None:
     [
         ("html", lambda doc: doc["html"].startswith("<!doctype")),
         ("links", lambda doc: doc["links"][0]["href"] == "https://example.com/next"),
+        ("markdown", lambda doc: doc["markdown"].startswith("# Main heading")),
         ("metadata", lambda doc: doc["title"] == "Example article"),
         ("tables", lambda doc: doc["tables"][0]["headers"] == ["Name", "Price"]),
         ("forms", lambda doc: doc["forms"] == []),
@@ -113,6 +114,41 @@ def test_page_document_views(page_env, capsys, view: str, check) -> None:
     assert code == 0, err
     assert payload["view"] == view
     assert check(payload["document"])
+
+
+def test_page_markdown_options_and_table_csv(page_env, capsys) -> None:
+    code, payload, err = _run(
+        capsys,
+        [
+            "page",
+            "https://example.com/article",
+            "--view",
+            "markdown",
+            "--selector",
+            "body",
+            "--main-only",
+            "--no-links",
+            "--no-images",
+        ],
+    )
+    assert code == 0, err
+    doc = payload["document"]
+    assert "[Next page]" not in doc["markdown"]
+    assert "Next page" in doc["markdown"]
+    assert doc["main_only"] is True
+    assert doc["selector"] == "body"
+
+    parsed = cli._build_parser().parse_args(
+        ["page", "https://example.com", "--view", "tables", "--table-format", "csv"]
+    )
+    assert parsed.table_format == "csv"
+
+    code, payload, err = _run(
+        capsys, ["page", "https://example.com/article", "--view", "tables", "--table-format", "csv"]
+    )
+    assert code == 0, err
+    assert payload["document"]["format"] == "csv"
+    assert payload["document"]["csv"].startswith("Name,Price\r\nWidget,9\r\n")
 
 
 def test_page_observe_view(page_env, capsys) -> None:

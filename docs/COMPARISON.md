@@ -152,11 +152,14 @@ WebLens column states what is in this repository and where it was measured.
 | Browser engine | Four backends behind one governed runtime: Playwright Chromium (`chromium`), attach to an operator Chrome debugging port (`cdp`), WebLens' own static HTTP+lxml reader (`native`), and WebLens' own live DevTools client (`devtools`, launches a local Chrome/Chromium/Edge over a stdlib WebSocket, no Playwright/Node) | Its own engine (JS execution, rendering, crawl); claims 26 MB binary, ~20 ms start, 933-page crawl at 27.9 MB vs 964 MB |
 | JavaScript conformance | None claimed: JavaScript is executed by Chromium or the operator's Chrome; the native engine executes none | Self-reported test262 99.39%, WPT testharness 71.01%, reftests 66.63% |
 | Automation servers | None. WebLens is a client and does not expose CDP, WebDriver or BiDi | CDP, WebDriver, BiDi, Playwright, Puppeteer and Selenium servers; claims Playwright launch 99.77% and WebDriver BiDi 99.55% |
-| MCP tool count | 4 core read-only tools; 29 browser tools in opt-in `full` profile | 24 MCP tools |
+| MCP tool count | 4 core read-only tools; 30 browser tools in opt-in `full` profile (44 tools total) | 24 MCP tools |
 | LLM integration | One bounded decision loop over six wire formats (OpenAI-compatible, Ollama, Anthropic, Gemini, Azure, Cohere); strict decision JSON; no tool-calling/streaming | Seven provider formats, REPL-driven agent, a recorded real local Qwen3-1.7B run |
 | Interactive surface | MCP tools, one-shot `weblens page`, `weblens agent` goal runner, live loopback dashboard and tray | CLI REPL, `--save`/`run` replay, `--allow-origin`, per-origin secrets |
 | Governance | Lease-bound sessions, one-use approval tickets with action hashes, `ok`/`unverified`/`blocked` verdicts, per-hop SSRF policy, tenant isolation, step/type budgets, crash journal, secret redaction, injection labels, adblock | Not an approval/lease framework based on the inspected source; origin and secret scoping are the main limits |
 | Search and research | 9 search providers with fusion, deep research, evidence spans, synthesis states, crawl2rag, apps, RAG | Browser-centric; no equivalent search/research stack observed |
+| Web scraping views | `browser_markdown` (CSS selector, `main_only` heuristic, links/images toggles, hidden-node skip, relative-URL resolution, bounded), `browser_tables` (JSON + CSV, colspan/rowspan expanded, layout tables skipped, selector scope), `browser_metadata` (icons, feeds, author, published/modified, alternates, JSON-LD, schema.org microdata), selector-scoped `browser_links`/`browser_html`, nested/mapping `browser_extract` schema with `all`/`list`, regex + `$1` substitution, number/markdown types | `markdown` (selector, main-only, no-links/no-images), `links` (internal flag), `metadata` (microdata, JSON-LD, icons, feeds, alternates), `tables` (JSON + CSV with spans), nested selector-schema `extract` |
+| Raw parser / rendering parity | lxml HTML parsing of the active engine's HTML; live JS-rendered DOM comes from Chromium, the operator's Chrome (`cdp`) or WebLens' own DevTools client (`devtools`); `native` is static only. No own HTML5 parser conformance suite | Own HTML5 parser (html5lib tests), own JS and layout engines; self-reported ~2.1x faster rendered pages/s than headless Chromium and a 26 MB binary |
+| Web-scraping verdict | Better when scraping must be **governed and composed**: search → fetch/crawl → extract → evidence spans → token budgets, SSRF/egress policy, robots and allowlist checks, secret redaction, leases/approvals, challenge stops, four engines with one artefact shape, CSV/Markdown/metadata/structured output | Better for **raw scraping breadth and speed**: rendered extraction without a browser process, full HTML5 parser fidelity (html5lib-style tests), own JS/layout engine. Its speed/benchmark numbers are its own claims and were not reproduced here |
 | Ad/tracker filter | 94,572 local host entries, best-effort, lists never fetched at runtime | Not directly compared |
 | Tests and coverage | 2,180+ tests, 91.94% coverage in the published export | Own test suite; not re-run here |
 
@@ -172,14 +175,36 @@ What WebLens took from the comparison:
   `browser_structured_data`, `browser_cookies`), screenshots/PDF, and an
   opt-in, approval-gated `evaluate` (off by default).
 - Tooling: the one-shot `weblens page` command and multi-provider LLM wires.
+- Scraping parity: a dedicated `browser_markdown` view (`weblens page --view
+  markdown`), CSV table export with span expansion, selector-scoped
+  links/HTML/tables, richer metadata (icons, feeds, dates, JSON-LD,
+  microdata), and a nested/mapping extraction schema with `all`/`list`,
+  regex replacement and Markdown fields.
 - Proof: `benchmarks/engine_benchmark.py` records raw
   native-vs-devtools-vs-Chromium numbers, including the JavaScript page where
   the native engine honestly fails to see script-rendered text.
 
+On the narrow question "who scrapes better?": Blood is the stronger raw
+scraper and renderer - it owns its HTML5 parser, JavaScript and layout engines
+and can extract rendered pages without spawning a browser, and it exposes
+dedicated markdown/links/metadata/tables/extract views with a compact binary.
+WebLens is the stronger governed scraping pipeline: its scraping views sit
+behind the same leases, approvals, SSRF/egress checks, challenge stops,
+redaction and budgets as the rest of the browser runtime, and it composes with
+search, crawl, research, evidence spans and token budgeting. WebLens now
+matches the scraping view shapes (Markdown toggles, CSV, microdata/icons/
+feeds, nested schemas) while still reading HTML with lxml and relying on a real
+browser (or `native` for static pages) for JavaScript-rendered DOM.
+
 What WebLens still does **not** match (and does not claim to):
 
 - No from-scratch JavaScript engine, no layout engine, no test262/WPT/reftest
-  conformance.
+  conformance; no independently verified HTML5 parser conformance suite.
+- No browser-free rendered-DOM scraping: `native` reads server HTML only, so
+  script-built content needs `chromium`, `cdp` or `devtools`.
+- Markdown/table/metadata helpers are best-effort structural conversions, not
+  layout-aware rendering (no computed-style hidden detection, no shadow DOM
+  traversal, heuristics for main content).
 - No CDP/WebDriver/BiDi server, no Puppeteer/Selenium/Playwright-server
   compatibility layer.
 - No REPL or `--save`/`run` script replay; `weblens page` is a one-shot read.

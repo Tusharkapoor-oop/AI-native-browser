@@ -58,6 +58,7 @@ BROWSER_TOOLS = {
     "browser_extract",
     "browser_html",
     "browser_links",
+    "browser_markdown",
     "browser_metadata",
     "browser_tables",
     "browser_forms",

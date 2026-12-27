@@ -71,6 +71,7 @@ from .engine import (
 )
 from .extract import ExtractionSchemaError, parse_schema, schema_summary
 from .journal import TaskJournal
+from .markdown import MarkdownError, html_to_markdown
 from .pagemeta import (
     extract_forms,
     extract_jsonld,
@@ -78,6 +79,8 @@ from .pagemeta import (
     extract_metadata,
     extract_tables,
     page_tree,
+    select_html,
+    tables_to_csv,
 )
 from .redaction import REDACTED, is_secret_element, redact_url
 
@@ -1756,16 +1759,22 @@ class BrowserRuntime:
         max_chars: int,
         summary: str,
         record: bool = True,
+        read_limit: int | None = None,
     ) -> tuple[_Session, str, PageObservation, dict[str, Any]]:
         """Resolve a session and return (session, html, observation, info).
 
         Shared by the read-only document views (html, links, metadata, tables,
-        forms, tree, structured data). Every one of them gets the same landing
-        and challenge checks as ``observe``: a bot wall yields ``blocked`` and
-        never hands back its HTML as if it were the page the caller asked for.
+        forms, tree, structured data, markdown). Every one of them gets the same
+        landing and challenge checks as ``observe``: a bot wall yields ``blocked``
+        and never hands back its HTML as if it were the page the caller asked
+        for. ``read_limit`` raises the HTML input bound (up to 2M chars) for
+        derived views while keeping the public ``max_chars`` validation.
         """
         if not isinstance(max_chars, int) or isinstance(max_chars, bool) or not (200 <= max_chars <= 200_000):
             raise BrowserActionRejected("max_chars must be an integer in 200..200000", code=None)
+        limit_chars = read_limit if read_limit is not None else max_chars
+        if not isinstance(limit_chars, int) or isinstance(limit_chars, bool) or not (200 <= limit_chars <= 2_000_000):
+            raise BrowserActionRejected("read_limit must be an integer in 200..2000000", code=None)
         session = await self._resolve(tenant, session_id, lease)
         async with session.lock:
             if session.closed:
@@ -1805,16 +1814,16 @@ class BrowserRuntime:
                     summary=f"{summary} {len(html)} chars from {annotated.title or annotated.url or '(untitled)'}",
                     chars=len(html),
                 )
-            if len(html) > max_chars:
+            if len(html) > limit_chars:
                 info = {
                     "status": "ok",
                     "url": annotated.url,
                     "title": annotated.title,
                     "truncated": True,
-                    "chars": max_chars,
+                    "chars": limit_chars,
                     "total_chars": len(html),
                 }
-                html = html[:max_chars]
+                html = html[:limit_chars]
             else:
                 info = {
                     "status": "ok",
@@ -1833,25 +1842,72 @@ class BrowserRuntime:
         fallback = getattr(session.page, "html", "")
         return fallback if isinstance(fallback, str) else ""
 
-    async def html(self, tenant: str, session_id: str, lease: str, *, max_chars: int = 20000) -> dict[str, Any]:
+    async def html(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        *,
+        max_chars: int = 20000,
+        selector: str | None = None,
+    ) -> dict[str, Any]:
         """Sanitised HTML source of the live document (bounded, challenge-checked)."""
+        scoped_selector = str(selector).strip() if selector is not None else ""
         _session, html, _annotated, info = await self._read_document(
-            tenant, session_id, lease, max_chars=max_chars, summary="html"
+            tenant,
+            session_id,
+            lease,
+            max_chars=max_chars,
+            summary="html",
+            read_limit=200_000 if scoped_selector else None,
         )
         if info.get("status") == "blocked":
             return {**info, "html": ""}
+        if scoped_selector:
+            try:
+                scoped = select_html(html, scoped_selector, max_chars=max_chars)
+            except ValueError as exc:
+                raise BrowserActionRejected(str(exc), code=None) from exc
+            warnings = list(scoped.get("warnings") or ())
+            source_truncated = bool(info.get("truncated"))
+            if source_truncated:
+                warnings.append("source_truncated")
+            return {
+                "status": "ok",
+                "url": info.get("url", ""),
+                "title": info.get("title", ""),
+                "html": scoped["html"],
+                "chars": scoped["chars"],
+                "total_chars": scoped["total_chars"],
+                "truncated": bool(scoped["truncated"] or source_truncated),
+                "selector": scoped_selector,
+                "source_chars": info.get("chars", 0),
+                "source_total_chars": info.get("total_chars", 0),
+                "source_truncated": source_truncated,
+                "warnings": warnings,
+            }
         return {**info, "html": html}
 
     async def links(
-        self, tenant: str, session_id: str, lease: str, *, limit: int = 100, max_chars: int = 200_000
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        *,
+        limit: int = 100,
+        max_chars: int = 200_000,
+        selector: str | None = None,
     ) -> dict[str, Any]:
         """Outbound/inbound http(s) links in document order."""
         _session, html, annotated, info = await self._read_document(
             tenant, session_id, lease, max_chars=max_chars, summary="links"
         )
         if info.get("status") == "blocked":
-            return {**info, "links": [], "count": 0, "truncated": False}
-        result = extract_links(html, str(annotated.url or ""), limit=limit)
+            return {**info, "links": [], "count": 0, "truncated": False, "selector": selector or ""}
+        try:
+            result = extract_links(html, str(annotated.url or ""), limit=limit, selector=selector)
+        except ValueError as exc:
+            raise BrowserActionRejected(str(exc), code=None) from exc
         return {**info, **result}
 
     async def metadata(self, tenant: str, session_id: str, lease: str) -> dict[str, Any]:
@@ -1865,18 +1921,89 @@ class BrowserRuntime:
         return {**info, **result}
 
     async def tables(
-        self, tenant: str, session_id: str, lease: str, *, max_tables: int = 20, max_rows: int = 200
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        *,
+        max_tables: int = 20,
+        max_rows: int = 200,
+        selector: str | None = None,
+        format: str = "json",
     ) -> dict[str, Any]:
         """HTML tables as headers and rows of text cells, bounded."""
+        fmt = str(format or "json").strip().lower()
+        if fmt not in {"json", "csv"}:
+            raise BrowserActionRejected("format must be 'json' or 'csv'", code=None)
         _session, html, annotated, info = await self._read_document(
             tenant, session_id, lease, max_chars=200_000, summary="tables"
         )
         if info.get("status") == "blocked":
-            return {**info, "tables": [], "count": 0, "truncated": False}
+            return {**info, "tables": [], "count": 0, "truncated": False, "selector": selector or ""}
         cap_tables = max(1, min(int(max_tables or 20), 50))
         cap_rows = max(1, min(int(max_rows or 200), 1000))
-        result = extract_tables(html, max_tables=cap_tables, max_rows=cap_rows)
-        return {**info, **result}
+        try:
+            result = extract_tables(html, max_tables=cap_tables, max_rows=cap_rows, selector=selector)
+        except ValueError as exc:
+            raise BrowserActionRejected(str(exc), code=None) from exc
+        payload: dict[str, Any] = {**info, **result, "format": fmt}
+        if fmt == "csv":
+            csv_text, csv_truncated = tables_to_csv(result["tables"])
+            payload["csv"] = csv_text
+            payload["csv_truncated"] = csv_truncated
+        return payload
+
+    async def markdown(
+        self,
+        tenant: str,
+        session_id: str,
+        lease: str,
+        *,
+        selector: str | None = None,
+        main_only: bool = False,
+        links: bool = True,
+        images: bool = True,
+        max_chars: int = 20000,
+    ) -> dict[str, Any]:
+        """Render the live document (or a CSS subtree) as bounded Markdown."""
+        if not isinstance(max_chars, int) or isinstance(max_chars, bool) or not (100 <= max_chars <= 200_000):
+            raise BrowserActionRejected("max_chars must be an integer in 100..200000", code=None)
+        _session, html, annotated, info = await self._read_document(
+            tenant,
+            session_id,
+            lease,
+            max_chars=20000,
+            read_limit=2_000_000,
+            summary="markdown",
+        )
+        if info.get("status") == "blocked":
+            return {**info, "markdown": "", "chars": 0}
+        try:
+            result = html_to_markdown(
+                html,
+                str(annotated.url or ""),
+                selector=selector,
+                main_only=main_only,
+                links=links,
+                images=images,
+                max_chars=max_chars,
+            )
+        except MarkdownError as exc:
+            raise BrowserActionRejected(str(exc), code=None) from exc
+        source_truncated = bool(info.get("truncated"))
+        warnings = list(result.get("warnings") or ())
+        if source_truncated:
+            warnings.append("source_truncated")
+        return {
+            "status": "ok",
+            "url": annotated.url,
+            "title": annotated.title,
+            **result,
+            "warnings": warnings,
+            "source_chars": info.get("chars", 0),
+            "source_total_chars": info.get("total_chars", 0),
+            "source_truncated": source_truncated,
+        }
 
     async def forms(self, tenant: str, session_id: str, lease: str) -> dict[str, Any]:
         """Form structure: action, method, field names/types/options; never values."""

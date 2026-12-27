@@ -112,10 +112,13 @@ offset/limit paging) -> browser_action_prepare -> approval ->
 browser_action_execute. browser_act runs a read-only action in one call and
 still returns waiting_approval for gated ones; browser_find, browser_wait and
 browser_extract are read-only helpers (browser_extract applies a declarative
-CSS schema). Read-only document getters: browser_metadata, browser_links,
-browser_tables, browser_forms (never values), browser_tree,
-browser_structured_data (JSON-LD), browser_html, browser_cookies (values
-redacted); browser_screenshot and browser_pdf need a renderer. browser_evaluate
+CSS schema; nested/mapping fields, `all` and regex replacement are supported).
+Read-only document getters: browser_metadata (icons/feeds/dates/JSON-LD/
+microdata), browser_links, browser_markdown (selector, main_only, links/images
+toggles), browser_tables (JSON or CSV, spans expanded), browser_forms (never
+values), browser_tree, browser_structured_data (JSON-LD), browser_html
+(optional selector), browser_cookies (values redacted); browser_screenshot and
+browser_pdf need a renderer. browser_evaluate
 runs page JavaScript only when WEBLENS_BROWSER_EVALUATE_ENABLED=true and is
 approval-gated like clicks. WEBLENS_BROWSER_BACKEND selects chromium (default),
 native (static, no JavaScript/Playwright), devtools (WebLens' own live engine
@@ -200,8 +203,8 @@ disk, and no page HTML or lease is shown in the feed.
 - Page-context JavaScript (`browser_evaluate`, `browser_act(kind='evaluate')`,
   `weblens page --eval`) is disabled unless `WEBLENS_BROWSER_EVALUATE_ENABLED=true`
   and is approval-gated even then; read-only getter tools (`browser_metadata`,
-  `browser_links`, `browser_tables`, `browser_forms`, `browser_tree`,
-  `browser_structured_data`) exist so a model rarely needs it.
+  `browser_links`, `browser_markdown`, `browser_tables`, `browser_forms`,
+  `browser_tree`, `browser_structured_data`) exist so a model rarely needs it.
 - The browser tools exist only in `--profile full` with
   `WEBLENS_BROWSER_AGENT_ENABLED=true`; the default `core` profile keeps the
   four read-only tools. If Playwright or Chromium is missing, `weblens setup`

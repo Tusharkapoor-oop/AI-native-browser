@@ -51,12 +51,14 @@ INSTRUCTIONS = (
     "browser_action_prepare -> approval -> browser_action_execute. browser_act runs a read-only action "
     "in one call and still returns waiting_approval for gated ones; browser_find, browser_wait and "
     "browser_extract are read-only helpers (browser_extract applies a declarative CSS schema). "
-    "Read-only document getters: browser_metadata (title/description/canonical/OpenGraph), "
-    "browser_links, browser_tables, browser_forms (field names/types/labels, never values), "
-    "browser_tree, browser_structured_data (JSON-LD), browser_html and browser_cookies (values "
-    "redacted); browser_screenshot and browser_pdf return base64 PNG/PDF when the engine has a "
-    "renderer. browser_evaluate runs page JavaScript only when WEBLENS_BROWSER_EVALUATE_ENABLED=true "
-    "and is approval-gated like clicks. WEBLENS_BROWSER_BACKEND selects chromium (default), native "
+    "Read-only document getters: browser_metadata (title/description/canonical/icons/feeds/dates/"
+    "OpenGraph/JSON-LD/microdata), browser_links, browser_markdown (selector, main_only, links/images "
+    "toggles), browser_tables (JSON or CSV; colspan/rowspan expanded), browser_forms (field "
+    "names/types/labels, never values), browser_tree, browser_structured_data (JSON-LD), browser_html "
+    "(optional selector) and browser_cookies (values redacted); browser_screenshot and browser_pdf "
+    "return base64 PNG/PDF when the engine has a renderer. browser_evaluate runs page JavaScript "
+    "only when WEBLENS_BROWSER_EVALUATE_ENABLED=true and is approval-gated like clicks. "
+    "WEBLENS_BROWSER_BACKEND selects chromium (default), native "
     "(static, no JavaScript/Playwright), devtools (WebLens' own live engine over a local "
     "Chrome/Chromium/Edge, no Playwright/Node) or cdp (loopback Chrome debugging port). "
     "For an unattended goal where WebLens itself proposes each step from the model configured by "
@@ -822,8 +824,11 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         name="browser_extract",
         description=(
             "Extract structured records from the current page with a declarative CSS schema. Each field: "
-            "{name, selector, attr?, all?, type?, absolute?, regex?, group?, replace?, limit?}. Optional "
-            "container selector and multiple=true produce one record per container match."
+            "{name, selector, attr?, all?/list?, type? (text|html|outer_html|markdown|number), absolute?, "
+            "regex?, group?, replace?, limit?, fields?}. Fields may be a list or a name-to-spec mapping; a "
+            "field with nested fields? returns a record, or an array of records with all=true (selector on "
+            "the field selects the repeated item). Optional container selector (or selector=) and "
+            "multiple=true produce one record per container match."
         ),
         annotations=READ_ONLY,
         structured_output=False,
@@ -832,11 +837,12 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         session_id: Annotated[str, Field(description="Session id")],
         lease: Annotated[str, Field(description="Session lease")],
         fields: Annotated[
-            list[dict[str, Any]],
+            list[dict[str, Any]] | dict[str, Any],
             Field(
                 description=(
-                    "Fields to extract. Example: "
-                    '{"name":"price","selector":".price","type":"number"}'
+                    "Fields to extract, as a list or a name-to-spec mapping. Example: "
+                    '{"price":{"selector":".price","type":"number"},"items":{"selector":"li",'
+                    '"all":true,"fields":{"name":"a","href":{"selector":"a","attr":"href"}}}}'
                 )
             ),
         ],
@@ -859,7 +865,10 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
 
     @server.tool(
         name="browser_html",
-        description="Return the live document's HTML source (bounded, challenge-checked).",
+        description=(
+            "Return the live document's HTML source (bounded, challenge-checked). With selector, return "
+            "only the outer HTML of the first CSS match."
+        ),
         annotations=READ_ONLY,
         structured_output=False,
     )
@@ -867,12 +876,20 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         session_id: Annotated[str, Field(description="Session id")],
         lease: Annotated[str, Field(description="Session lease")],
         max_chars: Annotated[int, Field(ge=200, le=200000, description="Maximum HTML characters returned")] = 20000,
+        selector: Annotated[
+            str | None, Field(max_length=300, description="Optional CSS selector for a single subtree")
+        ] = None,
     ) -> str:
-        return await _browser_json(runtime.html(current_tenant.get(), session_id, lease, max_chars=max_chars))
+        return await _browser_json(
+            runtime.html(current_tenant.get(), session_id, lease, max_chars=max_chars, selector=selector)
+        )
 
     @server.tool(
         name="browser_links",
-        description="List the http(s) links on the current page with text, target, rel and internal/external flag.",
+        description=(
+            "List the http(s) links on the current page with text, target, rel and internal/external flag "
+            "(de-duplicated by URL; optional CSS selector scopes the search)."
+        ),
         annotations=READ_ONLY,
         structured_output=False,
     )
@@ -880,12 +897,57 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         session_id: Annotated[str, Field(description="Session id")],
         lease: Annotated[str, Field(description="Session lease")],
         limit: Annotated[int, Field(ge=1, le=500, description="Maximum links")] = 100,
+        selector: Annotated[str | None, Field(max_length=300, description="Optional CSS selector scope")] = None,
     ) -> str:
-        return await _browser_json(runtime.links(current_tenant.get(), session_id, lease, limit=limit))
+        return await _browser_json(
+            runtime.links(current_tenant.get(), session_id, lease, limit=limit, selector=selector)
+        )
+
+    @server.tool(
+        name="browser_markdown",
+        description=(
+            "Render the current page (or a CSS subtree) as Markdown: headings, paragraphs, lists, links, "
+            "images, tables, code blocks and quotes. Hidden nodes are skipped; links/images resolve against "
+            "the page URL and non-http(s) targets are dropped. Options: selector, main_only content "
+            "heuristic, links/images toggles, max_chars. Bounded and challenge-checked like the other "
+            "document views."
+        ),
+        annotations=READ_ONLY,
+        structured_output=False,
+    )
+    async def browser_markdown(
+        session_id: Annotated[str, Field(description="Session id")],
+        lease: Annotated[str, Field(description="Session lease")],
+        selector: Annotated[
+            str | None, Field(max_length=300, description="Optional CSS selector; defaults to the body")
+        ] = None,
+        main_only: Annotated[
+            bool, Field(description="Heuristically keep the main content block when one stands out")
+        ] = False,
+        links: Annotated[bool, Field(description="Render anchors as Markdown links")] = True,
+        images: Annotated[bool, Field(description="Render images as Markdown images")] = True,
+        max_chars: Annotated[int, Field(ge=100, le=200000, description="Maximum Markdown characters")] = 20000,
+    ) -> str:
+        return await _browser_json(
+            runtime.markdown(
+                current_tenant.get(),
+                session_id,
+                lease,
+                selector=selector,
+                main_only=main_only,
+                links=links,
+                images=images,
+                max_chars=max_chars,
+            )
+        )
 
     @server.tool(
         name="browser_metadata",
-        description="Page metadata: title, description, canonical URL, OpenGraph/Twitter tags, headings and counts.",
+        description=(
+            "Page metadata: title, description, canonical URL, favicon/icons, feeds, author, published/"
+            "modified dates, language, robots, OpenGraph/Twitter tags, alternates, JSON-LD, microdata, "
+            "headings and counts."
+        ),
         annotations=READ_ONLY,
         structured_output=False,
     )
@@ -897,7 +959,12 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
 
     @server.tool(
         name="browser_tables",
-        description="Extract HTML tables from the current page as headers and rows of text cells (bounded).",
+        description=(
+            "Extract HTML tables from the current page as headers and rows of text cells (bounded). "
+            "colspan pads with empty cells and rowspan repeats the cell value; layout tables "
+            "(role=presentation/none) are skipped. format=csv also returns CSV text; selector scopes "
+            "extraction to a CSS match."
+        ),
         annotations=READ_ONLY,
         structured_output=False,
     )
@@ -906,9 +973,21 @@ def _install_browser_tools(server: MCPServer, service: WebLens, *, allow_statefu
         lease: Annotated[str, Field(description="Session lease")],
         max_tables: Annotated[int, Field(ge=1, le=50, description="Maximum tables")] = 20,
         max_rows: Annotated[int, Field(ge=1, le=1000, description="Maximum rows per table")] = 200,
+        selector: Annotated[str | None, Field(max_length=300, description="Optional CSS selector scope")] = None,
+        format: Annotated[
+            str, Field(pattern="^(json|csv)$", description="json (default) or csv (adds csv text)")
+        ] = "json",
     ) -> str:
         return await _browser_json(
-            runtime.tables(current_tenant.get(), session_id, lease, max_tables=max_tables, max_rows=max_rows)
+            runtime.tables(
+                current_tenant.get(),
+                session_id,
+                lease,
+                max_tables=max_tables,
+                max_rows=max_rows,
+                selector=selector,
+                format=format,
+            )
         )
 
     @server.tool(

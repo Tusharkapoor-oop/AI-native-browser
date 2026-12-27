@@ -308,7 +308,7 @@ stateful tools. A default install keeps its four read-only `core` tools.
 | `browser_act` | One-call action: read-only kinds (`scroll`, `hover`, `wait`, `back`, `forward`, `reload`, `read`) execute immediately; sensitive, consequential or verified actions return `waiting_approval` with the same ticket as prepare. |
 | `browser_find` | Search the current page for a phrase (`limit` 1-50): bounded text snippets plus matching element `ref`s. |
 | `browser_wait` | Poll the current page until `text_contains`, `url_contains` or `selector_present` matches (0-30 s); returns `ok`, `timeout` or `blocked`. |
-| `browser_extract` | Apply a declarative CSS extraction schema and return structured records. |
+| `browser_extract` | Apply a declarative CSS extraction schema (nested/mapping fields, `all`/`list`, regex replace) and return structured records. |
 
 ### Read-only document views and optional capabilities
 
@@ -318,10 +318,11 @@ artefact shape; a tool whose capability the active engine lacks returns
 
 | Tool | Purpose |
 |---|---|
-| `browser_html` | Current document HTML (bounded). |
-| `browser_links` | Links with text, href and rel (`limit` bounded). |
-| `browser_metadata` | Title, description, canonical, language and meta tags. |
-| `browser_tables` | Tables with header/rows. |
+| `browser_html` | Current document HTML (bounded); `selector` returns the outer HTML of the first CSS match. |
+| `browser_links` | Links with text, href, rel and internal flag (`limit` bounded); `selector` scopes the search. |
+| `browser_markdown` | Deterministic Markdown (`selector`, `main_only`, `links`/`images` toggles); hidden nodes skipped, relative links resolved to http(s). |
+| `browser_metadata` | Title, description, canonical, favicon/icons, feeds, author, published/modified dates, language, robots, OpenGraph/Twitter, alternates, JSON-LD and schema.org microdata. |
+| `browser_tables` | Tables with headers/rows; `colspan`/`rowspan` expanded, layout tables skipped, `format="csv"` adds CSV text, `selector` scopes extraction. |
 | `browser_forms` | Form fields: names, types and labels, never values. |
 | `browser_tree` | Lightweight document outline (headings/landmarks/interactive). |
 | `browser_structured_data` | JSON-LD blocks. |
@@ -338,12 +339,17 @@ beacons or animations cannot stall a run.
 `browser_extract` takes an optional `container` CSS selector, `multiple=true`
 for one record per container match, an optional `limit` (1-200), and `fields`
 such as `{name, selector, attr, all, type, absolute, regex, group, replace,
-limit}` (max 40 fields, 20,000 characters per value). Extraction is read-only:
-the schema is validated before the page is touched, a malformed schema returns
-`browser_action_rejected`, a challenge page returns `status: "blocked"` without
-evaluating it, secret fields come back as `[REDACTED]`, and the usual allowlist
-and egress checks apply. It does not infer a schema from the page. Full schema
-details are in [`docs/BROWSER.md`](docs/BROWSER.md#structured-extraction).
+limit}` (max 40 fields per level, 24 nesting levels, 20,000 characters per
+value). `fields` may also be a name-to-spec mapping, a field may carry nested
+`fields` to return a record or, with `all: true`, an array of records, `list`
+aliases `all`, `type: "markdown"` shares the `browser_markdown` renderer, and a
+string `replace` substitutes every regex match with `$1`-style capture
+references. Extraction is read-only: the schema is validated before the page is
+touched, a malformed schema returns `browser_action_rejected`, a challenge page
+returns `status: "blocked"` without evaluating it, secret fields come back as
+`[REDACTED]`, and the usual allowlist and egress checks apply. It does not
+infer a schema from the page. Full schema details are in
+[`docs/BROWSER.md`](docs/BROWSER.md#structured-extraction).
 
 ### Whole tasks in the background
 
@@ -769,10 +775,12 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
   read-only document getter tools (`browser_html`, `browser_links`,
   `browser_metadata`, `browser_tables`, `browser_forms`, `browser_tree`,
   `browser_structured_data`, `browser_cookies`, `browser_screenshot`,
-  `browser_pdf`), opt-in approval-gated `browser_evaluate`, the one-shot
-  `weblens page` CLI read, multi-provider LLM wires (`openai`, `azure`,
-  `anthropic`, `gemini`, `ollama`, `cohere`) and the engine benchmark are also
-  included.
+  `browser_pdf`), scraping views (`browser_markdown`, CSV tables with span
+  expansion, selector-scoped links/HTML/tables, richer metadata with
+  JSON-LD/microdata/icons/feeds, nested/mapping `browser_extract` schemas),
+  opt-in approval-gated `browser_evaluate`, the one-shot `weblens page` CLI
+  read, multi-provider LLM wires (`openai`, `azure`, `anthropic`, `gemini`,
+  `ollama`, `cohere`) and the engine benchmark are also included.
 - `weblens doctor` reports a `browser_readiness` block (status, missing
   dependencies with install hints, journal/temp-dir writability, dashboard
   mountability) without launching a browser or creating directories, plus an
@@ -781,8 +789,10 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
   userinfo, queries and fragments are stripped, so a token pasted into a URL
   never appears in diagnostics.
 - **Structured extraction is declarative and bounded.** `browser_extract` reads
-  the rendered DOM with a supplied CSS schema (max 40 fields, 200 records,
-  20,000 characters per value); it does not infer a schema from the page.
+  the rendered DOM with a supplied CSS schema (nested/mapping `fields`, `all`/
+  `list`, regex `replace`, max 40 fields per level, 24 nesting levels, 200
+  records, 20,000 characters per value); it does not infer a schema from the
+  page.
   Fields matching secret patterns come back as `[REDACTED]`, and challenge
   pages return `blocked` without running the schema.
 - Background goals from `browser_goal_run` still take an explicit ordered step
