@@ -94,6 +94,17 @@ class ProviderError(WebLensError):
     code = ErrCode.PROVIDER
 
 
+class ProviderReplyError(ProviderError):
+    """A model-provider failure whose message is a fixed, safe reason.
+
+    The browser decision adapter raises this (still a :class:`ProviderError`)
+    for malformed replies and HTTP failures. Its message is a template built
+    by this package - never model output, page text or credentials - so the
+    decision loop may repeat it in its summary. Any other ``ProviderError``
+    keeps only its type name there.
+    """
+
+
 # --- agent browser -------------------------------------------------------------
 # These are the only errors the browser runtime raises. Every one of them maps to
 # a stable MCP error code so a caller can branch on failure without parsing text.

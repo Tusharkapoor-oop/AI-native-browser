@@ -9,6 +9,7 @@ click proposals at the approval gate.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +99,37 @@ def test_parse_plain_and_fenced_json() -> None:
     assert in_prose.kind == "hover"
 
 
+def test_parse_object_surrounded_by_prose_or_after_a_preamble_object() -> None:
+    # Small local models often chatter before/after the one JSON object.
+    chatty = parse_decision_json(
+        'Sure, I will click the next link: {"kind":"click","node":"e4","description":"next"} Hope that helps!'
+    )
+    assert chatty is not None
+    assert (chatty.kind, chatty.node) == ("click", "e4")
+
+    preamble = parse_decision_json('{"note":"thinking"} then {"kind":"scroll","value":"down"}')
+    assert preamble is not None
+    assert (preamble.kind, preamble.value) == ("scroll", "down")
+
+    done = parse_decision_json('I am finished now. {"done": true, "answer": 45}')
+    assert done is None
+    assert parse_final_answer('I am finished now. {"done": true, "answer": 45}') == "45"
+
+    # Still fails closed when no object is present at all.
+    with pytest.raises(ProviderError):
+        parse_decision_json("I would click the button but I cannot produce JSON.")
+
+
+def test_system_prompt_examples_are_all_valid_json_objects() -> None:
+    from weblens.browser.providers import _SYSTEM_PROMPT
+
+    tokens = re.findall(r"\{[^{}]*\}", _SYSTEM_PROMPT)
+    assert len(tokens) >= 10
+    for token in tokens:
+        assert isinstance(json.loads(token), dict), token
+    assert "|" not in _SYSTEM_PROMPT  # no pseudo-union such as "back"|"forward"
+
+
 def test_parse_done_and_unwrapped_decision() -> None:
     assert parse_decision_json('{"done": true}') is None
     assert parse_decision_json('{"done": false, "kind": "back"}') is not None
@@ -111,7 +143,11 @@ def test_parse_final_answer_only_on_done() -> None:
     assert parse_final_answer('{"done": true, "value": "$45"}') == "$45"
     assert parse_final_answer('{"done": true}') == ""
     assert parse_final_answer('{"kind":"click","node":"e1","answer":"not done"}') == ""
-    assert parse_final_answer('{"done": true, "answer": 5}') == ""
+    # Numeric answers are common from weak local models and are stringified.
+    assert parse_final_answer('{"done": true, "answer": 5}') == "5"
+    assert parse_final_answer('{"done": true, "value": 4.5}') == "4.5"
+    assert parse_final_answer('{"done": true, "answer": true}') == ""
+    assert parse_final_answer('{"done": true, "answer": ["5"]}') == ""
     assert parse_final_answer("not json") == ""
     assert parse_final_answer("") == ""
     assert parse_final_answer(None) == ""  # type: ignore[arg-type]

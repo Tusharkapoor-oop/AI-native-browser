@@ -9,9 +9,12 @@ export tree because the sandboxed `.tmp-browser-export` location denies director
 creation to the venv Python. Rows marked *carried over* were recorded on the
 prior revision and were not re-run after the declarative extraction, settle
 probe, one-call helper, `weblens setup`, text prompt format / `answer` capture,
-resumed-loop `last_action` and final fix-pass changes (decision-loop `stalled`
+resumed-loop `last_action`, final fix-pass changes (decision-loop `stalled`
 repeated-step guard, `llm` doctor block with credential-free URL reporting, and
-docs claim corrections). CI (`.github/workflows/ci.yml`) runs the same gates
+docs claim corrections), and a second weak-spot pass (interactive approval and
+resume in `weblens agent`, provider failure reasons surfaced through
+`ProviderReplyError`, prose-wrapped decision JSON and numeric answers accepted,
+valid-JSON action examples in the system prompt). CI (`.github/workflows/ci.yml`) runs the same gates
 on ubuntu/windows × Python 3.11/3.13, plus a real-Chromium job and a wheel build +
 fresh-install smoke job.
 
@@ -22,8 +25,8 @@ fresh-install smoke job.
 | Lint | `ruff check --no-cache src tests benchmarks` | pass, 0 findings (re-run at this revision) |
 | Types | `mypy src/weblens`; `pyright src` | pass, 0 issues in 92 source files; pyright 0 errors, 0 warnings (re-run at this revision) |
 | Static security | `py -3.13 -m bandit -r src/weblens -ll -q` (Python 3.13.15, Bandit 1.9.4; the project's Python 3.14 venv hangs at Bandit import, see limitations) | pass, 0 medium+ findings, exit 0 (warnings only) - re-run at this revision |
-| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider` | 2182 collected: in a writable copy of the export on Python 3.14 → 2160 passed, 22 skipped, 145 warnings in 131.86s, exit 0, re-run at this revision after the `stalled` guard and `llm` doctor changes (previous revision: 2180 collected, 2158 passed, 22 skipped) (warnings are mostly sqlite `ResourceWarning`s raised inside third-party/pydantic code; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
-| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term --cov-fail-under=90 --no-header -p no:cacheprovider` | pass on Python 3.14 in a writable copy of the export at this revision: **91.93%** (17,383 statements, 1,402 missing), exit 0 (previous revision: 91.96% / 91.94%) |
+| Offline tests | `pytest tests -q -o addopts="" --timeout=120 -p no:cacheprovider --cov=weblens --cov-report=term-missing` | 2189 collected: in a writable copy of the export on Python 3.14 → 2167 passed, 22 skipped, 149 warnings in 182.01s (includes coverage instrumentation), exit 0, re-run at this revision after the second weak-spot pass (previous revision: 2182 collected, 2160 passed, 22 skipped, 145 warnings in 131.86s without coverage) (warnings are mostly sqlite `ResourceWarning`s raised inside third-party/pydantic code; skips are live-Chromium tests plus optional-dependency/platform guards; the 99 collected canonical-only mirror-drift tests are not shipped). The read-only `.tmp-browser-export` location denies directory creation to the venv Python, so `test_quality_benchmark_gates` cannot create `tests/benchmarks/.bench_cache` there; it passes in the writable copy |
+| Coverage gate | `pytest tests --timeout=120 --cov=weblens --cov-report=term-missing --cov-fail-under=90 -p no:cacheprovider` | pass on Python 3.14 in a writable copy of the export at this revision: **91.94%** (17,473 statements, 1,409 missing), exit 0 (previous revision: 91.93%, 17,383 statements, 1,402 missing) |
 | Live Chromium | `WEBLENS_LIVE_BROWSER=1 pytest tests/test_browser_optional.py tests/test_browser_live_security.py tests/test_browser_hostile_live.py tests/test_browser_adblock_live.py tests/test_browser_dashboard_live.py -o addopts=""` | 20 passed, 2 warnings in 65.71s in real headless Chromium (Playwright 1.65.3, Python 3.14 project venv), re-run at this revision with the settle probe active, including all six adblock live tests (blocking + cosmetic exceptions, strict-CSP dynamic nodes, challenge reporting, `$generichide` and `$specifichide` toggles, popup abort + close) and the real-dashboard UI flow. A clean rerun with no leftover browser processes passed all 20 as well (19 + `test_browser_optional.py`, exit 0; one earlier run had a timing failure in `test_expired_approval_is_refused_in_the_real_browser` that passed in isolation and in this clean rerun) |
 | Packaging | `uv build` (hatchling) in a clean writable copy of the export | `ai_native_browser-0.3.0.tar.gz` (248 files, 1,775,219 bytes) + `ai_native_browser-0.3.0-py3-none-any.whl` (103 entries, 1,423,705 bytes) |
 | Fresh install | `uv venv --python 3.13` + `uv pip install <wheel>` in a writable temp dir | import ok, `weblens --version` → `weblens 0.3.0`; `weblens setup --help` documents the one-command setup; `weblens skills` lists 19 skills (`--category browser --json` → 15); `weblens skills browser_extract_structured_data` names `browser_find`, `browser_wait`, `browser_extract`, `browser_act` and `[REDACTED]`; `browser_agent_goal` names the model `answer` and `WEBLENS_LLM_PROMPT_FORMAT`; `OpenAICompatibleProvider().prompt_format` defaults to `text` and `from_env` reads `WEBLENS_LLM_PROMPT_FORMAT=json`; `parse_final_answer('{"done": true, "answer": "$45"}')` → `$45`; `weblens agent "<goal>"` without `WEBLENS_LLM_*` exits 2 with the "LLM endpoint is not configured: set WEBLENS_LLM_BASE_URL ... and WEBLENS_LLM_MODEL" message, and with `WEBLENS_LLM_PROMPT_FORMAT=xml` exits 1 with `status=failed` and `invalid LLM configuration: prompt_format must be 'json' or 'text'`; `weblens doctor` reports `ok=true`/exit 0 with the browser agent off (fresh default) and `ok=false`/exit 1 with `WEBLENS_BROWSER_AGENT_ENABLED=true` because Playwright/Chromium are absent from that venv; `AdBlocker.from_settings(Settings()).bundled_host_count` → 94,572, blocks `pagead2.googlesyndication.com` and `ad.doubleclick.net` requests, allows `example.com/app.js`. On the rebuilt wheel, the installed-wheel `weblens tray` quickstart smoke was re-run and passed 21/21; the Explorer-launched real-desktop run passed 26/28, with only the two UI-Automation DOM assertions failing because Edge 159 exposed browser chrome but not page content over UIA (the app window itself rendered the dashboard; see the tray section) |
@@ -474,6 +477,58 @@ validated at this revision:
   shipped 18-tool browser surface; the audit header counts the six findings
   (1–5 and 8) found in that pass; README live-model evidence points to this
   record.
+
+### Second fix pass (weak spots)
+
+A follow-up pass targeted the weakest remaining spots in the model-driven
+browser path, again keeping every governance rule intact:
+
+- **Interactive approval and resume in `weblens agent`** (`cli.py`): the CLI
+  used to stop at `awaiting_approval` and shut the runtime down, leaving a
+  ticket no live process could honour. On an interactive terminal it now
+  prints the exact prepared action (`kind`, target, remaining lifetime with
+  untrusted text flattened to one printable line) and the model's stated
+  reason, asks `Approve and execute this exact action? [y/N]`, dispatches only
+  on `y` through the runtime's `execute_action(approval_id, action_hash)`
+  binding, and resumes the same session with the same lease so the model can
+  finish the goal (capped at 50 approvals per run). Declining, a failed
+  dispatch or non-interactive stdin stops with actionable guidance; nothing is
+  dispatched without `y`. Tests: three new `test_browser_agent.py` tests for
+  non-TTY guidance, interactive approve/resume, and decline plus terminal
+  escaping.
+- **Provider failure reasons surfaced** (`errors.py`, `browser/decision.py`,
+  `browser/providers.py`): the decision loop previously reported only
+  `provider failed: <Type>`, hiding why the model was not driven.
+  `ProviderReplyError` (a `ProviderError` subclass raised by the adapter for
+  malformed replies, HTTP failures and transport exhaustion) carries a fixed,
+  package-built message that never includes model output, page text or
+  credentials; the loop surfaces a bounded, whitespace-collapsed copy for that
+  class only, while arbitrary provider exceptions stay type-name only. Tests:
+  `test_provider_reply_reason_is_surfaced_but_foreign_messages_stay_hidden`.
+- **Tolerant decision JSON and numeric answers** (`browser/providers.py`):
+  `_extract_json_object` now accepts one decision-shaped JSON object embedded
+  in short prose (`Here is my next step: {...}`) via `json.JSONDecoder.raw_decode`
+  while still rejecting multi-fence output, non-object JSON and objects with
+  no recognised decision key; `parse_final_answer` accepts numeric `answer` /
+  `value` (excluding booleans) and stringifies them. Tests:
+  `test_parse_object_surrounded_by_prose_or_after_a_preamble_object` and the
+  extended `test_parse_final_answer_only_on_done`.
+- **System prompt examples are valid JSON** (`browser/providers.py`): the
+  invalid pseudo-union `{"kind":"back"|"forward"|...}` line that a weak model
+  could copy literally was replaced with concrete valid JSON examples for
+  `back`, `forward`, `reload`, `wait`, `hover`, `press`, `select` and
+  `submit` (with their `node`/`value` shapes). Test:
+  `test_system_prompt_examples_are_all_valid_json_objects`.
+- **Unknown action kinds fail closed with guidance** (`browser/decision.py`):
+  an unsupported `kind` now reports `unsupported action '<kind>'; allowed: ...`
+  and keeps `dispatched: false`. Test:
+  `test_unsupported_action_reports_allowed_kinds`.
+
+Gates re-run at this revision: `ruff check src tests` pass (0 findings),
+`mypy src/weblens` pass (92 files), `pyright src` 0 errors/0 warnings, bandit
+`-r src/weblens -ll -q` exit 0, full offline suite 2189 collected → 2167
+passed / 22 skipped / 149 warnings in 182.01s with coverage 91.94% (17,473
+statements, 1,409 missing).
 
 ## Known limits and deferred work
 

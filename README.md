@@ -61,7 +61,7 @@ weblens tray --port 8765
 weblens skills
 weblens skills browser_apply_to_job
 
-# 4. Optional: let a local model plan and drive the browser itself (one-shot).
+# 4. Optional: let a local model plan and drive the browser itself.
 #    Works with Ollama, LM Studio, llama.cpp, vLLM or any OpenAI-compatible API.
 #    Set these in the process environment (not .env); leave API_KEY unset locally.
 $env:WEBLENS_LLM_BASE_URL = "http://127.0.0.1:11434/v1"   # PowerShell; use export on bash
@@ -72,6 +72,10 @@ weblens agent "Summarize the first heading" --url https://example.com
 #       the model's answer (when it replied done), session_id, lease and the
 #       per-step record. The model only proposes steps: approvals, verification,
 #       allowlist, egress and challenge stops still apply.
+#       In an interactive terminal an approval-gated click, submit or sensitive
+#       typing prints the exact prepared action and asks before dispatching it,
+#       then resumes the same session so the model can finish. Without a TTY
+#       the run stops with guidance instead of leaving an unusable ticket.
 #       Exit 0 only for ok, 2 when no LLM endpoint is configured, 1 otherwise.
 #    Over MCP the same one-call loop is the browser_agent_run tool (profile full),
 #    whose result also carries answer.
@@ -297,11 +301,20 @@ and egress proxy still apply. When neither `WEBLENS_LLM_BASE_URL` nor
 **without creating a session**. `close_on_finish` defaults to `true`; paused
 statuses (`awaiting_approval`, `awaiting_human`, `uncertain`, `needs_review`)
 always leave the session open so a human or the client can finish it. The
-`weblens agent "<goal>"` CLI command runs the same code path one-shot. Both
-default to the `text` prompt format (compact readable observation lines for
-small local models; set `WEBLENS_LLM_PROMPT_FORMAT=json` for the strict JSON
-observation) and return the model's `answer` when a `{"done": true, "answer":
-"..."}` reply ends the loop (`""` when none was given).
+`weblens agent "<goal>"` CLI command runs the same code path without a server.
+On an interactive terminal an `awaiting_approval` stop prompts for that exact
+prepared action (`kind` and target, with untrusted text flattened to one
+printable line), executes it through the runtime's approval binding on `y`, and
+resumes the same session so the model can continue; declining or running
+without a TTY stops with guidance and dispatches nothing. Both default to the
+`text` prompt format (compact readable observation lines for small local
+models; set `WEBLENS_LLM_PROMPT_FORMAT=json` for the strict JSON observation)
+and return the model's `answer` when a `{"done": true, "answer": ...}` reply
+ends the loop (`""` when none was given; a numeric answer such as `45` is
+accepted and stringified). A malformed model reply is still a hard stop, but
+the loop reports the adapter's fixed reason (for example `provider failed:
+ProviderReplyError: provider response was not valid JSON`) instead of only the
+exception type, without ever echoing model output or credentials.
 
 ### Manual takeover (handoff)
 
@@ -410,8 +423,11 @@ with `optional:`), and refuses to start with `needs_review` while the journal
 reports uncertain work for the tenant until `review_acknowledged=True`. It is
 capped by `max_decisions` (`budget_exhausted`), stops with `stalled` when a weak
 model proposes the same step four times in a row instead of burning the rest of
-the budget on a loop, and pauses for manual handoff. Provider credentials stay
-with the provider and never reach the browser, observations, evidence or logs.
+the budget on a loop, and pauses for manual handoff. An unknown action kind
+fails closed with the list of allowed kinds, and a provider failure keeps the
+adapter's own bounded reason (`ProviderReplyError`) while arbitrary provider
+exceptions stay type-name only. Provider credentials stay with the provider and
+never reach the browser, observations, evidence or logs.
 
 ## Watching it
 
@@ -506,8 +522,10 @@ The suite covers the real engine against a stub Playwright (proxy wiring, contex
 hardening, route handler, action dispatch), contract tests for approvals,
 replay/rebinding/expiry, DOM drift, lease fencing, tenant isolation, redaction,
 injection boundaries, handoff, crash/restart recovery, the provider-neutral
-decision loop, the OpenAI-compatible provider adapter (malformed output, strict
-field types, credential isolation, bounded retries against a mock transport),
+decision loop, the OpenAI-compatible provider adapter (malformed output,
+decision JSON wrapped in short prose, numeric answers, strict field types,
+credential isolation, bounded retries against a mock transport), interactive
+approval and resume in `weblens agent`,
 readiness diagnostics, the MCP surface, dashboard auth, and hypothesis fuzzing.
 `test_browser_hostile_live.py` runs a local fixture server in real Chromium and
 covers delayed verification, navigation invalidation, DOM drift, challenge
@@ -605,9 +623,11 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
   redaction, MCP surface, secret-free
   crash recovery journal,
   provider-neutral bounded decision loop, one-call goal runner (`weblens agent`
-  and `browser_agent_run`, returning the model's `answer` on `done`),
-  OpenAI-compatible decision provider (`weblens.browser.providers`, text prompt
-  format by default, `WEBLENS_LLM_PROMPT_FORMAT` to select `json`), readiness
+  and `browser_agent_run`, returning the model's `answer` on `done`; the CLI
+  prompts and resumes on an interactive approval), OpenAI-compatible decision
+  provider (`weblens.browser.providers`, text prompt format by default,
+  `WEBLENS_LLM_PROMPT_FORMAT` to select `json`, prose-wrapped JSON and numeric
+  answers tolerated), readiness
   diagnostics
   (`weblens.browser.readiness`, surfaced by `weblens doctor`), and the offline
   + live Chromium suites (including independent adversarial and hostile-fixture

@@ -23,7 +23,7 @@ from weblens.browser.decision import (
 from weblens.browser.engine import ActionKind, FakeBrowserEngine
 from weblens.browser.runtime import BrowserRuntime
 from weblens.config import Settings
-from weblens.errors import BrowserSessionClosed
+from weblens.errors import BrowserSessionClosed, ProviderError, ProviderReplyError
 
 TENANT = "tenant-decision"
 OTHER = "tenant-decision-other"
@@ -272,6 +272,44 @@ async def test_invalid_decision_kind_and_provider_exception_fail_closed(tmp_path
         assert boom["error"] == "provider failed: RuntimeError"
         assert "secret-token" not in str(boom)
         assert engine.dispatched == []
+    finally:
+        await runtime.shutdown()
+
+
+async def test_provider_reply_reason_is_surfaced_but_foreign_messages_stay_hidden(tmp_path: Path) -> None:
+    runtime, engine, created = await _setup(tmp_path)
+    try:
+
+        class MalformedProvider:
+            async def decide(self, context: DecisionContext) -> Decision | None:
+                raise ProviderReplyError("provider response was not valid JSON " + "x" * 400)
+
+        result = await _run(runtime, created, MalformedProvider())
+        assert result["status"] == "failed"
+        assert result["error"].startswith("provider failed: ProviderReplyError: provider response was not valid JSON")
+        assert len(result["error"]) <= len("provider failed: ProviderReplyError: ") + 200
+        assert engine.dispatched == []
+
+        class PlainProviderError:
+            async def decide(self, context: DecisionContext) -> Decision | None:
+                raise ProviderError("custom provider text may hold sk-secret-value")
+
+        plain = await _run(runtime, created, PlainProviderError())
+        assert plain["error"] == "provider failed: ProviderError"
+        assert "sk-secret-value" not in str(plain)
+    finally:
+        await runtime.shutdown()
+
+
+async def test_unsupported_action_reports_allowed_kinds(tmp_path: Path) -> None:
+    runtime, engine, created = await _setup(tmp_path)
+    try:
+        result = await _run(runtime, created, ScriptedProvider([{"kind": "open", "node": "#x"}]))
+        assert result["status"] == "failed"
+        assert result["error"].startswith("unsupported action 'open'; allowed: ")
+        assert "click" in result["error"] and "navigate" in result["error"]
+        assert engine.dispatched == []
+        assert result["steps"][0]["dispatched"] is False
     finally:
         await runtime.shutdown()
 

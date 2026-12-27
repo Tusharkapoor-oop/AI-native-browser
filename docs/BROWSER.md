@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 ```
 
 To let a local model plan and drive the browser itself, point WebLens at any
-OpenAI-compatible endpoint and run one goal (one-shot, no server needed):
+OpenAI-compatible endpoint and run one goal (no server needed):
 
 ```powershell
 $env:WEBLENS_LLM_BASE_URL = 'http://127.0.0.1:11434/v1'   # Ollama example
@@ -62,6 +62,16 @@ exits `0` only for `ok`, `2` when no LLM endpoint is configured (before creating
 any session) and `1` for every other status. `--domain example.com` narrows the
 allowlist, `--max-decisions N` caps the run, and `--review-acknowledged`
 confirms a `needs_review` recovery report was read.
+
+When the loop pauses as `awaiting_approval` and stdin is an interactive
+terminal, `weblens agent` prints the exact prepared action (`kind`, target and
+remaining ticket lifetime, with untrusted text flattened to one printable
+line) and the model's stated reason, asks `Approve and execute this exact
+action? [y/N]`, dispatches through the runtime's approval binding only on `y`,
+and resumes the same session so the model can finish the goal (up to 50
+approvals per run). Declining, a failed dispatch or a non-interactive stdin
+stops with a short explanation instead of silently leaving a ticket no live
+process can honour; nothing is dispatched without the `y`.
 
 Or opt in by hand on any platform:
 
@@ -709,6 +719,9 @@ observations, evidence or logs. The loop:
 - records a `done` reply's optional `answer` on the summary (`answer` is `""`
   when the provider gave none), so a goal such as "what is the price?" returns
   the model's answer alongside the step evidence instead of only a status;
+- fails closed on an unknown action kind and names the allowed kinds, and
+  reports a provider failure with the adapter's bounded fixed reason
+  (`ProviderReplyError`) while any other exception keeps only its type name;
 - closes the session on normal completion only when `close_on_finish=True`;
   paused, human-held, uncertain or handoff sessions stay open.
 
@@ -744,14 +757,20 @@ Contract details:
   `"json"` (also via `WEBLENS_LLM_PROMPT_FORMAT=json`) keeps the machine
   contract; `build_decision_messages(..., prompt_format=...)` accepts only
   `text` or `json`.
-- Model output must be one JSON object (a single ```json fence is accepted);
-  malformed output raises `ProviderError` and is never retried, so a parse
-  failure cannot become a duplicated browser effect.
-- A `{"done": true, "answer": "..."}` reply ends the loop; the answer (also
+- Model output must be one JSON object; a single ```json fence, or one
+  decision-shaped object embedded in short prose (for example `Here is my
+  step: {...}`) is accepted, while ambiguous multi-fence output and objects
+  with no recognised decision key are rejected. Malformed output raises
+  `ProviderReplyError` (a `ProviderError` with a fixed, caller-safe message)
+  and is never retried, so a parse failure cannot become a duplicated browser
+  effect; the decision loop surfaces that reason in its `error` field.
+- A `{"done": true, "answer": ...}` reply ends the loop; the answer (also
   accepted under `"value"`, capped at 2,000 characters) is exposed as
   `answer` on the loop summary, `browser_agent_run` result and `weblens agent`
-  output. `parse_final_answer` returns `""` for anything that is not a valid
-  `done` reply and never raises.
+  output. Numeric answers such as `{"done": true, "answer": 45}` are accepted
+  and stringified for weak models that omit the quotes; booleans and
+  collections are ignored. `parse_final_answer` returns `""` for anything that
+  is not a valid `done` reply and never raises.
 - Only known decision fields are copied out; extra keys such as `"approved":
   true` or `"lease"` are ignored, and known fields are strictly type-checked
   (`"allow_mutation": "false"` is rejected rather than treated as truthy).
@@ -773,6 +792,9 @@ Contract details:
 this provider from `WEBLENS_LLM_*` in the process environment (not `.env`),
 return the model's `answer` when it replied done, and default to the text
 prompt format (set `WEBLENS_LLM_PROMPT_FORMAT=json` for the JSON observation).
+On an interactive terminal `weblens agent` also asks before dispatching an
+approval-gated action and then resumes the same session (see the CLI section
+above).
 See `examples/provider_openai.py` for the raw Python API version; local-model
 support requires only an OpenAI-compatible endpoint (no model-specific code).
 

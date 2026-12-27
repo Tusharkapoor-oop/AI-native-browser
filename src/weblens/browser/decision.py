@@ -28,7 +28,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from ..errors import BrowserError
+from ..errors import BrowserError, ProviderReplyError
 from .engine import ActionKind, VerificationPredicate
 from .runtime import BrowserRuntime
 
@@ -184,6 +184,24 @@ class CallableProvider:
         if inspect.isawaitable(result):
             result = await result
         return Decision.from_obj(result)
+
+
+def _provider_failure(exc: BaseException) -> str:
+    """Describe a provider failure without echoing untrusted exception text.
+
+    ``ProviderReplyError`` messages are fixed strings built by this package
+    (for example ``provider returned HTTP 401`` or ``provider response was
+    not valid JSON``) and never carry model output or credentials, so keeping
+    the reason tells the caller why the model was not driven. Any other
+    exception keeps only its type name: a custom provider's message may embed
+    page text or secrets.
+    """
+    name = type(exc).__name__
+    if isinstance(exc, ProviderReplyError):
+        detail = " ".join(str(exc).split())[:200]
+        if detail:
+            return f"provider failed: {name}: {detail}"
+    return f"provider failed: {name}"
 
 
 def _has_predicate_miss(outcome: dict[str, Any]) -> bool:
@@ -354,7 +372,7 @@ async def run_decision_loop(
                     _STATUS_FAILED,
                     history,
                     started=started,
-                    error=f"provider failed: {type(exc).__name__}",
+                    error=_provider_failure(exc),
                     final_observation=observation,
                 )
 
@@ -383,7 +401,7 @@ async def run_decision_loop(
                     _STATUS_FAILED,
                     history,
                     started=started,
-                    error=f"provider failed: {type(exc).__name__}",
+                    error=_provider_failure(exc),
                     final_observation=observation,
                 )
 
@@ -466,6 +484,19 @@ async def run_decision_loop(
 
             try:
                 action = ActionKind(decision.kind)
+            except ValueError:
+                allowed = ", ".join(kind.value for kind in ActionKind)
+                outcome["error"] = f"unsupported action {decision.kind!r}; allowed: {allowed}"
+                history.append(outcome)
+                return _summary(
+                    goal,
+                    _STATUS_FAILED,
+                    history,
+                    started=started,
+                    error=outcome["error"],
+                    final_observation=observation,
+                )
+            try:
                 prepared = await runtime.prepare_action(
                     tenant,
                     session_id,

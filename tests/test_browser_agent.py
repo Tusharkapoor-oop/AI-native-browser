@@ -390,6 +390,145 @@ def test_cli_agent_runs_goal_and_maps_status(
     assert "bot wall" in second.err
 
 
+def _approval_payload() -> dict[str, Any]:
+    return {
+        "status": "awaiting_approval",
+        "session_id": "bs_1",
+        "lease": "ls_1",
+        "error": "this decision changes remote state and needs an explicit approval",
+        "result": {
+            "awaiting_approval": {
+                "action_hash": "h1",
+                "approval_id": "ap_1",
+                "kind": "click",
+                "node": "Buy now",
+                "expiry": 4_102_444_800.0,
+            },
+            "steps": [{"dispatched": False, "description": "open the order form"}],
+        },
+    }
+
+
+def test_cli_agent_awaiting_approval_without_tty_prints_guidance(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("WEBLENS_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("WEBLENS_LLM_MODEL", "qwen2.5:7b")
+    executed: list[dict[str, Any]] = []
+
+    class FakeRuntime:
+        def __init__(self, settings: Any) -> None:
+            pass
+
+        async def execute_action(self, *args: Any, **kwargs: Any) -> Any:
+            executed.append({"args": args, "kwargs": kwargs})
+
+        async def shutdown(self) -> None:
+            pass
+
+    async def fake_goal(runtime: Any, tenant: str, goal: str, **kwargs: Any) -> dict[str, Any]:
+        return _approval_payload()
+
+    monkeypatch.setattr("weblens.browser.runtime.BrowserRuntime", FakeRuntime)
+    monkeypatch.setattr(agent, "run_agent_goal", fake_goal)
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
+    assert cli.main(["agent", "buy the item"]) == 1
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["status"] == "awaiting_approval"
+    assert "human approval" in captured.err
+    assert "interactive terminal" in captured.err
+    assert "browser_agent_run" in captured.err
+    assert executed == []
+
+
+def test_cli_agent_interactive_approval_executes_exact_ticket_and_resumes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("WEBLENS_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("WEBLENS_LLM_MODEL", "qwen2.5:7b")
+    calls: list[dict[str, Any]] = []
+    executed: list[dict[str, Any]] = []
+    finished: dict[str, Any] = {"status": "ok", "answer": "ordered", "result": {"decisions": 1, "steps": []}}
+
+    class FakeRuntime:
+        def __init__(self, settings: Any) -> None:
+            pass
+
+        async def execute_action(self, tenant: str, session_id: str, lease: str, **kwargs: Any) -> Any:
+            executed.append({"tenant": tenant, "session_id": session_id, "lease": lease, **kwargs})
+
+        async def shutdown(self) -> None:
+            pass
+
+    async def fake_goal(runtime: Any, tenant: str, goal: str, **kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs)
+        return _approval_payload() if len(calls) == 1 else dict(finished)
+
+    prompts: list[str] = []
+
+    def fake_input(prompt: str) -> str:
+        prompts.append(prompt)
+        return "y"
+
+    monkeypatch.setattr("weblens.browser.runtime.BrowserRuntime", FakeRuntime)
+    monkeypatch.setattr(agent, "run_agent_goal", fake_goal)
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr("builtins.input", fake_input)
+
+    assert cli.main(["agent", "buy the item", "--domain", "example.com", "--max-decisions", "4"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["status"] == "ok"
+    assert "approval required: click on 'Buy now'" in captured.err
+    assert "model reason: open the order form" in captured.err
+    assert prompts and "Approve and execute this exact action?" in prompts[0]
+    assert executed == [
+        {"tenant": "default", "session_id": "bs_1", "lease": "ls_1", "approval_id": "ap_1", "action_hash": "h1"}
+    ]
+    assert len(calls) == 2
+    assert calls[1]["session_id"] == "bs_1"
+    assert calls[1]["lease"] == "ls_1"
+    assert calls[1]["close_on_finish"] is True
+    assert calls[1]["max_decisions"] == 4
+    assert "url" not in calls[1]
+
+
+def test_cli_agent_declined_approval_stops_without_dispatch_and_escapes_terminal_text(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("WEBLENS_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("WEBLENS_LLM_MODEL", "qwen2.5:7b")
+    executed: list[dict[str, Any]] = []
+    payload = _approval_payload()
+    payload["result"]["awaiting_approval"]["node"] = "Buy \x1b[31mnow\x1b[0m\nfake line"
+    payload["result"]["steps"][0]["description"] = "reason\x1b]0;pwned\x07"
+
+    class FakeRuntime:
+        def __init__(self, settings: Any) -> None:
+            pass
+
+        async def execute_action(self, *args: Any, **kwargs: Any) -> Any:
+            executed.append({"args": args, "kwargs": kwargs})
+
+        async def shutdown(self) -> None:
+            pass
+
+    async def fake_goal(runtime: Any, tenant: str, goal: str, **kwargs: Any) -> dict[str, Any]:
+        return payload
+
+    monkeypatch.setattr("weblens.browser.runtime.BrowserRuntime", FakeRuntime)
+    monkeypatch.setattr(agent, "run_agent_goal", fake_goal)
+    monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+
+    assert cli.main(["agent", "buy the item"]) == 1
+    captured = capsys.readouterr()
+    assert executed == []
+    assert "approval declined" in captured.err
+    assert "\x1b" not in captured.err
+    assert "\x07" not in captured.err
+    assert "Buy [31mnow [0m fake line" in captured.err
+
+
 # ------------------------------------ MCP -----------------------------------
 
 

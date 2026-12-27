@@ -8,6 +8,7 @@ import hashlib
 import json
 import secrets
 import sys
+import time
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -1227,13 +1228,68 @@ def _run_setup(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+_AGENT_APPROVAL_GUIDE = (
+    "this run needs a human approval before it can continue. Re-run in an interactive "
+    "terminal to approve the exact prepared action there, or use the MCP "
+    "browser_agent_run tool and approve it from the `weblens tray` dashboard."
+)
+_AGENT_MAX_INTERACTIVE_APPROVALS = 50
+
+
+def _stdin_is_tty() -> bool:
+    try:
+        return bool(sys.stdin is not None and sys.stdin.isatty())
+    except Exception:
+        return False
+
+
+def _terminal_text(value: Any, limit: int) -> str:
+    """Collapse untrusted text to one printable, bounded terminal line.
+
+    A page can steer what the model puts in ``description`` or ``node``; ANSI
+    escapes or newlines must never reach the operator's terminal raw.
+    """
+    text = "".join(ch if ch.isprintable() else " " for ch in str(value or ""))
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 3)] + "..."
+
+
+def _ask_approval(ticket: dict[str, Any], reason: str) -> bool:
+    kind = _terminal_text(ticket.get("kind") or "action", 40)
+    node = _terminal_text(ticket.get("node") or "(page)", 120)
+    remaining = ""
+    expiry = ticket.get("expiry")
+    if isinstance(expiry, (int, float)):
+        left = int(expiry - time.time())
+        remaining = (
+            (f", expires in {left}s" if left <= 86_400 else "") if left > 0 else ", already expiring"
+        )
+    print(f"approval required: {kind} on {node!r}{remaining}", file=sys.stderr)
+    if reason:
+        print(f"model reason: {_terminal_text(reason, 200)}", file=sys.stderr)
+    try:
+        answer = input("Approve and execute this exact action? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        print("", file=sys.stderr)
+        return False
+    return answer.strip().lower() in {"y", "yes"}
+
+
 async def _run_agent(args: argparse.Namespace) -> int:
     """Run one goal with a local/OpenAI-compatible model driving the browser.
 
-    This is the one-shot, goal-in / evidence-out path over ``run_decision_loop``.
-    The model only proposes steps; approval, verification, allowlist, egress and
+    This is the goal-in / evidence-out path over ``run_decision_loop``. The
+    model only proposes steps; approval, verification, allowlist, egress and
     challenge rules in the runtime still apply. The browser is enabled for this
     process only - nothing is written to ``.env``.
+
+    An approval-gated step (click, submit, sensitive typing) stops the loop with
+    a ticket. On an interactive terminal the operator is asked before that
+    exact prepared action is dispatched; the same session is then resumed so
+    the model can finish the goal. Without a TTY the run stops with guidance
+    instead of leaving a ticket no live process can honour.
     """
     from .browser.agent import provider_environment, run_agent_goal
     from .browser.runtime import BrowserRuntime
@@ -1263,6 +1319,51 @@ async def _run_agent(args: argparse.Namespace) -> int:
             close_on_finish=True,
             review_acknowledged=bool(getattr(args, "review_acknowledged", False)),
         )
+        approvals = 0
+        while payload.get("status") == "awaiting_approval" and approvals < _AGENT_MAX_INTERACTIVE_APPROVALS:
+            result = payload.get("result")
+            result = result if isinstance(result, dict) else {}
+            raw_ticket = result.get("awaiting_approval")
+            ticket = raw_ticket if isinstance(raw_ticket, dict) else {}
+            steps = result.get("steps")
+            reason = ""
+            if isinstance(steps, list) and steps and isinstance(steps[-1], dict):
+                reason = str(steps[-1].get("description") or "")
+            if not ticket or not _stdin_is_tty():
+                print(_AGENT_APPROVAL_GUIDE, file=sys.stderr)
+                break
+            if not _ask_approval(ticket, reason):
+                print("approval declined; the run stopped before dispatching the action", file=sys.stderr)
+                break
+            session_id = str(payload.get("session_id") or "")
+            lease = str(payload.get("lease") or "")
+            try:
+                await runtime.execute_action(
+                    "default",
+                    session_id,
+                    lease,
+                    approval_id=str(ticket.get("approval_id") or ""),
+                    action_hash=str(ticket.get("action_hash") or ""),
+                )
+            except Exception as exc:
+                print(
+                    "approved action was not executed: "
+                    + _terminal_text(f"{type(exc).__name__}: {exc}", 300),
+                    file=sys.stderr,
+                )
+                break
+            approvals += 1
+            payload = await run_agent_goal(
+                runtime,
+                "default",
+                args.goal,
+                allowed_domains=getattr(args, "domain", None),
+                session_id=session_id,
+                lease=lease,
+                max_decisions=getattr(args, "max_decisions", None),
+                close_on_finish=True,
+                review_acknowledged=bool(getattr(args, "review_acknowledged", False)),
+            )
     finally:
         await runtime.shutdown()
     _emit(payload, bool(getattr(args, "pretty", False)))
@@ -1362,7 +1463,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "Run a bounded goal -> plan -> act loop. The model configured by WEBLENS_LLM_BASE_URL, "
             "WEBLENS_LLM_MODEL and optional WEBLENS_LLM_API_KEY only proposes each step; approval, "
             "verification, allowlist, egress and challenge-stop rules in the browser runtime still "
-            "apply. Enables the browser for this run only; nothing is written to .env."
+            "apply. In an interactive terminal a click, submit or sensitive typing pauses and asks "
+            "before the exact prepared action is executed, then resumes the same session. Enables "
+            "the browser for this run only; nothing is written to .env."
         ),
     )
     ag.add_argument("goal", help="what the run should achieve")
