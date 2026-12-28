@@ -117,6 +117,8 @@ the page HTML after WebLens' own injected cosmetic `<style>` is stripped, parses
 it once (`parse_document()`, an LRU of 3 documents up to 1,000,000 chars) and
 reuses that tree; CSS → XPath conversions are memoized. Outputs are bounded by
 `max_chars`, `limit` and row limits, and truncation is reported, never silent.
+The measured effect of that cache is charted under
+[Scraping views](#scraping-views-parse-once-cache).
 
 ### Prepare → approve → execute → verify
 
@@ -800,6 +802,31 @@ chromium 1507.9 ms. The `cdp` arm is skipped unless `--cdp-url` is passed.
 Scope: one loopback origin, one machine, shared local test load; indicative
 only, not a conformance score. The devtools `large` row had one 6.8 s outlier
 out of 10 runs, so treat its tail latency as noisy.
+
+### Scraping views (parse-once cache)
+
+![Measured scraping-view p50 before and after the parse-once cache](docs/assets/benchmark-p50.svg)
+
+`benchmarks/scraping_benchmark.py` drives the same governed runtime against one
+loopback fixture origin and times read-only views per engine: article
+`markdown`, `links` and `metadata` (2,045 B page), `extract_catalog` over a
+200-card catalog, and `large_markdown` over a 41 KB page. On this fixture the
+shared `parse_document()` tree and memoized CSS → XPath selectors cut p50 view
+time from 16.9-24.5 ms to 0.7-9.9 ms on the article views, from 202.4-249.7 ms
+to 13.8-18.4 ms on `extract_catalog`, and from 212.8-223.4 ms to 16.4-22.2 ms
+on `large_markdown`. Cold first navigation (launch included) was 1455.3 ms
+(`native`), 383.8 ms (`devtools`) and 1017.7 ms (`chromium`), versus 1651.2 /
+448.6 / 1059.4 ms before. All 10/10 runs and 10/10 fixture checks passed for
+every view in both reports.
+
+Scope: one Windows machine, one loopback origin, 10 runs per scenario, adblock
+off, tokens = 0, no model called. `native` runs no JavaScript; `devtools` and
+`chromium` are real browsers. These are not claims about other sites, engines
+or products. Source:
+`benchmarks/results/2026-12-27_scraping_benchmark_optimized.md` (baseline:
+`2026-12-27_scraping_benchmark.md`). The chart is generated from those two
+files by `python docs/assets/benchmark_chart.py`, which refuses to draw unless
+every row passed 10/10 runs and 10/10 checks in both.
 
 ## Code map
 
