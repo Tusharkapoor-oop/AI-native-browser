@@ -58,6 +58,7 @@ from ..errors import (
 )
 from ..net.ssrf import DestinationPolicy
 from ..security.injection import scan_injection
+from .adblock import strip_cosmetic_styles
 from .engine import (
     ALWAYS_APPROVAL_ACTIONS,
     READ_ONLY_ACTIONS,
@@ -1854,9 +1855,9 @@ class BrowserRuntime:
     async def _page_html(self, session: _Session) -> str:
         raw = await self._engine_call("content", session.page)
         if isinstance(raw, str) and raw:
-            return raw
+            return strip_cosmetic_styles(raw)
         fallback = getattr(session.page, "html", "")
-        return fallback if isinstance(fallback, str) else ""
+        return strip_cosmetic_styles(fallback) if isinstance(fallback, str) else ""
 
     async def html(
         self,

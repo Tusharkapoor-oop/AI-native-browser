@@ -20,6 +20,7 @@ from weblens.browser.adblock import (
     parse_domain_list,
     parse_filter_list_paths,
     site_cosmetic_script,
+    strip_cosmetic_styles,
 )
 from weblens.config import Settings
 
@@ -148,6 +149,18 @@ def test_cosmetic_init_script_embeds_style_id_and_css() -> None:
     assert "custom-css" in script
     assert "DOMContentLoaded" in script
     assert cosmetic_init_script() == cosmetic_init_script(COSMETIC_CSS)
+
+
+def test_strip_cosmetic_styles_removes_only_weblens_style_elements() -> None:
+    page_style = "<style>.lead{color:#333}</style>"
+    generic = '<style id="weblens-adblock-style">.ad,.banner{display:none!important;}\n</style>'
+    site = "<style type='text/css' id='weblens-adblock-site-style'>.promo{display:none}</style>"
+    html = f"<html><head>{page_style}{generic}{site}</head><body><p>kept</p></body></html>"
+    cleaned = strip_cosmetic_styles(html)
+    assert cleaned == f"<html><head>{page_style}</head><body><p>kept</p></body></html>"
+    # Fast path: pages without an injected sheet come back untouched.
+    assert strip_cosmetic_styles(html.replace("weblens-adblock", "other")) == html.replace("weblens-adblock", "other")
+    assert strip_cosmetic_styles("") == ""
 
 
 def test_parse_filter_list_paths_splits_quotes_and_semicolons() -> None:

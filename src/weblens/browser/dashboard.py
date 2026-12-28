@@ -581,6 +581,8 @@ async function watch() {
     meta.textContent = (o.title || '(untitled)') + ' — ' + o.url + badge;
     meta.className = o.challenge ? 'blocked' : '';
     text.textContent = (o.text || '').slice(0, 20000) || '(no readable text)';
+    const empty = document.getElementById('empty');
+    if (empty) empty.style.display = 'none';
   } catch (e) { meta.textContent = e.message; }
 }
 // approvals
@@ -904,7 +906,10 @@ def create_dashboard(
         lease = str(body.get("lease") or "")
         if not session_id or not lease:
             return _detail("session_id and lease are required", 400)
-        observation = await runtime.observe(tenant, session_id, lease)
+        # Watching a page is the operator looking through the window, not the
+        # agent reading it: record=False keeps the 2-second UI poll out of the
+        # activity feed and the session's read history.
+        observation = await runtime.observe(tenant, session_id, lease, record=False)
         return JSONResponse(_as_dict(observation))
 
     async def execute(request: Request) -> Response:

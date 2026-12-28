@@ -45,8 +45,8 @@ class FakeRuntime:
         self.calls.append(("list_approvals", tenant))
         return []
 
-    async def observe(self, tenant: str, session_id: str, lease: str):
-        self.calls.append(("observe", tenant, session_id, lease))
+    async def observe(self, tenant: str, session_id: str, lease: str, *, record: bool = True):
+        self.calls.append(("observe", tenant, session_id, lease, record))
         return {
             "url": "https://example.com",
             "title": "Example",
@@ -140,7 +140,7 @@ def test_local_dashboard_mutations_still_need_csrf_and_same_origin(tmp_path) -> 
         headers={**HOST, "Origin": "http://localhost", "X-WebLens-CSRF": "1"},
     )
     assert ok.status_code == 200
-    assert ("observe", "default", "sess1", "lease1") in runtime.calls
+    assert ("observe", "default", "sess1", "lease1", False) in runtime.calls
 
 
 def test_local_access_flag_off_restores_the_sign_in_form(tmp_path) -> None:

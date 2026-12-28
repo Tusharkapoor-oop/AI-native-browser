@@ -434,6 +434,40 @@ async def test_runtime_document_views_block_on_challenge(doc_runtime) -> None:
     assert links["links"] == []
 
 
+async def test_read_views_ignore_injected_cosmetic_styles(doc_runtime) -> None:
+    """WebLens' adblock stylesheet is injection, not page content.
+
+    The Chromium and DevTools engines add a multi-hundred-kilobyte
+    ``<style id="weblens-adblock-style">`` to every document. If it stayed in
+    the HTML the read views parse, it would crowd the real document out of
+    their input bound and links, tables, forms and headings would come back
+    empty on every normally-filtered page.
+    """
+    runtime, engine, _settings = doc_runtime
+    injected = '<style id="weblens-adblock-style">' + (".ad{\n" * 100) + "}</style>"
+    site = "<style id='weblens-adblock-site-style'>.promo{display:none}</style>"
+    own = "<style>.lead{color:#333}</style>"
+    page = (
+        f"<html><head><title>Filtered page</title>{own}{injected}{site}</head><body>"
+        "<h1>Field report</h1>"
+        "<a href='/next'>Next page</a>"
+        "<table><tr><th>Model</th></tr><tr><td>Atlas-7</td></tr></table>"
+        "</body></html>"
+    )
+    sid, lease = await _open_doc(runtime, engine, page)
+
+    tables = await runtime.tables("t", sid, lease)
+    assert tables["count"] == 1
+    assert tables["tables"][0]["rows"] == [["Atlas-7"]]
+    links = await runtime.links("t", sid, lease)
+    assert [link["href"] for link in links["links"]] == ["https://example.com/next"]
+    tree = await runtime.tree("t", sid, lease)
+    assert tree["headings"][0] == {"level": 1, "text": "Field report"}
+    source = await runtime.html("t", sid, lease)
+    assert "weblens-adblock" not in source["html"]
+    assert own in source["html"]
+
+
 async def test_runtime_screenshot_and_pdf_unsupported_on_fake(doc_runtime) -> None:
     runtime, engine, _settings = doc_runtime
     sid, lease = await _open_doc(runtime, engine, HTML_PAGE)

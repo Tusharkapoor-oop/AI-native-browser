@@ -156,6 +156,16 @@ COSMETIC_CSS = (
 
 _STYLE_ID = "weblens-adblock-style"
 _SITE_STYLE_ID = "weblens-adblock-site-style"
+# Matches the ``<style>`` elements WebLens' own cosmetic-adblock script injects
+# into the live document. Kept in sync with the ids above via ``re.escape``.
+_COSMETIC_STYLE_RE = re.compile(
+    r"<style\b[^>]*\bid\s*=\s*[\"'](?:"
+    + re.escape(_STYLE_ID)
+    + "|"
+    + re.escape(_SITE_STYLE_ID)
+    + r")[\"'][^>]*>.*?</style\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
 _DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
 _SPLIT_RE = re.compile(r"[\s,;]+")
 _FILTER_PATH_SPLIT_RE = re.compile(r"[\r\n;,]+")
@@ -1198,6 +1208,22 @@ def site_cosmetic_script(css: str) -> str:
     return cosmetic_init_script(css, style_id=_SITE_STYLE_ID)
 
 
+def strip_cosmetic_styles(html: str) -> str:
+    """Remove WebLens' own injected cosmetic ``<style>`` elements from HTML.
+
+    The Chromium and DevTools engines add the ad-blocking stylesheet to every
+    document as ``<style id="weblens-adblock-style">`` (plus an optional
+    per-site sheet). With the bundled filter snapshot that stylesheet is
+    hundreds of kilobytes and says nothing about the page: left in the HTML
+    the read views parse, it pushes the real document past their input bound
+    and hides every link, table, form and heading. It is also noise the caller
+    never asked for, so ``html`` returns the page without it.
+    """
+    if not html or "weblens-adblock" not in html:
+        return html
+    return _COSMETIC_STYLE_RE.sub("", html)
+
+
 class AdBlocker:
     """Host suffix filter, ABP-style network rules and cosmetic selectors."""
 
@@ -2146,4 +2172,5 @@ __all__ = [
     "parse_domain_list",
     "parse_filter_list_paths",
     "site_cosmetic_script",
+    "strip_cosmetic_styles",
 ]

@@ -43,8 +43,8 @@ class FakeRuntime:
         self.calls.append(("list_approvals", tenant))
         return self.approvals
 
-    async def observe(self, tenant: str, session_id: str, lease: str):
-        self.calls.append(("observe", tenant, session_id, lease))
+    async def observe(self, tenant: str, session_id: str, lease: str, *, record: bool = True):
+        self.calls.append(("observe", tenant, session_id, lease, record))
         return {
             "url": "https://example.com",
             "title": "Example",
@@ -205,7 +205,7 @@ def test_observe_valid(client, runtime: FakeRuntime) -> None:
     )
     assert response.status_code == 200
     assert response.json()["url"] == "https://example.com"
-    assert runtime.calls == [("observe", "test-tenant", "sess1", "lease1")]
+    assert runtime.calls == [("observe", "test-tenant", "sess1", "lease1", False)]
 
 
 def test_observe_missing_csrf(client) -> None:

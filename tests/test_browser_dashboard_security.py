@@ -56,8 +56,8 @@ class FakeRuntime:
         self.calls.append(("list_sessions", tenant))
         return []
 
-    async def observe(self, tenant, session_id, lease):
-        self.calls.append(("observe", tenant, session_id, lease))
+    async def observe(self, tenant, session_id, lease, *, record: bool = True):
+        self.calls.append(("observe", tenant, session_id, lease, record))
         return PageObservation(url="https://example.com", title="t", text="x", elements=[])
 
     async def execute_action(self, tenant, session_id, lease, approval_id=None, action_hash=None):

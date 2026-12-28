@@ -11,6 +11,14 @@ It is **off by default**. Nothing here is active until you set
 `WEBLENS_BROWSER_AGENT_ENABLED=true`, or start the explicit one-command desktop
 mode with `weblens tray` (browser agent + dashboard + full MCP profile).
 
+<p align="center">
+  <img src="docs/assets/dashboard-session.png" alt="The WebLens dashboard: live AI activity feed, a pending approval, and the watched page with live text and a screenshot" width="900">
+</p>
+
+<p align="center"><em>The real <code>/browser</code> dashboard during one governed session - captured from the
+running app against a local loopback fixture. More in <a href="#screenshots">Screenshots</a>,
+<a href="#demo">Demo</a> and <a href="#how-it-works">How it works</a>.</em></p>
+
 ## Why this exists
 
 A fetcher reads one document. This drives a real browser — Playwright-launched
@@ -34,6 +42,94 @@ A click or submit waiting for approval comes back with the separate loop status
 `waiting_approval` — a one-use `approval_id`, an `action_hash`, and an `expiry` —
 and nothing is dispatched. `awaiting_human`, `needs_review` and `stalled` are
 likewise control statuses, not a fourth action verdict.
+
+## Screenshots
+
+Every image below is a real capture of the running app in its default
+configuration (headless Chromium backend, adblock on, dashboard behind the
+API-key sign-in). The site shown is a **local loopback fixture** served on
+`127.0.0.1` for the capture - a fictional company, not a live website.
+
+![Dashboard: live AI activity](docs/assets/dashboard-activity.png)
+
+**Live activity (`/browser`).** One open session, the pending-approvals panel,
+the filter chips and the timeline: `session_open`, `navigate`, `markdown`,
+`metadata`, `tables`, `extract` (3 records), `find`, `challenge` (vendor
+`cloudflare`), `approval_requested` for `click #check-status`,
+`action_executed -> ok (approved)`, and a second ticket still waiting. The right
+panel stays empty until you pick a session to watch.
+
+![Dashboard: watching a session](docs/assets/dashboard-session.png)
+
+**Watching a session.** After selecting the session and entering its lease, the
+right panel shows the watched URL, the live page text and a PNG returned by the
+`screenshot` button. The pending `click · a[href="/"]` ticket in the sidebar is
+real: it is staged, counting down, and not dispatched.
+
+![The order page after the approved click](docs/assets/page-screenshot.png)
+
+**What the browser saw.** The order page after the approved `click #check-status`
+executed: the button filled in "Order A7-2041 shipped - arriving Tue, Dec 29" -
+the exact post-condition the action was verified against, so `semantic_status: ok`
+with evidence `verified=text_contains='Order A7-2041 shipped'=hit`.
+
+## Demo
+
+![Animated demo of the WebLens dashboard](docs/assets/demo.gif)
+
+A 26-second cut of the `/browser` dashboard recorded during that run (5 fps,
+800 px). In order: the live feed fills with reads, `extract`, `find` and the
+`challenge` stop; a `click` becomes an approval ticket; the operator selects the
+session (accepting the lease prompt the agent printed), reads live page text and
+presses `screenshot`; the order page shows "Order A7-2041 shipped"; the feed is
+filtered by category and back.
+
+Full clip (41 s, 1440x900, H.264 MP4): [`docs/assets/demo.mp4`](docs/assets/demo.mp4)
+
+## How it works
+
+Three hand-built SVG flowcharts of the internals - no runtime JavaScript, no
+external images. `python docs/assets/diagrams.py` regenerates them from source.
+
+### One governed path from request to evidence
+
+![WebLens architecture and internal working flow](docs/assets/architecture.svg)
+
+Every entry point - an MCP tool, a dashboard action, a one-shot CLI read or a
+background goal - lands in the same `BrowserRuntime`. Who is calling is resolved
+first (API key → tenant, MCP bearer token, dashboard sign-in cookie plus `Host` /
+`Origin` / CSRF checks), then the runtime enforces the session's tenant and lease,
+the pinned domain allowlist, budgets, the approval gate, document freshness and
+verification. Wire checks run again where the bytes move: URL/SSRF egress policy,
+redirect re-checks, the challenge stop (`blocked`, never solved) and the optional
+adblock layer built from local filter lists. Below that sit four engine adapters
+behind one interface (`native`, `devtools`, `cdp`, `chromium`) feeding three
+outputs - bounded read views, schema extraction and governed actions - and every
+answer carries evidence, a document id and generation, and an honest
+`semantic_status`.
+
+### One read, one parse: from URL to a bounded view
+
+![The read pipeline](docs/assets/read-pipeline.svg)
+
+Every read view shares the same landing and challenge checks. The view is handed
+the page HTML after WebLens' own injected cosmetic `<style>` is stripped, parses
+it once (`parse_document()`, an LRU of 3 documents up to 1,000,000 chars) and
+reuses that tree; CSS → XPath conversions are memoized. Outputs are bounded by
+`max_chars`, `limit` and row limits, and truncation is reported, never silent.
+
+### Prepare → approve → execute → verify
+
+![The action lifecycle](docs/assets/action-lifecycle.svg)
+
+`browser_action_prepare` never touches the page. It returns `prepared` for
+read-only work, and a `waiting_approval` ticket - `action_hash`, single-use
+`approval_id`, expiry - for anything that is mutating or sensitive, carries a
+verification predicate, or is a click, submit, check or evaluate. A person approves
+in `/browser`, or the caller passes the exact ticket pair to
+`browser_action_execute`. Execute consumes the ticket atomically, dispatches, then
+judges a fresh observation against the predicate: `ok`, `unverified` or `blocked`.
+With no predicate a dispatch is reported `unverified`, never `ok`.
 
 ## Quick start
 
@@ -840,6 +936,8 @@ This is a working v0.3.0 implementation, not a claim of comparative leadership.
   non-claims.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) - post-comparison engine breadth and
   deferred work.
+- [`docs/assets/`](docs/assets/) - the screenshots, demo clip and SVG flowcharts
+  used in this README, plus `diagrams.py` which regenerates the SVGs.
 
 ## License
 
